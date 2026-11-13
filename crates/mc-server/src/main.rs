@@ -8,6 +8,7 @@ use mc_network::adapters::data_pack::load_catalog;
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
+use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
@@ -26,6 +27,8 @@ fn main() -> std::io::Result<()> {
     let world = Mutex::new(world_file::load(&world_path)?);
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
+    let positions_path = PathBuf::from(std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()));
+    let positions = PlayerPositions::new(positions_path)?;
     let listener = TcpListener::bind(address)?;
     let status = StaticStatus::new(ServerStatus {
         description: "Servidor de prueba en Rust".to_owned(),
@@ -49,6 +52,7 @@ fn main() -> std::io::Result<()> {
         let world = &world;
         let chat = &chat;
         let players = &players;
+        let positions = &positions;
         let world_path = &world_path;
         scope.spawn(move || loop {
             thread::sleep(SAVE_INTERVAL);
@@ -76,7 +80,7 @@ fn main() -> std::io::Result<()> {
                                 return;
                             }
                         };
-                        let mut session = Session::new(transport, status, encoder, profiles, catalog, world, chat, players);
+                        let mut session = Session::new(transport, status, encoder, profiles, catalog, world, chat, players, positions);
                         if let Err(error) = session.run() {
                             eprintln!("conexión {peer:?} terminada con error: {error:?}");
                         }

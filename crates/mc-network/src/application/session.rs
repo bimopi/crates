@@ -15,7 +15,7 @@ use crate::domain::{
     RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
 };
 use crate::ports::transport::Received;
-use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, ProfileResolver, StatusSource, Transport};
+use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource, StoredPosition, Transport};
 
 use super::codec::packet::Decoded;
 use super::codec::{error::CodecError, frame, packet};
@@ -54,7 +54,7 @@ impl From<CodecError> for SessionError {
     }
 }
 
-pub struct Session<'a, T, P, E, R, B, D> {
+pub struct Session<'a, T, P, E, R, B, D, S> {
     transport: T,
     status_source: &'a P,
     encoder: &'a E,
@@ -63,6 +63,7 @@ pub struct Session<'a, T, P, E, R, B, D> {
     world: &'a Mutex<WorldState>,
     broadcaster: &'a B,
     entities: &'a D,
+    player_store: &'a S,
     entity_id: i32,
     uuid: Uuid,
     joined: bool,
@@ -81,7 +82,7 @@ pub struct Session<'a, T, P, E, R, B, D> {
     subscription: Option<u64>,
 }
 
-impl<'a, T, P, E, R, B, D> Session<'a, T, P, E, R, B, D>
+impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
     T: Transport,
     P: StatusSource,
@@ -89,6 +90,7 @@ where
     R: ProfileResolver,
     B: Broadcaster,
     D: PlayerRegistry,
+    S: PlayerStore,
 {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -100,6 +102,7 @@ where
         world: &'a Mutex<WorldState>,
         broadcaster: &'a B,
         entities: &'a D,
+        player_store: &'a S,
     ) -> Self {
         Self {
             transport,
@@ -110,6 +113,7 @@ where
             world,
             broadcaster,
             entities,
+            player_store,
             entity_id: 0,
             uuid: Uuid::from_be_bytes([0; 16]),
             joined: false,
@@ -370,6 +374,13 @@ where
         }
     }
 
+    fn spawn_position(&self) -> (f64, f64, f64, f32, f32) {
+        match self.player_store.load(&self.player_name) {
+            Some(position) => (position.x, position.y, position.z, position.yaw, position.pitch),
+            None => (0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0),
+        }
+    }
+
     fn info_entry(&self) -> PlayerInfoEntry {
         PlayerInfoEntry {
             uuid: self.uuid,
@@ -490,6 +501,23 @@ where
         self.chat_rx = None;
         if self.joined {
             self.joined = false;
+            if let Some(player) = self
+                .entities
+                .snapshot()
+                .into_iter()
+                .find(|player| player.entity_id == self.entity_id)
+            {
+                self.player_store.save(
+                    &self.player_name,
+                    StoredPosition {
+                        x: player.x,
+                        y: player.y,
+                        z: player.z,
+                        yaw: player.yaw,
+                        pitch: player.pitch,
+                    },
+                );
+            }
             self.entities.remove(self.entity_id);
             if let Ok(payload) = packet::encode_clientbound(&ClientboundPacket::PlayerInfoRemove { uuids: vec![self.uuid] }, self.encoder)
             {
@@ -544,23 +572,23 @@ where
         }
         self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
         self.send(&ClientboundPacket::SetChunkCacheCenter { x: 0, z: 0 })?;
+        let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) = self.spawn_position();
         self.send(&ClientboundPacket::PlayerPosition {
             teleport_id: PLAYER_ENTITY_ID,
-            x: 0.5,
-            y: f64::from(FLOOR_TOP_Y + 1),
-            z: 0.5,
+            x: spawn_x,
+            y: spawn_y,
+            z: spawn_z,
         })?;
         let others = self.entities.snapshot();
-        let spawn_y = f64::from(FLOOR_TOP_Y + 1);
         self.entities.register(PlayerSnapshot {
             entity_id: self.entity_id,
             uuid: self.uuid,
             name: self.player_name.clone(),
-            x: 0.5,
+            x: spawn_x,
             y: spawn_y,
-            z: 0.5,
-            yaw: 0.0,
-            pitch: 0.0,
+            z: spawn_z,
+            yaw: spawn_yaw,
+            pitch: spawn_pitch,
         });
         self.send(&ClientboundPacket::PlayerInfoAdd {
             entries: vec![self.info_entry()],
@@ -599,11 +627,11 @@ where
             &ClientboundPacket::AddPlayerEntity {
                 entity_id: self.entity_id,
                 uuid: self.uuid,
-                x: 0.5,
+                x: spawn_x,
                 y: spawn_y,
-                z: 0.5,
-                yaw: 0.0,
-                pitch: 0.0,
+                z: spawn_z,
+                yaw: spawn_yaw,
+                pitch: spawn_pitch,
             },
             self.encoder,
         )?;
