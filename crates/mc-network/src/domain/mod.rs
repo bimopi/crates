@@ -1,4 +1,5 @@
 pub mod block_coord;
+pub mod block_palette;
 pub mod client_intent;
 pub mod command;
 pub mod configuration_stage;

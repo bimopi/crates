@@ -10,6 +10,7 @@ pub enum Command {
     Weather { rain: bool, thunder: bool },
     Difficulty { level: i32 },
     Time { ticks: i64 },
+    Block { name: String },
     Unknown,
 }
 
@@ -62,6 +63,9 @@ pub fn parse(line: &str) -> Command {
             Some("hard") | Some("3") => Command::Difficulty { level: 3 },
             _ => Command::Unknown,
         },
+        "block" => Command::Block {
+            name: rest.split_whitespace().next().unwrap_or("").to_owned(),
+        },
         "time" => {
             let mut words = rest.split_whitespace();
             let mode = words.next();
@@ -83,5 +87,5 @@ pub fn parse(line: &str) -> Command {
 }
 
 pub fn help_text() -> &'static str {
-    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>"
+    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>, /block <nombre>"
 }

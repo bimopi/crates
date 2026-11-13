@@ -7,6 +7,7 @@ use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     BIOME_REGISTRY, BLOCK_STATE_AIR, BLOCK_STATE_STONE, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
 };
+use crate::domain::block_palette;
 use crate::domain::command::{self, Command};
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::{
@@ -75,6 +76,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     teleport_id: i32,
     creative: bool,
     flying: bool,
+    place_state: i32,
     player_name: String,
     chat_rx: Option<Receiver<Vec<u8>>>,
     subscription: Option<u64>,
@@ -124,6 +126,7 @@ where
             teleport_id: 0,
             creative: true,
             flying: false,
+            place_state: BLOCK_STATE_STONE,
             player_name: String::new(),
             chat_rx: None,
             subscription: None,
@@ -303,7 +306,7 @@ where
                 sequence,
             } => {
                 if let Some(offset) = offset_for(direction) {
-                    self.change_block(position.offset(offset), BLOCK_STATE_STONE)?;
+                    self.change_block(position.offset(offset), self.place_state)?;
                 }
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
@@ -444,6 +447,16 @@ where
                 self.broadcast_packet(&ClientboundPacket::SetTime { total_ticks: ticks })?;
                 self.message_local(&format!("Hora fijada en {ticks} ticks"))
             }
+            Command::Block { name } => match block_palette::state_for(&name) {
+                Some(state) => {
+                    self.place_state = state;
+                    self.message_local(&format!("Ahora colocas: {name}"))
+                }
+                None => {
+                    let options = block_palette::names().join(", ");
+                    self.message_local(&format!("Bloque desconocido. Opciones: {options}"))
+                }
+            },
             Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
         }
     }
