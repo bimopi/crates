@@ -91,6 +91,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x07) => ServerboundPacket::ChatCommand {
             command: reader.read_string(MAX_CHAT_LENGTH)?,
         },
+        (ProtocolState::Play, 0x28) => ServerboundPacket::PlayerAbilities {
+            flying: reader.read_u8()? & 0x02 != 0,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
@@ -250,6 +253,30 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, 0x7c);
             out.extend_from_slice(&nbt::text_compound(text));
             out.push(0);
+        }
+        ClientboundPacket::Abilities {
+            invulnerable,
+            flying,
+            can_fly,
+            instabuild,
+        } => {
+            varint::write(&mut out, 0x41);
+            let mut flags = 0u8;
+            if *invulnerable {
+                flags |= 0x01;
+            }
+            if *flying {
+                flags |= 0x02;
+            }
+            if *can_fly {
+                flags |= 0x04;
+            }
+            if *instabuild {
+                flags |= 0x08;
+            }
+            out.push(flags);
+            out.extend_from_slice(&0.05f32.to_be_bytes());
+            out.extend_from_slice(&0.1f32.to_be_bytes());
         }
     }
     Ok(out)

@@ -37,6 +37,9 @@ pub enum ServerboundPacket {
     ChatCommand {
         command: String,
     },
+    PlayerAbilities {
+        flying: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,4 +66,10 @@ pub enum ClientboundPacket {
     BlockUpdate { position: BlockCoord, state: i32 },
     BlockChangedAck { sequence: i32 },
     SystemChat { text: String },
+    Abilities {
+        invulnerable: bool,
+        flying: bool,
+        can_fly: bool,
+        instabuild: bool,
+    },
 }

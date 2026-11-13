@@ -60,6 +60,8 @@ pub struct Session<'a, T, P, E, R, B> {
     last_keep_alive: Instant,
     keep_alive_id: i64,
     teleport_id: i32,
+    creative: bool,
+    flying: bool,
     player_name: String,
     seen_packets: HashSet<i32>,
     chat_rx: Option<Receiver<Vec<u8>>>,
@@ -98,6 +100,8 @@ where
             last_keep_alive: Instant::now(),
             keep_alive_id: 0,
             teleport_id: 0,
+            creative: true,
+            flying: false,
             player_name: String::new(),
             seen_packets: HashSet::new(),
             chat_rx: None,
@@ -306,7 +310,21 @@ where
                 self.run_command(&command)?;
                 Ok(true)
             }
+            ServerboundPacket::PlayerAbilities { flying } => {
+                self.flying = flying;
+                self.send_abilities()?;
+                Ok(true)
+            }
         }
+    }
+
+    fn send_abilities(&mut self) -> Result<(), SessionError> {
+        self.send(&ClientboundPacket::Abilities {
+            invulnerable: self.creative,
+            flying: self.flying,
+            can_fly: self.creative,
+            instabuild: self.creative,
+        })
     }
 
     fn run_command(&mut self, line: &str) -> Result<(), SessionError> {
@@ -315,10 +333,13 @@ where
             Command::Spawn => self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5),
             Command::Teleport { x, y, z } => self.teleport(x, y, z),
             Command::GameMode { creative } => {
+                self.creative = creative;
+                self.flying = false;
                 self.send(&ClientboundPacket::GameEvent {
                     event: 3,
                     param: if creative { 1.0 } else { 0.0 },
                 })?;
+                self.send_abilities()?;
                 self.message_local(if creative { "Modo creativo" } else { "Modo supervivencia" })
             }
             Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
@@ -386,6 +407,7 @@ where
             event: GAME_EVENT_LOAD_CHUNKS,
             param: 0.0,
         })?;
+        self.send_abilities()?;
         self.send(&ClientboundPacket::ChunkBatchStart)?;
         let mut batch_size = 0;
         for x in -VIEW_RADIUS..=VIEW_RADIUS {

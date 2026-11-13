@@ -43,6 +43,7 @@ Progreso de la conexión:
 - **Juego**: el cliente entra a un mundo plano (suelo de piedra en y=63, aire arriba) con 5×5 chunks alrededor del spawn. Mandamos login de juego, evento de carga, chunks con luz, posición del jugador y keepalive cada 10 segundos. Los paquetes que el cliente manda en juego se ignoran por ahora.
 - **Bloques**: el modo de juego es creativo. Romper un bloque lo pone en aire y colocar un bloque pone piedra (por ahora no hay inventario). Los cambios se guardan en memoria y aparecen al volver a entrar, pero se pierden al reiniciar el servidor. Otros jugadores todavía no ven los cambios en tiempo real.
 - **Chat**: los mensajes se difunden a todos los jugadores conectados, con avisos de entrada y salida. Los mensajes se muestran como chat del sistema (no hay chat firmado). - **Comandos**: `/help`, `/spawn`, `/tp <x> <y> <z>` y `/gamemode <survival|creative>`. La respuesta aparece como chat del sistema.
+- **Habilidades**: en creativo el jugador es invulnerable, construye al instante y puede volar (doble salto en el aire). El servidor confirma el estado de vuelo.
 
 El servidor lee los datos desde `MC_DATA_DIR`, que por defecto es `../server/minecraft-26.3/data/minecraft` (se ejecuta desde la carpeta `Crate`).
 
