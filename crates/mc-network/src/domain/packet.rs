@@ -1,0 +1,59 @@
+use super::{BlockCoord, ClientIntent, KnownPack, NetworkTagRegistry, PlayerProfile, ServerStatus, Uuid};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ServerboundPacket {
+    Intention {
+        protocol_version: i32,
+        host_name: String,
+        port: u16,
+        intent: ClientIntent,
+    },
+    StatusRequest,
+    PingRequest {
+        time: i64,
+    },
+    LoginHello {
+        name: String,
+        profile_id: Uuid,
+    },
+    LoginAcknowledged,
+    ConfigSelectKnownPacks {
+        packs: Vec<KnownPack>,
+    },
+    ConfigFinish,
+    PlayerAction {
+        action: i32,
+        position: BlockCoord,
+        sequence: i32,
+    },
+    UseItemOn {
+        position: BlockCoord,
+        direction: i32,
+        sequence: i32,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClientboundPacket {
+    StatusResponse(ServerStatus),
+    PongResponse { time: i64 },
+    LoginDisconnect { reason: String },
+    LoginFinished { profile: PlayerProfile, session_id: Uuid },
+    EnabledFeatures { features: Vec<String> },
+    SelectKnownPacks { packs: Vec<KnownPack> },
+    RegistryData { registry: String, entry_ids: Vec<String> },
+    UpdateTags { registries: Vec<NetworkTagRegistry> },
+    FinishConfiguration,
+    ConfigurationDisconnect { reason: String },
+    PlayDisconnect { reason: String },
+    PlayLogin { entity_id: i32, dimension_type_id: i32, view_radius: i32 },
+    GameEvent { event: u8, param: f32 },
+    ChunkBatchStart,
+    ChunkBatchFinished { batch_size: i32 },
+    LevelChunkWithLight { x: i32, z: i32, biome_id: i32, block_states: Vec<i32> },
+    SetChunkCacheCenter { x: i32, z: i32 },
+    PlayerPosition { teleport_id: i32, x: f64, y: f64, z: f64 },
+    KeepAlive { id: i64 },
+    BlockUpdate { position: BlockCoord, state: i32 },
+    BlockChangedAck { sequence: i32 },
+}

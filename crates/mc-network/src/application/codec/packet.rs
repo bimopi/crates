@@ -1,0 +1,244 @@
+use crate::domain::flat_world::DIMENSION_KEY;
+use crate::domain::{ClientIntent, ClientboundPacket, KnownPack, ProtocolState, ServerboundPacket};
+use crate::ports::JsonEncoder;
+
+use super::{chunk, error::CodecError, nbt, position, reader::Reader, varint, writer};
+
+const MAX_HOST_LENGTH: usize = 255;
+const MAX_PLAYER_NAME_LENGTH: usize = 16;
+const MAX_IDENTIFIER_LENGTH: usize = 32767;
+const MAX_KNOWN_PACKS: usize = 64;
+const MAX_PLAYERS: i32 = 20;
+const GAME_TYPE_CREATIVE: i32 = 1;
+const SEA_LEVEL: i32 = 63;
+
+pub enum Decoded {
+    Packet(ServerboundPacket),
+    Unknown { id: i32 },
+}
+
+pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decoded, CodecError> {
+    let mut reader = Reader::new(payload);
+    let id = reader.read_varint()?;
+    let packet = match (state, id) {
+        (ProtocolState::Handshake, 0x00) => {
+            let protocol_version = reader.read_varint()?;
+            let host_name = reader.read_string(MAX_HOST_LENGTH)?;
+            let port = reader.read_u16()?;
+            let intent_id = reader.read_varint()?;
+            let intent = ClientIntent::from_id(intent_id).ok_or(CodecError::UnknownIntent(intent_id))?;
+            ServerboundPacket::Intention {
+                protocol_version,
+                host_name,
+                port,
+                intent,
+            }
+        }
+        (ProtocolState::Status, 0x00) => ServerboundPacket::StatusRequest,
+        (ProtocolState::Status, 0x01) => ServerboundPacket::PingRequest {
+            time: reader.read_i64()?,
+        },
+        (ProtocolState::Login, 0x00) => {
+            let name = reader.read_string(MAX_PLAYER_NAME_LENGTH)?;
+            let profile_id = reader.read_uuid()?;
+            ServerboundPacket::LoginHello { name, profile_id }
+        }
+        (ProtocolState::Login, 0x03) => ServerboundPacket::LoginAcknowledged,
+        (ProtocolState::Configuration, 0x03) => ServerboundPacket::ConfigFinish,
+        (ProtocolState::Configuration, 0x07) => {
+            let count = reader.read_varint()?;
+            let count = usize::try_from(count).map_err(|_| CodecError::InvalidStringLength(count))?;
+            if count > MAX_KNOWN_PACKS {
+                return Err(CodecError::TooManyKnownPacks(count));
+            }
+            let mut packs = Vec::with_capacity(count);
+            for _ in 0..count {
+                packs.push(KnownPack {
+                    namespace: reader.read_string(MAX_IDENTIFIER_LENGTH)?,
+                    id: reader.read_string(MAX_IDENTIFIER_LENGTH)?,
+                    version: reader.read_string(MAX_IDENTIFIER_LENGTH)?,
+                });
+            }
+            ServerboundPacket::ConfigSelectKnownPacks { packs }
+        }
+        (ProtocolState::Play, 0x29) => {
+            let action = reader.read_varint()?;
+            let position = position::unpack(reader.read_i64()?);
+            let _direction = reader.read_u8()?;
+            let sequence = reader.read_varint()?;
+            ServerboundPacket::PlayerAction {
+                action,
+                position,
+                sequence,
+            }
+        }
+        (ProtocolState::Play, 0x42) => {
+            let _hand = reader.read_varint()?;
+            let position = position::unpack(reader.read_i64()?);
+            let direction = reader.read_varint()?;
+            reader.skip(14)?;
+            let sequence = reader.read_varint()?;
+            ServerboundPacket::UseItemOn {
+                position,
+                direction,
+                sequence,
+            }
+        }
+        (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
+        _ => return Err(CodecError::UnknownPacket { state, id }),
+    };
+    Ok(Decoded::Packet(packet))
+}
+
+pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &E) -> Result<Vec<u8>, CodecError> {
+    let mut out = Vec::new();
+    match packet {
+        ClientboundPacket::StatusResponse(status) => {
+            varint::write(&mut out, 0x00);
+            writer::write_string(&mut out, &encoder.status(status));
+        }
+        ClientboundPacket::PongResponse { time } => {
+            varint::write(&mut out, 0x01);
+            out.extend_from_slice(&time.to_be_bytes());
+        }
+        ClientboundPacket::LoginDisconnect { reason } => {
+            varint::write(&mut out, 0x00);
+            writer::write_string(&mut out, &encoder.text_component(reason));
+        }
+        ClientboundPacket::LoginFinished { profile, session_id } => {
+            varint::write(&mut out, 0x02);
+            writer::write_uuid(&mut out, profile.id);
+            writer::write_string(&mut out, &profile.name);
+            varint::write(&mut out, 0);
+            writer::write_uuid(&mut out, *session_id);
+        }
+        ClientboundPacket::EnabledFeatures { features } => {
+            varint::write(&mut out, 0x0d);
+            varint::write(&mut out, features.len() as i32);
+            for feature in features {
+                writer::write_string(&mut out, feature);
+            }
+        }
+        ClientboundPacket::SelectKnownPacks { packs } => {
+            varint::write(&mut out, 0x0f);
+            varint::write(&mut out, packs.len() as i32);
+            for pack in packs {
+                writer::write_string(&mut out, &pack.namespace);
+                writer::write_string(&mut out, &pack.id);
+                writer::write_string(&mut out, &pack.version);
+            }
+        }
+        ClientboundPacket::RegistryData { registry, entry_ids } => {
+            varint::write(&mut out, 0x07);
+            writer::write_string(&mut out, registry);
+            varint::write(&mut out, entry_ids.len() as i32);
+            for id in entry_ids {
+                writer::write_string(&mut out, id);
+                out.push(0);
+            }
+        }
+        ClientboundPacket::UpdateTags { registries } => {
+            varint::write(&mut out, 0x0e);
+            varint::write(&mut out, registries.len() as i32);
+            for registry in registries {
+                writer::write_string(&mut out, &registry.key);
+                varint::write(&mut out, registry.tags.len() as i32);
+                for tag in &registry.tags {
+                    writer::write_string(&mut out, &tag.name);
+                    varint::write(&mut out, tag.ids.len() as i32);
+                    for id in &tag.ids {
+                        varint::write(&mut out, *id);
+                    }
+                }
+            }
+        }
+        ClientboundPacket::FinishConfiguration => {
+            varint::write(&mut out, 0x03);
+        }
+        ClientboundPacket::ConfigurationDisconnect { reason } => {
+            varint::write(&mut out, 0x02);
+            out.extend_from_slice(&nbt::text_compound(reason));
+        }
+        ClientboundPacket::PlayDisconnect { reason } => {
+            varint::write(&mut out, 0x20);
+            out.extend_from_slice(&nbt::text_compound(reason));
+        }
+        ClientboundPacket::PlayLogin {
+            entity_id,
+            dimension_type_id,
+            view_radius,
+        } => {
+            varint::write(&mut out, 0x32);
+            out.extend_from_slice(&entity_id.to_be_bytes());
+            out.push(0);
+            varint::write(&mut out, 1);
+            writer::write_string(&mut out, DIMENSION_KEY);
+            varint::write(&mut out, MAX_PLAYERS);
+            varint::write(&mut out, *view_radius);
+            varint::write(&mut out, *view_radius);
+            out.push(0);
+            out.push(1);
+            out.push(0);
+            varint::write(&mut out, *dimension_type_id);
+            writer::write_string(&mut out, DIMENSION_KEY);
+            out.extend_from_slice(&0i64.to_be_bytes());
+            varint::write(&mut out, GAME_TYPE_CREATIVE);
+            varint::write(&mut out, 0);
+            out.push(0);
+            out.push(0);
+            out.push(0);
+            varint::write(&mut out, 0);
+            varint::write(&mut out, SEA_LEVEL);
+            out.push(0);
+            out.push(0);
+        }
+        ClientboundPacket::GameEvent { event, param } => {
+            varint::write(&mut out, 0x27);
+            out.push(*event);
+            out.extend_from_slice(&param.to_be_bytes());
+        }
+        ClientboundPacket::ChunkBatchStart => {
+            varint::write(&mut out, 0x0c);
+        }
+        ClientboundPacket::ChunkBatchFinished { batch_size } => {
+            varint::write(&mut out, 0x0b);
+            varint::write(&mut out, *batch_size);
+        }
+        ClientboundPacket::LevelChunkWithLight { x, z, biome_id, block_states } => {
+            varint::write(&mut out, 0x2e);
+            chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states)?;
+        }
+        ClientboundPacket::SetChunkCacheCenter { x, z } => {
+            varint::write(&mut out, 0x60);
+            varint::write(&mut out, *x);
+            varint::write(&mut out, *z);
+        }
+        ClientboundPacket::PlayerPosition { teleport_id, x, y, z } => {
+            varint::write(&mut out, 0x49);
+            varint::write(&mut out, *teleport_id);
+            out.extend_from_slice(&x.to_be_bytes());
+            out.extend_from_slice(&y.to_be_bytes());
+            out.extend_from_slice(&z.to_be_bytes());
+            out.extend_from_slice(&0f64.to_be_bytes());
+            out.extend_from_slice(&0f64.to_be_bytes());
+            out.extend_from_slice(&0f64.to_be_bytes());
+            out.extend_from_slice(&0f32.to_be_bytes());
+            out.extend_from_slice(&0f32.to_be_bytes());
+            out.extend_from_slice(&0i32.to_be_bytes());
+        }
+        ClientboundPacket::KeepAlive { id } => {
+            varint::write(&mut out, 0x2d);
+            out.extend_from_slice(&id.to_be_bytes());
+        }
+        ClientboundPacket::BlockUpdate { position: block, state } => {
+            varint::write(&mut out, 0x08);
+            out.extend_from_slice(&position::pack(*block).to_be_bytes());
+            varint::write(&mut out, *state);
+        }
+        ClientboundPacket::BlockChangedAck { sequence } => {
+            varint::write(&mut out, 0x04);
+            varint::write(&mut out, *sequence);
+        }
+    }
+    Ok(out)
+}

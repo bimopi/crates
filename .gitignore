@@ -1,0 +1,20 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# Estado del mundo en tiempo de ejecución (lo escribe el servidor)
+/world-overrides.txt
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+
+# Editores
+.idea/
+.vscode/
+*.swp
+
+# Logs y variables de entorno
+*.log
+.env
+.env.*

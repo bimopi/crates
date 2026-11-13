@@ -1,0 +1,348 @@
+use std::collections::HashSet;
+use std::io;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::domain::direction::offset_for;
+use crate::domain::flat_world::{
+    BIOME_REGISTRY, BLOCK_STATE_AIR, BLOCK_STATE_STONE, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
+};
+use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use crate::domain::{
+    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, KnownPack, LoginStage, ProtocolState, RegistryCatalog, ServerboundPacket,
+    WorldState, is_valid_player_name,
+};
+use crate::ports::transport::Received;
+use crate::ports::{JsonEncoder, ProfileResolver, StatusSource, Transport};
+
+use super::codec::packet::Decoded;
+use super::codec::{error::CodecError, frame, packet};
+
+const VANILLA_FEATURE: &str = "minecraft:vanilla";
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
+const PLAYER_ENTITY_ID: i32 = 1;
+const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
+
+#[derive(Debug)]
+pub enum SessionError {
+    Io(io::Error),
+    Codec(CodecError),
+    MissingRegistryEntry { registry: String, entry: String },
+}
+
+impl From<io::Error> for SessionError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<CodecError> for SessionError {
+    fn from(error: CodecError) -> Self {
+        Self::Codec(error)
+    }
+}
+
+pub struct Session<'a, T, P, E, R> {
+    transport: T,
+    status_source: &'a P,
+    encoder: &'a E,
+    profiles: &'a R,
+    catalog: &'a RegistryCatalog,
+    world: &'a Mutex<WorldState>,
+    state: ProtocolState,
+    status_requested: bool,
+    login_stage: LoginStage,
+    configuration_stage: ConfigurationStage,
+    last_keep_alive: Instant,
+    keep_alive_id: i64,
+    player_name: String,
+    seen_packets: HashSet<i32>,
+}
+
+impl<'a, T, P, E, R> Session<'a, T, P, E, R>
+where
+    T: Transport,
+    P: StatusSource,
+    E: JsonEncoder,
+    R: ProfileResolver,
+{
+    pub fn new(
+        transport: T,
+        status_source: &'a P,
+        encoder: &'a E,
+        profiles: &'a R,
+        catalog: &'a RegistryCatalog,
+        world: &'a Mutex<WorldState>,
+    ) -> Self {
+        Self {
+            transport,
+            status_source,
+            encoder,
+            profiles,
+            catalog,
+            world,
+            state: ProtocolState::Handshake,
+            status_requested: false,
+            login_stage: LoginStage::Hello,
+            configuration_stage: ConfigurationStage::AwaitingKnownPacks,
+            last_keep_alive: Instant::now(),
+            keep_alive_id: 0,
+            player_name: String::new(),
+            seen_packets: HashSet::new(),
+        }
+    }
+
+    pub fn run(&mut self) -> Result<(), SessionError> {
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            match self.transport.read(&mut chunk)? {
+                Received::Closed => return Ok(()),
+                Received::Idle => self.keep_alive_if_due()?,
+                Received::Bytes(read) => {
+                    buffer.extend_from_slice(&chunk[..read]);
+                    while let Some((payload, consumed)) = frame::decode(&buffer)? {
+                        buffer.drain(..consumed);
+                        match packet::decode_serverbound(self.state, &payload)? {
+                            Decoded::Packet(received) => {
+                                if !self.handle(received)? {
+                                    return Ok(());
+                                }
+                            }
+                            Decoded::Unknown { id } => {
+                                if self.seen_packets.insert(id) {
+                                    let hex = payload.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ");
+                                    println!("[debug] paquete sin manejar id=0x{id:02X} estado={:?} bytes={hex}", self.state);
+                                }
+                            }
+                        }
+                    }
+                    self.keep_alive_if_due()?;
+                }
+            }
+        }
+    }
+
+    fn handle(&mut self, packet: ServerboundPacket) -> Result<bool, SessionError> {
+        match packet {
+            ServerboundPacket::Intention {
+                intent: ClientIntent::Status,
+                ..
+            } => {
+                self.state = ProtocolState::Status;
+                Ok(true)
+            }
+            ServerboundPacket::Intention {
+                protocol_version,
+                intent: ClientIntent::Login,
+                ..
+            } => {
+                if protocol_version != PROTOCOL_VERSION {
+                    let reason = format!("Versión incompatible: el servidor usa {GAME_VERSION_NAME}");
+                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Login;
+                self.login_stage = LoginStage::Hello;
+                Ok(true)
+            }
+            ServerboundPacket::Intention {
+                intent: ClientIntent::Transfer,
+                ..
+            } => {
+                let reason = "Las transferencias no están soportadas".to_owned();
+                self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                Ok(false)
+            }
+            ServerboundPacket::StatusRequest => {
+                if self.status_requested {
+                    return Ok(false);
+                }
+                self.status_requested = true;
+                let status = self.status_source.current_status();
+                self.send(&ClientboundPacket::StatusResponse(status))?;
+                Ok(true)
+            }
+            ServerboundPacket::PingRequest { time } => {
+                self.send(&ClientboundPacket::PongResponse { time })?;
+                Ok(false)
+            }
+            ServerboundPacket::LoginHello { name, .. } => {
+                if self.login_stage != LoginStage::Hello {
+                    return Ok(false);
+                }
+                if !is_valid_player_name(&name) {
+                    let reason = "Nombre de jugador no válido".to_owned();
+                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                    return Ok(false);
+                }
+                let profile = self.profiles.offline_profile(&name);
+                let session_id = self.profiles.new_session_id();
+                self.player_name = name;
+                self.send(&ClientboundPacket::LoginFinished { profile, session_id })?;
+                self.login_stage = LoginStage::AwaitingAcknowledgement;
+                Ok(true)
+            }
+            ServerboundPacket::LoginAcknowledged => {
+                if self.login_stage != LoginStage::AwaitingAcknowledgement {
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Configuration;
+                self.configuration_stage = ConfigurationStage::AwaitingKnownPacks;
+                self.send(&ClientboundPacket::EnabledFeatures {
+                    features: vec![VANILLA_FEATURE.to_owned()],
+                })?;
+                self.send(&ClientboundPacket::SelectKnownPacks {
+                    packs: vec![KnownPack::vanilla_core()],
+                })?;
+                Ok(true)
+            }
+            ServerboundPacket::ConfigSelectKnownPacks { packs } => {
+                if self.configuration_stage != ConfigurationStage::AwaitingKnownPacks {
+                    return Ok(false);
+                }
+                if packs != vec![KnownPack::vanilla_core()] {
+                    let reason = format!("Tu cliente necesita el paquete vanilla {GAME_VERSION_NAME}");
+                    self.send(&ClientboundPacket::ConfigurationDisconnect { reason })?;
+                    return Ok(false);
+                }
+                let catalog = self.catalog;
+                for registry in &catalog.registries {
+                    self.send(&ClientboundPacket::RegistryData {
+                        registry: registry.key.clone(),
+                        entry_ids: registry.entry_ids.clone(),
+                    })?;
+                }
+                self.send(&ClientboundPacket::UpdateTags {
+                    registries: catalog.tags.clone(),
+                })?;
+                self.send(&ClientboundPacket::FinishConfiguration)?;
+                self.configuration_stage = ConfigurationStage::AwaitingFinish;
+                Ok(true)
+            }
+            ServerboundPacket::ConfigFinish => {
+                if self.configuration_stage != ConfigurationStage::AwaitingFinish {
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Play;
+                self.last_keep_alive = Instant::now();
+                self.send_join_world()?;
+                Ok(true)
+            }
+            ServerboundPacket::PlayerAction {
+                action,
+                position,
+                sequence,
+            } => {
+                println!(
+                    "[debug] acción de jugador action={action} pos={},{},{}",
+                    position.x, position.y, position.z
+                );
+                if action <= BLOCK_ACTION_STOP_DESTROY {
+                    self.change_block(position, BLOCK_STATE_AIR)?;
+                }
+                self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+            ServerboundPacket::UseItemOn {
+                position,
+                direction,
+                sequence,
+            } => {
+                println!(
+                    "[debug] usar ítem sobre pos={},{},{} cara={direction}",
+                    position.x, position.y, position.z
+                );
+                if let Some(offset) = offset_for(direction) {
+                    self.change_block(position.offset(offset), BLOCK_STATE_STONE)?;
+                }
+                self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+        }
+    }
+
+    fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<(), SessionError> {
+        let changed = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_block_state(position, state);
+        if changed {
+            println!("[mundo] {} cambió el bloque {},{},{} a estado {}", self.player_name, position.x, position.y, position.z, state);
+            self.send(&ClientboundPacket::BlockUpdate { position, state })?;
+        }
+        Ok(())
+    }
+
+    fn send_join_world(&mut self) -> Result<(), SessionError> {
+        println!("[jugador] {} entra al mundo", self.player_name);
+        let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
+        let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
+        self.send(&ClientboundPacket::PlayLogin {
+            entity_id: PLAYER_ENTITY_ID,
+            dimension_type_id,
+            view_radius: VIEW_RADIUS,
+        })?;
+        self.send(&ClientboundPacket::GameEvent {
+            event: GAME_EVENT_LOAD_CHUNKS,
+            param: 0.0,
+        })?;
+        self.send(&ClientboundPacket::ChunkBatchStart)?;
+        let mut batch_size = 0;
+        for x in -VIEW_RADIUS..=VIEW_RADIUS {
+            for z in -VIEW_RADIUS..=VIEW_RADIUS {
+                let block_states = self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .chunk_block_states(x, z);
+                self.send(&ClientboundPacket::LevelChunkWithLight {
+                    x,
+                    z,
+                    biome_id,
+                    block_states,
+                })?;
+                batch_size += 1;
+            }
+        }
+        self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
+        self.send(&ClientboundPacket::SetChunkCacheCenter { x: 0, z: 0 })?;
+        self.send(&ClientboundPacket::PlayerPosition {
+            teleport_id: PLAYER_ENTITY_ID,
+            x: 0.5,
+            y: f64::from(FLOOR_TOP_Y + 1),
+            z: 0.5,
+        })?;
+        Ok(())
+    }
+
+    fn registry_index(&self, registry: &str, entry: &str) -> Result<i32, SessionError> {
+        self.catalog
+            .registries
+            .iter()
+            .find(|candidate| candidate.key == registry)
+            .and_then(|candidate| candidate.entry_ids.iter().position(|id| id == entry))
+            .map(|index| index as i32)
+            .ok_or_else(|| SessionError::MissingRegistryEntry {
+                registry: registry.to_owned(),
+                entry: entry.to_owned(),
+            })
+    }
+
+    fn keep_alive_if_due(&mut self) -> Result<(), SessionError> {
+        if self.state != ProtocolState::Play || self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL {
+            return Ok(());
+        }
+        self.keep_alive_id += 1;
+        self.last_keep_alive = Instant::now();
+        self.send(&ClientboundPacket::KeepAlive { id: self.keep_alive_id })
+    }
+
+    fn send(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(packet, self.encoder)?;
+        self.transport.write_all(&frame::encode(&payload))?;
+        Ok(())
+    }
+}

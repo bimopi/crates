@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/mc-shared",
+    "crates/mc-world",
+    "crates/mc-network",
+    "crates/mc-commands",
+    "crates/mc-registry",
+    "crates/mc-progress",
+    "crates/mc-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"

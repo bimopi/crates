@@ -1,0 +1,12 @@
+[package]
+name = "mc-server"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mc-shared = { path = "../mc-shared" }
+mc-world = { path = "../mc-world" }
+mc-network = { path = "../mc-network" }
+mc-commands = { path = "../mc-commands" }
+mc-registry = { path = "../mc-registry" }
+mc-progress = { path = "../mc-progress" }

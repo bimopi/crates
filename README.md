@@ -1,0 +1,55 @@
+# Crate: servidor de Minecraft en Rust (arquitectura hexagonal)
+
+Workspace de Cargo con un crate por contexto. Cada crate tiene las mismas capas:
+
+```
+src/
+├── domain/       # tipos puros del juego (sin dependencias externas)
+├── ports/        # traits: lo que el núcleo necesita del exterior
+├── application/  # casos de uso que combinan dominio y puertos
+└── adapters/     # implementaciones concretas de los puertos (red, disco, memoria...)
+```
+
+Regla: `domain` no conoce a nadie; `application` solo usa `domain` y `ports`; `adapters` implementa `ports`.
+
+## Crates
+
+| Crate | Paquetes Java de origen | Archivos `.java` | Estado |
+|---|---|---|---|
+| `mc-shared` | `core`, `util`, `nbt` | 901 | Identifier (ResourceLocation) |
+| `mc-world` | `world` | 2.715 | BlockPos, BlockStore, adaptador en memoria |
+| `mc-network` | `network` | 416 | Handshake, status, ping, login offline y configuración sobre TCP (juego pendiente) |
+| `mc-commands` | `commands` | 124 | Command, CommandDispatcher |
+| `mc-registry` | `data`, `tags`, `resources`, `references`, `sounds` | 226 | Tag, TagRegistry |
+| `mc-progress` | `advancements`, `stats`, `recipebook` | 128 | Advancement, ProgressService |
+| `mc-server` | `server`, `gametest`, `gizmos`, `locale` | 498 | Binario: punto de ensamblaje |
+
+Pendiente de asignar: `gametest` y `gizmos` (se decidirán cuando lleguemos a ellos).
+
+## Comandos
+
+```powershell
+cargo +1.97.0 check          # compilar todo
+cargo +1.97.0 test           # tests unitarios
+cargo +1.97.0 run -p mc-server
+```
+
+Con `mc-server` corriendo, el servidor escucha en el puerto `25565`. Desde el cliente de Minecraft 26.3 oficial puedes añadirlo como `localhost` (modo offline, sin autenticación de Mojang).
+
+Progreso de la conexión:
+- **Status y ping**: se ven en la lista de servidores.
+- **Login offline**: el cliente entra y recibe su perfil.
+- **Configuración**: el servidor sincroniza los registros desde los JSON de `server/minecraft-26.3/data/minecraft` (32 registros, 432 entradas) y envía los tags.
+- **Juego**: el cliente entra a un mundo plano (suelo de piedra en y=63, aire arriba) con 5×5 chunks alrededor del spawn. Mandamos login de juego, evento de carga, chunks con luz, posición del jugador y keepalive cada 10 segundos. Los paquetes que el cliente manda en juego se ignoran por ahora.
+- **Bloques**: el modo de juego es creativo. Romper un bloque lo pone en aire y colocar un bloque pone piedra (por ahora no hay inventario). Los cambios se guardan en memoria y aparecen al volver a entrar, pero se pierden al reiniciar el servidor. Otros jugadores todavía no ven los cambios en tiempo real.
+
+El servidor lee los datos desde `MC_DATA_DIR`, que por defecto es `../server/minecraft-26.3/data/minecraft` (se ejecuta desde la carpeta `Crate`).
+
+Nota: en este PC el toolchain `stable` no tiene `rustc` instalado, por eso se usa `+1.97.0`.
+
+## Cómo portar un paquete
+
+1. Pasar los tipos puros del paquete Java a `domain/` (un archivo por tipo).
+2. Identificar lo que el paquete necesita del exterior (disco, red, reloj) y definirlo como trait en `ports/`.
+3. Escribir la lógica en `application/` usando solo esos traits.
+4. Implementar los adaptadores en `adapters/` y conectarlos en `mc-server/src/main.rs`.

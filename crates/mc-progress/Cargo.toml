@@ -1,0 +1,7 @@
+[package]
+name = "mc-progress"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+mc-shared = { path = "../mc-shared" }

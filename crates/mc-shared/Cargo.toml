@@ -1,0 +1,6 @@
+[package]
+name = "mc-shared"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
