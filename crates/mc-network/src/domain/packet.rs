@@ -31,6 +31,9 @@ pub enum ServerboundPacket {
         direction: i32,
         sequence: i32,
     },
+    Chat {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -56,4 +59,5 @@ pub enum ClientboundPacket {
     KeepAlive { id: i64 },
     BlockUpdate { position: BlockCoord, state: i32 },
     BlockChangedAck { sequence: i32 },
+    SystemChat { text: String },
 }

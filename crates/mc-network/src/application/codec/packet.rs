@@ -8,6 +8,7 @@ const MAX_HOST_LENGTH: usize = 255;
 const MAX_PLAYER_NAME_LENGTH: usize = 16;
 const MAX_IDENTIFIER_LENGTH: usize = 32767;
 const MAX_KNOWN_PACKS: usize = 64;
+const MAX_CHAT_LENGTH: usize = 256;
 const MAX_PLAYERS: i32 = 20;
 const GAME_TYPE_CREATIVE: i32 = 1;
 const SEA_LEVEL: i32 = 63;
@@ -84,6 +85,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 sequence,
             }
         }
+        (ProtocolState::Play, 0x09) => ServerboundPacket::Chat {
+            message: reader.read_string(MAX_CHAT_LENGTH)?,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
@@ -238,6 +242,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
         ClientboundPacket::BlockChangedAck { sequence } => {
             varint::write(&mut out, 0x04);
             varint::write(&mut out, *sequence);
+        }
+        ClientboundPacket::SystemChat { text } => {
+            varint::write(&mut out, 0x7c);
+            out.extend_from_slice(&nbt::text_compound(text));
+            out.push(0);
         }
     }
     Ok(out)

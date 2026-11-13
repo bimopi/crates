@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io;
+use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,7 @@ use crate::domain::{
     WorldState, is_valid_player_name,
 };
 use crate::ports::transport::Received;
-use crate::ports::{JsonEncoder, ProfileResolver, StatusSource, Transport};
+use crate::ports::{Broadcaster, JsonEncoder, ProfileResolver, StatusSource, Transport};
 
 use super::codec::packet::Decoded;
 use super::codec::{error::CodecError, frame, packet};
@@ -43,13 +44,14 @@ impl From<CodecError> for SessionError {
     }
 }
 
-pub struct Session<'a, T, P, E, R> {
+pub struct Session<'a, T, P, E, R, B> {
     transport: T,
     status_source: &'a P,
     encoder: &'a E,
     profiles: &'a R,
     catalog: &'a RegistryCatalog,
     world: &'a Mutex<WorldState>,
+    broadcaster: &'a B,
     state: ProtocolState,
     status_requested: bool,
     login_stage: LoginStage,
@@ -58,14 +60,17 @@ pub struct Session<'a, T, P, E, R> {
     keep_alive_id: i64,
     player_name: String,
     seen_packets: HashSet<i32>,
+    chat_rx: Option<Receiver<Vec<u8>>>,
+    subscription: Option<u64>,
 }
 
-impl<'a, T, P, E, R> Session<'a, T, P, E, R>
+impl<'a, T, P, E, R, B> Session<'a, T, P, E, R, B>
 where
     T: Transport,
     P: StatusSource,
     E: JsonEncoder,
     R: ProfileResolver,
+    B: Broadcaster,
 {
     pub fn new(
         transport: T,
@@ -74,6 +79,7 @@ where
         profiles: &'a R,
         catalog: &'a RegistryCatalog,
         world: &'a Mutex<WorldState>,
+        broadcaster: &'a B,
     ) -> Self {
         Self {
             transport,
@@ -82,6 +88,7 @@ where
             profiles,
             catalog,
             world,
+            broadcaster,
             state: ProtocolState::Handshake,
             status_requested: false,
             login_stage: LoginStage::Hello,
@@ -90,16 +97,27 @@ where
             keep_alive_id: 0,
             player_name: String::new(),
             seen_packets: HashSet::new(),
+            chat_rx: None,
+            subscription: None,
         }
     }
 
     pub fn run(&mut self) -> Result<(), SessionError> {
+        let result = self.run_inner();
+        self.leave();
+        result
+    }
+
+    fn run_inner(&mut self) -> Result<(), SessionError> {
         let mut buffer = Vec::new();
         let mut chunk = [0u8; 1024];
         loop {
             match self.transport.read(&mut chunk)? {
                 Received::Closed => return Ok(()),
-                Received::Idle => self.keep_alive_if_due()?,
+                Received::Idle => {
+                    self.flush_outgoing()?;
+                    self.keep_alive_if_due()?;
+                }
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
                     while let Some((payload, consumed)) = frame::decode(&buffer)? {
@@ -118,10 +136,24 @@ where
                             }
                         }
                     }
+                    self.flush_outgoing()?;
                     self.keep_alive_if_due()?;
                 }
             }
         }
+    }
+
+    fn flush_outgoing(&mut self) -> Result<(), SessionError> {
+        let mut pending = Vec::new();
+        if let Some(receiver) = &self.chat_rx {
+            while let Ok(bytes) = receiver.try_recv() {
+                pending.push(bytes);
+            }
+        }
+        for bytes in pending {
+            self.transport.write_all(&bytes)?;
+        }
+        Ok(())
     }
 
     fn handle(&mut self, packet: ServerboundPacket) -> Result<bool, SessionError> {
@@ -260,7 +292,19 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::Chat { message } => {
+                let text = format!("<{}> {}", self.player_name, message);
+                println!("[chat] {text}");
+                self.broadcast_system(text)?;
+                Ok(true)
+            }
         }
+    }
+
+    fn broadcast_system(&mut self, text: String) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(&ClientboundPacket::SystemChat { text }, self.encoder)?;
+        self.broadcaster.broadcast(frame::encode(&payload));
+        Ok(())
     }
 
     fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<(), SessionError> {
@@ -276,8 +320,22 @@ where
         Ok(())
     }
 
+    fn leave(&mut self) {
+        if let Some(id) = self.subscription.take() {
+            self.broadcaster.unregister(id);
+        }
+        self.chat_rx = None;
+        if !self.player_name.is_empty() {
+            let text = format!("{} salió del juego", self.player_name);
+            let _ = self.broadcast_system(text);
+        }
+    }
+
     fn send_join_world(&mut self) -> Result<(), SessionError> {
         println!("[jugador] {} entra al mundo", self.player_name);
+        let (id, receiver) = self.broadcaster.register();
+        self.subscription = Some(id);
+        self.chat_rx = Some(receiver);
         let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
         let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
         self.send(&ClientboundPacket::PlayLogin {
@@ -315,6 +373,8 @@ where
             y: f64::from(FLOOR_TOP_Y + 1),
             z: 0.5,
         })?;
+        let text = format!("{} se unió al juego", self.player_name);
+        self.broadcast_system(text)?;
         Ok(())
     }
 

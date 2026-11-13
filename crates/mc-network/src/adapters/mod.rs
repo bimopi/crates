@@ -1,5 +1,6 @@
 pub mod data_pack;
 pub mod json;
+pub mod local_chat;
 pub mod offline_profiles;
 pub mod static_status;
 pub mod tcp;
