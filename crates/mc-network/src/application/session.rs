@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::io;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
@@ -77,7 +76,6 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     creative: bool,
     flying: bool,
     player_name: String,
-    seen_packets: HashSet<i32>,
     chat_rx: Option<Receiver<Vec<u8>>>,
     subscription: Option<u64>,
 }
@@ -127,7 +125,6 @@ where
             creative: true,
             flying: false,
             player_name: String::new(),
-            seen_packets: HashSet::new(),
             chat_rx: None,
             subscription: None,
         }
@@ -159,12 +156,7 @@ where
                                     return Ok(());
                                 }
                             }
-                            Decoded::Unknown { id } => {
-                                if self.seen_packets.insert(id) {
-                                    let hex = payload.iter().map(|byte| format!("{byte:02X}")).collect::<Vec<_>>().join(" ");
-                                    println!("[debug] paquete sin manejar id=0x{id:02X} estado={:?} bytes={hex}", self.state);
-                                }
-                            }
+                            Decoded::Unknown { .. } => {}
                         }
                     }
                     self.flush_outgoing()?;
@@ -299,10 +291,6 @@ where
                 position,
                 sequence,
             } => {
-                println!(
-                    "[debug] acción de jugador action={action} pos={},{},{}",
-                    position.x, position.y, position.z
-                );
                 if action <= BLOCK_ACTION_STOP_DESTROY {
                     self.change_block(position, BLOCK_STATE_AIR)?;
                 }
@@ -314,10 +302,6 @@ where
                 direction,
                 sequence,
             } => {
-                println!(
-                    "[debug] usar ítem sobre pos={},{},{} cara={direction}",
-                    position.x, position.y, position.z
-                );
                 if let Some(offset) = offset_for(direction) {
                     self.change_block(position.offset(offset), BLOCK_STATE_STONE)?;
                 }

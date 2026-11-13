@@ -4,6 +4,7 @@
 
 # Estado del mundo en tiempo de ejecución (lo escribe el servidor)
 /world-overrides.txt
+/players.txt
 
 # Sistema operativo
 .DS_Store
