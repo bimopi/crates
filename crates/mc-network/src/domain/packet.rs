@@ -1,6 +1,6 @@
 use super::{BlockCoord, ClientIntent, KnownPack, NetworkTagRegistry, PlayerProfile, ServerStatus, Uuid};
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ServerboundPacket {
     Intention {
         protocol_version: i32,
@@ -40,6 +40,17 @@ pub enum ServerboundPacket {
     PlayerAbilities {
         flying: bool,
     },
+    MovePlayer {
+        position: Option<(f64, f64, f64)>,
+        rotation: Option<(f32, f32)>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayerInfoEntry {
+    pub uuid: Uuid,
+    pub name: String,
+    pub game_mode: i32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,4 +83,9 @@ pub enum ClientboundPacket {
         can_fly: bool,
         instabuild: bool,
     },
+    PlayerInfoAdd { entries: Vec<PlayerInfoEntry> },
+    PlayerInfoRemove { uuids: Vec<Uuid> },
+    AddPlayerEntity { entity_id: i32, uuid: Uuid, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
+    RemoveEntities { ids: Vec<i32> },
+    TeleportEntity { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
 }

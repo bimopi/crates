@@ -2,7 +2,7 @@ use crate::domain::flat_world::DIMENSION_KEY;
 use crate::domain::{ClientIntent, ClientboundPacket, KnownPack, ProtocolState, ServerboundPacket};
 use crate::ports::JsonEncoder;
 
-use super::{chunk, error::CodecError, nbt, position, reader::Reader, varint, writer};
+use super::{chunk, entity, error::CodecError, nbt, position, reader::Reader, varint, writer};
 
 const MAX_HOST_LENGTH: usize = 255;
 const MAX_PLAYER_NAME_LENGTH: usize = 16;
@@ -94,6 +94,38 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x28) => ServerboundPacket::PlayerAbilities {
             flying: reader.read_u8()? & 0x02 != 0,
         },
+        (ProtocolState::Play, 0x1e) => {
+            let position = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
+            let _flags = reader.read_u8()?;
+            ServerboundPacket::MovePlayer {
+                position: Some(position),
+                rotation: None,
+            }
+        }
+        (ProtocolState::Play, 0x1f) => {
+            let position = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
+            let rotation = (reader.read_f32()?, reader.read_f32()?);
+            let _flags = reader.read_u8()?;
+            ServerboundPacket::MovePlayer {
+                position: Some(position),
+                rotation: Some(rotation),
+            }
+        }
+        (ProtocolState::Play, 0x20) => {
+            let rotation = (reader.read_f32()?, reader.read_f32()?);
+            let _flags = reader.read_u8()?;
+            ServerboundPacket::MovePlayer {
+                position: None,
+                rotation: Some(rotation),
+            }
+        }
+        (ProtocolState::Play, 0x21) => {
+            let _flags = reader.read_u8()?;
+            ServerboundPacket::MovePlayer {
+                position: None,
+                rotation: None,
+            }
+        }
         (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
@@ -277,6 +309,73 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.push(flags);
             out.extend_from_slice(&0.05f32.to_be_bytes());
             out.extend_from_slice(&0.1f32.to_be_bytes());
+        }
+        ClientboundPacket::PlayerInfoAdd { entries } => {
+            varint::write(&mut out, 0x47);
+            out.push(0x1d);
+            varint::write(&mut out, entries.len() as i32);
+            for entry in entries {
+                writer::write_uuid(&mut out, entry.uuid);
+                writer::write_string(&mut out, &entry.name);
+                varint::write(&mut out, 0);
+                varint::write(&mut out, entry.game_mode);
+                out.push(1);
+                varint::write(&mut out, 0);
+            }
+        }
+        ClientboundPacket::PlayerInfoRemove { uuids } => {
+            varint::write(&mut out, 0x46);
+            varint::write(&mut out, uuids.len() as i32);
+            for uuid in uuids {
+                writer::write_uuid(&mut out, *uuid);
+            }
+        }
+        ClientboundPacket::AddPlayerEntity {
+            entity_id,
+            uuid,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+        } => {
+            varint::write(&mut out, 0x01);
+            varint::write(&mut out, *entity_id);
+            writer::write_uuid(&mut out, *uuid);
+            varint::write(&mut out, 159);
+            entity::write_f64(&mut out, *x);
+            entity::write_f64(&mut out, *y);
+            entity::write_f64(&mut out, *z);
+            out.push(0);
+            out.push(entity::pack_degrees(*pitch));
+            out.push(entity::pack_degrees(*yaw));
+            out.push(entity::pack_degrees(*yaw));
+            varint::write(&mut out, 0);
+        }
+        ClientboundPacket::RemoveEntities { ids } => {
+            varint::write(&mut out, 0x4e);
+            varint::write(&mut out, ids.len() as i32);
+            for id in ids {
+                varint::write(&mut out, *id);
+            }
+        }
+        ClientboundPacket::TeleportEntity {
+            entity_id,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+        } => {
+            varint::write(&mut out, 0x80);
+            varint::write(&mut out, *entity_id);
+            for value in [*x, *y, *z, 0.0, 0.0, 0.0] {
+                entity::write_f64(&mut out, value);
+            }
+            entity::write_f32(&mut out, *yaw);
+            entity::write_f32(&mut out, *pitch);
+            out.extend_from_slice(&0i32.to_be_bytes());
+            out.push(1);
         }
     }
     Ok(out)

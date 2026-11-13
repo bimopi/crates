@@ -11,11 +11,11 @@ use crate::domain::flat_world::{
 use crate::domain::command::{self, Command};
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::{
-    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, KnownPack, LoginStage, ProtocolState, RegistryCatalog, ServerboundPacket,
-    WorldState, is_valid_player_name,
+    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
+    RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
 };
 use crate::ports::transport::Received;
-use crate::ports::{Broadcaster, JsonEncoder, ProfileResolver, StatusSource, Transport};
+use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, ProfileResolver, StatusSource, Transport};
 
 use super::codec::packet::Decoded;
 use super::codec::{error::CodecError, frame, packet};
@@ -45,7 +45,7 @@ impl From<CodecError> for SessionError {
     }
 }
 
-pub struct Session<'a, T, P, E, R, B> {
+pub struct Session<'a, T, P, E, R, B, D> {
     transport: T,
     status_source: &'a P,
     encoder: &'a E,
@@ -53,6 +53,10 @@ pub struct Session<'a, T, P, E, R, B> {
     catalog: &'a RegistryCatalog,
     world: &'a Mutex<WorldState>,
     broadcaster: &'a B,
+    entities: &'a D,
+    entity_id: i32,
+    uuid: Uuid,
+    joined: bool,
     state: ProtocolState,
     status_requested: bool,
     login_stage: LoginStage,
@@ -68,14 +72,16 @@ pub struct Session<'a, T, P, E, R, B> {
     subscription: Option<u64>,
 }
 
-impl<'a, T, P, E, R, B> Session<'a, T, P, E, R, B>
+impl<'a, T, P, E, R, B, D> Session<'a, T, P, E, R, B, D>
 where
     T: Transport,
     P: StatusSource,
     E: JsonEncoder,
     R: ProfileResolver,
     B: Broadcaster,
+    D: PlayerRegistry,
 {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         transport: T,
         status_source: &'a P,
@@ -84,6 +90,7 @@ where
         catalog: &'a RegistryCatalog,
         world: &'a Mutex<WorldState>,
         broadcaster: &'a B,
+        entities: &'a D,
     ) -> Self {
         Self {
             transport,
@@ -93,6 +100,10 @@ where
             catalog,
             world,
             broadcaster,
+            entities,
+            entity_id: 0,
+            uuid: Uuid::from_be_bytes([0; 16]),
+            joined: false,
             state: ProtocolState::Handshake,
             status_requested: false,
             login_stage: LoginStage::Hello,
@@ -218,6 +229,7 @@ where
                 }
                 let profile = self.profiles.offline_profile(&name);
                 let session_id = self.profiles.new_session_id();
+                self.uuid = profile.id;
                 self.player_name = name;
                 self.send(&ClientboundPacket::LoginFinished { profile, session_id })?;
                 self.login_stage = LoginStage::AwaitingAcknowledgement;
@@ -315,6 +327,45 @@ where
                 self.send_abilities()?;
                 Ok(true)
             }
+            ServerboundPacket::MovePlayer { position, rotation } => {
+                if let Some((x, y, z)) = position {
+                    self.entities.update_position(self.entity_id, x, y, z);
+                }
+                if let Some((yaw, pitch)) = rotation {
+                    self.entities.update_rotation(self.entity_id, yaw, pitch);
+                }
+                if position.is_some() {
+                    if let Some(snapshot) = self
+                        .entities
+                        .snapshot()
+                        .into_iter()
+                        .find(|player| player.entity_id == self.entity_id)
+                    {
+                        let payload = packet::encode_clientbound(
+                            &ClientboundPacket::TeleportEntity {
+                                entity_id: snapshot.entity_id,
+                                x: snapshot.x,
+                                y: snapshot.y,
+                                z: snapshot.z,
+                                yaw: snapshot.yaw,
+                                pitch: snapshot.pitch,
+                            },
+                            self.encoder,
+                        )?;
+                        self.broadcaster
+                            .broadcast_except(self.subscription.unwrap_or(u64::MAX), frame::encode(&payload));
+                    }
+                }
+                Ok(true)
+            }
+        }
+    }
+
+    fn info_entry(&self) -> PlayerInfoEntry {
+        PlayerInfoEntry {
+            uuid: self.uuid,
+            name: self.player_name.clone(),
+            game_mode: if self.creative { 1 } else { 0 },
         }
     }
 
@@ -385,6 +436,17 @@ where
             self.broadcaster.unregister(id);
         }
         self.chat_rx = None;
+        if self.joined {
+            self.joined = false;
+            self.entities.remove(self.entity_id);
+            if let Ok(payload) = packet::encode_clientbound(&ClientboundPacket::PlayerInfoRemove { uuids: vec![self.uuid] }, self.encoder)
+            {
+                self.broadcaster.broadcast(frame::encode(&payload));
+            }
+            if let Ok(payload) = packet::encode_clientbound(&ClientboundPacket::RemoveEntities { ids: vec![self.entity_id] }, self.encoder) {
+                self.broadcaster.broadcast(frame::encode(&payload));
+            }
+        }
         if !self.player_name.is_empty() {
             let text = format!("{} salió del juego", self.player_name);
             let _ = self.broadcast_system(text);
@@ -396,10 +458,12 @@ where
         let (id, receiver) = self.broadcaster.register();
         self.subscription = Some(id);
         self.chat_rx = Some(receiver);
+        self.entity_id = self.entities.allocate_entity_id();
+        self.joined = true;
         let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
         let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
         self.send(&ClientboundPacket::PlayLogin {
-            entity_id: PLAYER_ENTITY_ID,
+            entity_id: self.entity_id,
             dimension_type_id,
             view_radius: VIEW_RADIUS,
         })?;
@@ -434,6 +498,64 @@ where
             y: f64::from(FLOOR_TOP_Y + 1),
             z: 0.5,
         })?;
+        let others = self.entities.snapshot();
+        let spawn_y = f64::from(FLOOR_TOP_Y + 1);
+        self.entities.register(PlayerSnapshot {
+            entity_id: self.entity_id,
+            uuid: self.uuid,
+            name: self.player_name.clone(),
+            x: 0.5,
+            y: spawn_y,
+            z: 0.5,
+            yaw: 0.0,
+            pitch: 0.0,
+        });
+        self.send(&ClientboundPacket::PlayerInfoAdd {
+            entries: vec![self.info_entry()],
+        })?;
+        if !others.is_empty() {
+            let entries = others
+                .iter()
+                .map(|player| PlayerInfoEntry {
+                    uuid: player.uuid,
+                    name: player.name.clone(),
+                    game_mode: 1,
+                })
+                .collect();
+            self.send(&ClientboundPacket::PlayerInfoAdd { entries })?;
+            for player in &others {
+                self.send(&ClientboundPacket::AddPlayerEntity {
+                    entity_id: player.entity_id,
+                    uuid: player.uuid,
+                    x: player.x,
+                    y: player.y,
+                    z: player.z,
+                    yaw: player.yaw,
+                    pitch: player.pitch,
+                })?;
+            }
+        }
+        let subscription = self.subscription.unwrap_or(u64::MAX);
+        let info = packet::encode_clientbound(
+            &ClientboundPacket::PlayerInfoAdd {
+                entries: vec![self.info_entry()],
+            },
+            self.encoder,
+        )?;
+        self.broadcaster.broadcast_except(subscription, frame::encode(&info));
+        let entity = packet::encode_clientbound(
+            &ClientboundPacket::AddPlayerEntity {
+                entity_id: self.entity_id,
+                uuid: self.uuid,
+                x: 0.5,
+                y: spawn_y,
+                z: 0.5,
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            self.encoder,
+        )?;
+        self.broadcaster.broadcast_except(subscription, frame::encode(&entity));
         let text = format!("{} se unió al juego", self.player_name);
         self.broadcast_system(text)?;
         Ok(())

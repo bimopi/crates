@@ -8,6 +8,7 @@ use mc_network::adapters::data_pack::load_catalog;
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
+use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::world_file;
@@ -24,6 +25,7 @@ fn main() -> std::io::Result<()> {
     let catalog = load_catalog(Path::new(&data_root))?;
     let world = Mutex::new(world_file::load(&world_path)?);
     let chat = LocalChat::default();
+    let players = InMemoryPlayers::default();
     let listener = TcpListener::bind(address)?;
     let status = StaticStatus::new(ServerStatus {
         description: "Servidor de prueba en Rust".to_owned(),
@@ -46,6 +48,7 @@ fn main() -> std::io::Result<()> {
     thread::scope(|scope| {
         let world = &world;
         let chat = &chat;
+        let players = &players;
         let world_path = &world_path;
         scope.spawn(move || loop {
             thread::sleep(SAVE_INTERVAL);
@@ -73,7 +76,7 @@ fn main() -> std::io::Result<()> {
                                 return;
                             }
                         };
-                        let mut session = Session::new(transport, status, encoder, profiles, catalog, world, chat);
+                        let mut session = Session::new(transport, status, encoder, profiles, catalog, world, chat, players);
                         if let Err(error) = session.run() {
                             eprintln!("conexión {peer:?} terminada con error: {error:?}");
                         }

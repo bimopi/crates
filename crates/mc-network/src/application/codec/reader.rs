@@ -33,6 +33,18 @@ impl<'a> Reader<'a> {
         Ok(i64::from_be_bytes(array))
     }
 
+    pub fn read_f64(&mut self) -> Result<f64, CodecError> {
+        let mut array = [0u8; 8];
+        array.copy_from_slice(self.take(8)?);
+        Ok(f64::from_be_bytes(array))
+    }
+
+    pub fn read_f32(&mut self) -> Result<f32, CodecError> {
+        let mut array = [0u8; 4];
+        array.copy_from_slice(self.take(4)?);
+        Ok(f32::from_be_bytes(array))
+    }
+
     pub fn read_u8(&mut self) -> Result<u8, CodecError> {
         Ok(self.take(1)?[0])
     }

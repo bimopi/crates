@@ -29,4 +29,13 @@ impl Broadcaster for LocalChat {
             let _ = sender.send(framed.clone());
         }
     }
+
+    fn broadcast_except(&self, exclude: u64, framed: Vec<u8>) {
+        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+        for (id, sender) in peers.iter() {
+            if *id != exclude {
+                let _ = sender.send(framed.clone());
+            }
+        }
+    }
 }
