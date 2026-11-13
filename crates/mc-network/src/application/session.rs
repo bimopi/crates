@@ -426,7 +426,8 @@ where
             .set_block_state(position, state);
         if changed {
             println!("[mundo] {} cambió el bloque {},{},{} a estado {}", self.player_name, position.x, position.y, position.z, state);
-            self.send(&ClientboundPacket::BlockUpdate { position, state })?;
+            let payload = packet::encode_clientbound(&ClientboundPacket::BlockUpdate { position, state }, self.encoder)?;
+            self.broadcaster.broadcast(frame::encode(&payload));
         }
         Ok(())
     }
