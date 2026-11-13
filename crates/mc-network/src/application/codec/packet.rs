@@ -88,6 +88,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x09) => ServerboundPacket::Chat {
             message: reader.read_string(MAX_CHAT_LENGTH)?,
         },
+        (ProtocolState::Play, 0x07) => ServerboundPacket::ChatCommand {
+            command: reader.read_string(MAX_CHAT_LENGTH)?,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };

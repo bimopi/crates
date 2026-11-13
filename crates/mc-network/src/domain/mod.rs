@@ -1,5 +1,6 @@
 pub mod block_coord;
 pub mod client_intent;
+pub mod command;
 pub mod configuration_stage;
 pub mod direction;
 pub mod flat_world;
@@ -19,6 +20,7 @@ pub mod world_state;
 
 pub use block_coord::BlockCoord;
 pub use client_intent::ClientIntent;
+pub use command::Command;
 pub use configuration_stage::ConfigurationStage;
 pub use known_pack::KnownPack;
 pub use login_stage::LoginStage;

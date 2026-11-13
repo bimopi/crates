@@ -34,6 +34,9 @@ pub enum ServerboundPacket {
     Chat {
         message: String,
     },
+    ChatCommand {
+        command: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]

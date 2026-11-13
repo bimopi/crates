@@ -8,6 +8,7 @@ use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     BIOME_REGISTRY, BLOCK_STATE_AIR, BLOCK_STATE_STONE, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
 };
+use crate::domain::command::{self, Command};
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::{
     BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, KnownPack, LoginStage, ProtocolState, RegistryCatalog, ServerboundPacket,
@@ -58,6 +59,7 @@ pub struct Session<'a, T, P, E, R, B> {
     configuration_stage: ConfigurationStage,
     last_keep_alive: Instant,
     keep_alive_id: i64,
+    teleport_id: i32,
     player_name: String,
     seen_packets: HashSet<i32>,
     chat_rx: Option<Receiver<Vec<u8>>>,
@@ -95,6 +97,7 @@ where
             configuration_stage: ConfigurationStage::AwaitingKnownPacks,
             last_keep_alive: Instant::now(),
             keep_alive_id: 0,
+            teleport_id: 0,
             player_name: String::new(),
             seen_packets: HashSet::new(),
             chat_rx: None,
@@ -298,7 +301,43 @@ where
                 self.broadcast_system(text)?;
                 Ok(true)
             }
+            ServerboundPacket::ChatCommand { command } => {
+                println!("[comando] {}: /{}", self.player_name, command);
+                self.run_command(&command)?;
+                Ok(true)
+            }
         }
+    }
+
+    fn run_command(&mut self, line: &str) -> Result<(), SessionError> {
+        match command::parse(line) {
+            Command::Help => self.message_local(command::help_text()),
+            Command::Spawn => self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5),
+            Command::Teleport { x, y, z } => self.teleport(x, y, z),
+            Command::GameMode { creative } => {
+                self.send(&ClientboundPacket::GameEvent {
+                    event: 3,
+                    param: if creative { 1.0 } else { 0.0 },
+                })?;
+                self.message_local(if creative { "Modo creativo" } else { "Modo supervivencia" })
+            }
+            Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
+        }
+    }
+
+    fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+        self.teleport_id += 1;
+        self.send(&ClientboundPacket::PlayerPosition {
+            teleport_id: self.teleport_id,
+            x,
+            y,
+            z,
+        })?;
+        self.message_local(&format!("Teletransportado a {x:.1} {y:.1} {z:.1}"))
+    }
+
+    fn message_local(&mut self, text: &str) -> Result<(), SessionError> {
+        self.send(&ClientboundPacket::SystemChat { text: text.to_owned() })
     }
 
     fn broadcast_system(&mut self, text: String) -> Result<(), SessionError> {
