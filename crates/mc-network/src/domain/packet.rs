@@ -89,4 +89,5 @@ pub enum ClientboundPacket {
     RemoveEntities { ids: Vec<i32> },
     TeleportEntity { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
     ChangeDifficulty { level: i32, locked: bool },
+    SetTime { total_ticks: i64 },
 }

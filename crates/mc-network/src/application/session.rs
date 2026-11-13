@@ -439,6 +439,11 @@ where
                 self.send(&ClientboundPacket::ChangeDifficulty { level, locked: false })?;
                 self.message_local(&format!("Dificultad: {}", difficulty_name(level)))
             }
+            Command::Time { ticks } => {
+                self.world.lock().unwrap_or_else(PoisonError::into_inner).set_time(ticks);
+                self.broadcast_packet(&ClientboundPacket::SetTime { total_ticks: ticks })?;
+                self.message_local(&format!("Hora fijada en {ticks} ticks"))
+            }
             Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
         }
     }
@@ -460,6 +465,12 @@ where
 
     fn broadcast_system(&mut self, text: String) -> Result<(), SessionError> {
         let payload = packet::encode_clientbound(&ClientboundPacket::SystemChat { text }, self.encoder)?;
+        self.broadcaster.broadcast(frame::encode(&payload));
+        Ok(())
+    }
+
+    fn broadcast_packet(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(packet, self.encoder)?;
         self.broadcaster.broadcast(frame::encode(&payload));
         Ok(())
     }
@@ -536,6 +547,8 @@ where
             param: 0.0,
         })?;
         self.send_abilities()?;
+        let time = self.world.lock().unwrap_or_else(PoisonError::into_inner).time();
+        self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
         self.send(&ClientboundPacket::ChunkBatchStart)?;
         let mut batch_size = 0;
         for x in -VIEW_RADIUS..=VIEW_RADIUS {

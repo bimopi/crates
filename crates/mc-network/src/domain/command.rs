@@ -9,6 +9,7 @@ pub enum Command {
     GameMode { creative: bool },
     Weather { rain: bool, thunder: bool },
     Difficulty { level: i32 },
+    Time { ticks: i64 },
     Unknown,
 }
 
@@ -61,10 +62,26 @@ pub fn parse(line: &str) -> Command {
             Some("hard") | Some("3") => Command::Difficulty { level: 3 },
             _ => Command::Unknown,
         },
+        "time" => {
+            let mut words = rest.split_whitespace();
+            let mode = words.next();
+            let value = words.next();
+            match (mode, value) {
+                (Some("set"), Some("day")) => Command::Time { ticks: 1000 },
+                (Some("set"), Some("noon")) => Command::Time { ticks: 6000 },
+                (Some("set"), Some("night")) => Command::Time { ticks: 13000 },
+                (Some("set"), Some("midnight")) => Command::Time { ticks: 18000 },
+                (Some("set"), Some(number)) => match number.parse::<i64>() {
+                    Ok(ticks) => Command::Time { ticks },
+                    Err(_) => Command::Unknown,
+                },
+                _ => Command::Unknown,
+            }
+        }
         _ => Command::Unknown,
     }
 }
 
 pub fn help_text() -> &'static str {
-    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>"
+    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>"
 }

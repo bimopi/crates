@@ -17,6 +17,18 @@ pub fn read(input: &[u8]) -> Result<Option<(i32, usize)>, CodecError> {
     }
 }
 
+pub fn write_long(out: &mut Vec<u8>, value: i64) {
+    let mut remaining = value as u64;
+    loop {
+        if remaining & !0x7f == 0 {
+            out.push(remaining as u8);
+            return;
+        }
+        out.push((remaining & 0x7f) as u8 | 0x80);
+        remaining >>= 7;
+    }
+}
+
 pub fn write(out: &mut Vec<u8>, value: i32) {
     let mut remaining = value as u32;
     loop {

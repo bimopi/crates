@@ -7,9 +7,18 @@ use super::flat_world::{MIN_Y, SECTION_COUNT, WORLD_HEIGHT, default_block_state}
 pub struct WorldState {
     overrides: HashMap<BlockCoord, i32>,
     dirty: bool,
+    time: i64,
 }
 
 impl WorldState {
+    pub fn time(&self) -> i64 {
+        self.time
+    }
+
+    pub fn set_time(&mut self, ticks: i64) {
+        self.time = ticks;
+    }
+
     pub fn block_state(&self, position: BlockCoord) -> i32 {
         self.overrides
             .get(&position)

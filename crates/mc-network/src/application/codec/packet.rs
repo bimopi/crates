@@ -9,6 +9,7 @@ const MAX_PLAYER_NAME_LENGTH: usize = 16;
 const MAX_IDENTIFIER_LENGTH: usize = 32767;
 const MAX_KNOWN_PACKS: usize = 64;
 const MAX_CHAT_LENGTH: usize = 256;
+const OVERWORLD_CLOCK_ID: i32 = 0;
 const MAX_PLAYERS: i32 = 20;
 const GAME_TYPE_CREATIVE: i32 = 1;
 const SEA_LEVEL: i32 = 63;
@@ -381,6 +382,15 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, 0x0a);
             varint::write(&mut out, *level);
             out.push(u8::from(*locked));
+        }
+        ClientboundPacket::SetTime { total_ticks } => {
+            varint::write(&mut out, 0x73);
+            out.extend_from_slice(&total_ticks.to_be_bytes());
+            varint::write(&mut out, 1);
+            varint::write(&mut out, OVERWORLD_CLOCK_ID);
+            varint::write_long(&mut out, *total_ticks);
+            out.extend_from_slice(&0f32.to_be_bytes());
+            out.extend_from_slice(&1f32.to_be_bytes());
         }
     }
     Ok(out)
