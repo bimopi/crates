@@ -377,6 +377,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.extend_from_slice(&0i32.to_be_bytes());
             out.push(1);
         }
+        ClientboundPacket::ChangeDifficulty { level, locked } => {
+            varint::write(&mut out, 0x0a);
+            varint::write(&mut out, *level);
+            out.push(u8::from(*locked));
+        }
     }
     Ok(out)
 }

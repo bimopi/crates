@@ -26,6 +26,15 @@ const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
 const PLAYER_ENTITY_ID: i32 = 1;
 const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
 
+fn difficulty_name(level: i32) -> &'static str {
+    match level {
+        0 => "pacífico",
+        1 => "fácil",
+        2 => "normal",
+        _ => "difícil",
+    }
+}
+
 #[derive(Debug)]
 pub enum SessionError {
     Io(io::Error),
@@ -392,6 +401,48 @@ where
                 })?;
                 self.send_abilities()?;
                 self.message_local(if creative { "Modo creativo" } else { "Modo supervivencia" })
+            }
+            Command::List => {
+                let names: Vec<String> = self.entities.snapshot().into_iter().map(|player| player.name).collect();
+                self.message_local(&format!("Jugadores ({}): {}", names.len(), names.join(", ")))
+            }
+            Command::Say { message } => {
+                let text = format!("[{}] {}", self.player_name, message);
+                self.broadcast_system(text)
+            }
+            Command::Me { action } => {
+                let text = format!("* {} {}", self.player_name, action);
+                self.broadcast_system(text)
+            }
+            Command::Weather { rain, thunder } => {
+                if rain {
+                    self.send(&ClientboundPacket::GameEvent {
+                        event: 1,
+                        param: 0.0,
+                    })?;
+                    self.send(&ClientboundPacket::GameEvent {
+                        event: 7,
+                        param: 1.0,
+                    })?;
+                } else {
+                    self.send(&ClientboundPacket::GameEvent {
+                        event: 2,
+                        param: 0.0,
+                    })?;
+                    self.send(&ClientboundPacket::GameEvent {
+                        event: 7,
+                        param: 0.0,
+                    })?;
+                }
+                self.send(&ClientboundPacket::GameEvent {
+                    event: 8,
+                    param: if thunder { 1.0 } else { 0.0 },
+                })?;
+                self.broadcast_system(format!("Clima: {}", if thunder { "tormenta" } else if rain { "lluvia" } else { "despejado" }))
+            }
+            Command::Difficulty { level } => {
+                self.send(&ClientboundPacket::ChangeDifficulty { level, locked: false })?;
+                self.message_local(&format!("Dificultad: {}", difficulty_name(level)))
             }
             Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
         }
