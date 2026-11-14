@@ -1,6 +1,7 @@
 pub mod block_coord;
 pub mod block_palette;
 pub mod client_intent;
+pub mod item_stack;
 pub mod command;
 pub mod configuration_stage;
 pub mod direction;
@@ -21,6 +22,7 @@ pub mod uuid;
 pub mod world_state;
 
 pub use block_coord::BlockCoord;
+pub use item_stack::ItemStack;
 pub use client_intent::ClientIntent;
 pub use command::Command;
 pub use configuration_stage::ConfigurationStage;

@@ -12,5 +12,6 @@ pub enum CodecError {
     UnknownPacket { state: ProtocolState, id: i32 },
     UnknownIntent(i32),
     TooManyKnownPacks(usize),
+    TooManyComponents,
     PaletteTooLarge(usize),
 }

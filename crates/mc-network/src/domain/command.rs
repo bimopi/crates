@@ -87,5 +87,5 @@ pub fn parse(line: &str) -> Command {
 }
 
 pub fn help_text() -> &'static str {
-    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>, /block <nombre>"
+    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>, /block <nombre>. La barra rápida elige el bloque que colocas."
 }

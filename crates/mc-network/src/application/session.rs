@@ -4,14 +4,14 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::domain::direction::offset_for;
-use crate::domain::flat_world::{
-    BIOME_REGISTRY, BLOCK_STATE_AIR, BLOCK_STATE_STONE, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
-};
-use crate::domain::block_palette;
+use crate::domain::block_palette::{self, HOTBAR_MENU_START, HOTBAR_SIZE};
 use crate::domain::command::{self, Command};
+use crate::domain::flat_world::{
+    BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
+};
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::{
-    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
+    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
     RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
 };
 use crate::ports::transport::Received;
@@ -33,6 +33,27 @@ fn difficulty_name(level: i32) -> &'static str {
         2 => "normal",
         _ => "difícil",
     }
+}
+
+fn initial_hotbar() -> [ItemStack; HOTBAR_SIZE] {
+    let mut hotbar = [ItemStack::empty(); HOTBAR_SIZE];
+    for (index, stack) in block_palette::starting_slots()
+        .into_iter()
+        .skip(HOTBAR_MENU_START)
+        .take(HOTBAR_SIZE)
+        .enumerate()
+    {
+        hotbar[index] = stack;
+    }
+    hotbar
+}
+
+fn initial_hotbar_state() -> [Option<i32>; HOTBAR_SIZE] {
+    let mut states = [None; HOTBAR_SIZE];
+    for (index, block) in block_palette::BLOCKS.iter().take(HOTBAR_SIZE).enumerate() {
+        states[index] = Some(block.state);
+    }
+    states
 }
 
 #[derive(Debug)]
@@ -76,7 +97,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     teleport_id: i32,
     creative: bool,
     flying: bool,
-    place_state: i32,
+    selected_slot: usize,
+    hotbar: [ItemStack; HOTBAR_SIZE],
+    hotbar_state: [Option<i32>; HOTBAR_SIZE],
+    inventory_state: i32,
     player_name: String,
     chat_rx: Option<Receiver<Vec<u8>>>,
     subscription: Option<u64>,
@@ -126,7 +150,10 @@ where
             teleport_id: 0,
             creative: true,
             flying: false,
-            place_state: BLOCK_STATE_STONE,
+            selected_slot: 0,
+            hotbar: initial_hotbar(),
+            hotbar_state: initial_hotbar_state(),
+            inventory_state: 0,
             player_name: String::new(),
             chat_rx: None,
             subscription: None,
@@ -305,10 +332,22 @@ where
                 direction,
                 sequence,
             } => {
-                if let Some(offset) = offset_for(direction) {
-                    self.change_block(position.offset(offset), self.place_state)?;
+                if let (Some(offset), Some(state)) = (offset_for(direction), self.held_state()) {
+                    self.change_block(position.offset(offset), state)?;
                 }
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+            ServerboundPacket::SetCarriedItem { slot } => {
+                if (0..HOTBAR_SIZE as i16).contains(&slot) {
+                    self.selected_slot = slot as usize;
+                }
+                Ok(true)
+            }
+            ServerboundPacket::SetCreativeSlot { slot, item } => {
+                if self.creative {
+                    self.apply_creative_slot(slot, item);
+                }
                 Ok(true)
             }
             ServerboundPacket::Chat { message } => {
@@ -374,6 +413,62 @@ where
             name: self.player_name.clone(),
             game_mode: if self.creative { 1 } else { 0 },
         }
+    }
+
+    fn held_state(&self) -> Option<i32> {
+        self.hotbar_state[self.selected_slot]
+    }
+
+    fn next_inventory_state(&mut self) -> i32 {
+        self.inventory_state = self.inventory_state.wrapping_add(1);
+        self.inventory_state
+    }
+
+    fn send_inventory(&mut self) -> Result<(), SessionError> {
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerContent {
+            state_id,
+            slots: block_palette::starting_slots(),
+        })?;
+        self.send(&ClientboundPacket::SetHeldSlot {
+            slot: self.selected_slot as i32,
+        })
+    }
+
+    fn apply_creative_slot(&mut self, slot: i16, item: ItemStack) {
+        let Ok(slot) = usize::try_from(slot) else {
+            return;
+        };
+        if !(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot) || item.count > 99 {
+            return;
+        }
+        let index = slot - HOTBAR_MENU_START;
+        if item.is_empty() {
+            self.hotbar[index] = ItemStack::empty();
+            self.hotbar_state[index] = None;
+            return;
+        }
+        self.hotbar_state[index] = block_palette::by_item_id(item.item_id).map(|block| block.state);
+        self.hotbar[index] = item;
+    }
+
+    fn select_block(&mut self, block: &block_palette::PaletteBlock) -> Result<(), SessionError> {
+        if let Some(index) = self
+            .hotbar
+            .iter()
+            .position(|stack| !stack.is_empty() && stack.item_id == block.item_id)
+        {
+            self.selected_slot = index;
+            self.send(&ClientboundPacket::SetHeldSlot { slot: index as i32 })?;
+        } else {
+            let stack = ItemStack::of(block.item_id);
+            let state_id = self.next_inventory_state();
+            let slot = (HOTBAR_MENU_START + self.selected_slot) as i16;
+            self.hotbar[self.selected_slot] = stack;
+            self.hotbar_state[self.selected_slot] = Some(block.state);
+            self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item: stack })?;
+        }
+        self.message_local(&format!("Ahora colocas: {}", block.name))
     }
 
     fn send_abilities(&mut self) -> Result<(), SessionError> {
@@ -447,11 +542,8 @@ where
                 self.broadcast_packet(&ClientboundPacket::SetTime { total_ticks: ticks })?;
                 self.message_local(&format!("Hora fijada en {ticks} ticks"))
             }
-            Command::Block { name } => match block_palette::state_for(&name) {
-                Some(state) => {
-                    self.place_state = state;
-                    self.message_local(&format!("Ahora colocas: {name}"))
-                }
+            Command::Block { name } => match block_palette::by_name(&name) {
+                Some(block) => self.select_block(block),
                 None => {
                     let options = block_palette::names().join(", ");
                     self.message_local(&format!("Bloque desconocido. Opciones: {options}"))
@@ -560,6 +652,7 @@ where
             param: 0.0,
         })?;
         self.send_abilities()?;
+        self.send_inventory()?;
         let time = self.world.lock().unwrap_or_else(PoisonError::into_inner).time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
         self.send(&ClientboundPacket::ChunkBatchStart)?;

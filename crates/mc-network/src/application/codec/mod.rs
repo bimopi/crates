@@ -2,6 +2,7 @@ pub mod chunk;
 pub mod entity;
 pub mod error;
 pub mod frame;
+pub mod item;
 pub mod nbt;
 pub mod packet;
 pub mod position;

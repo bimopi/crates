@@ -1,4 +1,4 @@
-use super::{BlockCoord, ClientIntent, KnownPack, NetworkTagRegistry, PlayerProfile, ServerStatus, Uuid};
+use super::{BlockCoord, ClientIntent, ItemStack, KnownPack, NetworkTagRegistry, PlayerProfile, ServerStatus, Uuid};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerboundPacket {
@@ -43,6 +43,13 @@ pub enum ServerboundPacket {
     MovePlayer {
         position: Option<(f64, f64, f64)>,
         rotation: Option<(f32, f32)>,
+    },
+    SetCarriedItem {
+        slot: i16,
+    },
+    SetCreativeSlot {
+        slot: i16,
+        item: ItemStack,
     },
 }
 
@@ -90,4 +97,7 @@ pub enum ClientboundPacket {
     TeleportEntity { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
     ChangeDifficulty { level: i32, locked: bool },
     SetTime { total_ticks: i64 },
+    SetContainerContent { state_id: i32, slots: Vec<ItemStack> },
+    SetContainerSlot { state_id: i32, slot: i16, item: ItemStack },
+    SetHeldSlot { slot: i32 },
 }

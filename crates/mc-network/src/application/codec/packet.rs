@@ -2,7 +2,7 @@ use crate::domain::flat_world::DIMENSION_KEY;
 use crate::domain::{ClientIntent, ClientboundPacket, KnownPack, ProtocolState, ServerboundPacket};
 use crate::ports::JsonEncoder;
 
-use super::{chunk, entity, error::CodecError, nbt, position, reader::Reader, varint, writer};
+use super::{chunk, entity, error::CodecError, item, nbt, position, reader::Reader, varint, writer};
 
 const MAX_HOST_LENGTH: usize = 255;
 const MAX_PLAYER_NAME_LENGTH: usize = 16;
@@ -14,6 +14,7 @@ const MAX_PLAYERS: i32 = 20;
 const GAME_TYPE_CREATIVE: i32 = 1;
 const SEA_LEVEL: i32 = 63;
 
+#[derive(Debug, PartialEq)]
 pub enum Decoded {
     Packet(ServerboundPacket),
     Unknown { id: i32 },
@@ -127,6 +128,13 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 rotation: None,
             }
         }
+        (ProtocolState::Play, 0x36) => ServerboundPacket::SetCarriedItem {
+            slot: reader.read_i16()?,
+        },
+        (ProtocolState::Play, 0x39) => ServerboundPacket::SetCreativeSlot {
+            slot: reader.read_i16()?,
+            item: item::read(&mut reader)?,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
@@ -392,6 +400,66 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.extend_from_slice(&0f32.to_be_bytes());
             out.extend_from_slice(&1f32.to_be_bytes());
         }
+        ClientboundPacket::SetContainerContent { state_id, slots } => {
+            varint::write(&mut out, 0x12);
+            varint::write(&mut out, 0);
+            varint::write(&mut out, *state_id);
+            varint::write(&mut out, slots.len() as i32);
+            for stack in slots {
+                item::write(&mut out, *stack);
+            }
+            item::write(&mut out, crate::domain::ItemStack::empty());
+        }
+        ClientboundPacket::SetContainerSlot { state_id, slot, item: stack } => {
+            varint::write(&mut out, 0x14);
+            varint::write(&mut out, 0);
+            varint::write(&mut out, *state_id);
+            out.extend_from_slice(&slot.to_be_bytes());
+            item::write(&mut out, *stack);
+        }
+        ClientboundPacket::SetHeldSlot { slot } => {
+            varint::write(&mut out, 0x6b);
+            varint::write(&mut out, *slot);
+        }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::{ClientboundPacket, ItemStack, ProtocolState, ServerboundPacket};
+    use crate::ports::JsonEncoder;
+
+    struct UnusedEncoder;
+
+    impl JsonEncoder for UnusedEncoder {
+        fn status(&self, _status: &crate::domain::ServerStatus) -> String {
+            String::new()
+        }
+
+        fn text_component(&self, text: &str) -> String {
+            text.to_owned()
+        }
+    }
+
+    #[test]
+    fn held_slot_and_creative_slot_use_the_26_3_ids() {
+        let encoded = encode_clientbound(&ClientboundPacket::SetHeldSlot { slot: 3 }, &UnusedEncoder).unwrap();
+        assert_eq!(encoded, vec![0x6b, 3]);
+
+        let decoded = decode_serverbound(ProtocolState::Play, &[0x36, 0x00, 0x04]).unwrap();
+        assert_eq!(decoded, Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 }));
+
+        let mut creative = vec![0x39, 0x00, 36];
+        creative.extend_from_slice(&[64, 2, 0, 0]);
+        let decoded = decode_serverbound(ProtocolState::Play, &creative).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::SetCreativeSlot {
+                slot: 36,
+                item: ItemStack::of(2),
+            })
+        );
+    }
 }

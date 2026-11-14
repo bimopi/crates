@@ -22,6 +22,11 @@ impl<'a> Reader<'a> {
         }
     }
 
+    pub fn read_i16(&mut self) -> Result<i16, CodecError> {
+        let bytes = self.take(2)?;
+        Ok(i16::from_be_bytes([bytes[0], bytes[1]]))
+    }
+
     pub fn read_u16(&mut self) -> Result<u16, CodecError> {
         let bytes = self.take(2)?;
         Ok(u16::from_be_bytes([bytes[0], bytes[1]]))
