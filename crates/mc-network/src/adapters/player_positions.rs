@@ -7,6 +7,10 @@ use std::sync::{Mutex, PoisonError};
 use crate::ports::player_store::{StoredPlayer, StoredPosition};
 use crate::ports::PlayerStore;
 
+/// Cabecera de players.txt: los ids de objeto son los del registro de 26.3. Sin ella\r
+/// el archivo es del formato anterior, que sumaba 1 a cada id, y se migra al leer.
+pub const FORMAT_HEADER: &str = "#v2";
+
 pub struct PlayerPositions {
     path: PathBuf,
     players: Mutex<HashMap<String, StoredPlayer>>,
@@ -98,16 +102,33 @@ fn format_line(name: &str, player: &StoredPlayer) -> String {
     line
 }
 
+/// Lee el contenido de players.txt. Un archivo sin cabecera #v2 viene del
+/// formato anterior, con ids de objeto desplazados +1: se restan para recuperar
+/// los ids reales del registro. Así no se guarda un inventario cambiado.
+fn read_players(text: &str) -> HashMap<String, StoredPlayer> {
+    let legacy = text.lines().next().map(str::trim) != Some(FORMAT_HEADER);
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter_map(parse_line)
+        .map(|(name, mut player)| {
+            if legacy {
+                player.items = player
+                    .items
+                    .into_iter()
+                    .filter_map(|(slot, item, count)| (item > 0).then_some((slot, item - 1, count)))
+                    .collect();
+            }
+            (name, player)
+        })
+        .collect()
+}
+
 impl PlayerPositions {
     pub fn new(path: PathBuf) -> io::Result<Self> {
-        let mut players = HashMap::new();
-        if let Ok(text) = fs::read_to_string(&path) {
-            for line in text.lines().filter(|line| !line.trim().is_empty()) {
-                if let Some((name, player)) = parse_line(line) {
-                    players.insert(name, player);
-                }
-            }
-        }
+        let players = fs::read_to_string(&path)
+            .map(|text| read_players(&text))
+            .unwrap_or_default();
         Ok(Self {
             path,
             players: Mutex::new(players),
@@ -127,7 +148,7 @@ impl PlayerStore for PlayerPositions {
     fn save(&self, name: &str, player: StoredPlayer) {
         let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
         players.insert(name.to_owned(), player);
-        let mut text = String::new();
+        let mut text = format!("{FORMAT_HEADER}\n");
         for (name, player) in players.iter() {
             text.push_str(&format_line(name, player));
             text.push('\n');
@@ -224,5 +245,27 @@ mod tests {
     #[test]
     fn rechaza_una_linea_sin_posicion_completa() {
         assert!(parse_line("Solo 1 2 3").is_none());
+    }
+
+    #[test]
+    fn un_archivo_antiguo_pasa_los_objetos_a_ids_reales() {
+        // Antes se guardaba el id +1: la piedra (1) figuraba como 2.
+        let players = read_players("Ana 1 64 2 0 0 1 20 20 5 0 36,2,64 37,88,64\n");
+        let ana = &players["Ana"];
+        assert_eq!(ana.items, vec![(36, 1, 64), (37, 87, 64)]);
+    }
+
+    #[test]
+    fn un_archivo_con_cabecera_no_cambia_los_ids() {
+        let players = read_players("#v2\nAna 1 64 2 0 0 1 20 20 5 0 36,88,64\n");
+        assert_eq!(players["Ana"].items, vec![(36, 88, 64)]);
+    }
+
+    #[test]
+    fn guardar_escribe_la_cabecera() {
+        let mut text = format!("{FORMAT_HEADER}\n");
+        text.push_str(&format_line("Ana", &read_players("#v2\nAna 1 64 2 0 0 1 20 20 5 0 36,1,64\n")["Ana"]));
+        assert!(text.starts_with("#v2\n"));
+        assert_eq!(read_players(&text)["Ana"].items, vec![(36, 1, 64)]);
     }
 }

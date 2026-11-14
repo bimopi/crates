@@ -239,7 +239,7 @@ mod tests {
         assert_eq!(break_time(0, None), None);
         assert_eq!(break_time(10, None), Some(Duration::from_millis(750)));
         assert_eq!(dropped_item(1, None), None);
-        assert_eq!(dropped_item(1, Some(1028)), Some(2));
+        assert_eq!(dropped_item(1, Some(1027)), Some(1));
         assert_eq!(dropped_item(88, None), None);
     }
 
@@ -247,8 +247,8 @@ mod tests {
     fn tool_speed_and_tier_change_the_break_time() {
         // Piedra: dureza 1.5 y pico obligatorio de nivel 1.
         assert_eq!(break_time(1, None), Some(Duration::from_millis(7_500)));
-        assert_eq!(break_time(1, Some(1028)), Some(Duration::from_millis(1_150)));
-        assert_eq!(break_time(1, Some(1053)), Some(Duration::from_millis(300)));
+        assert_eq!(break_time(1, Some(1027)), Some(Duration::from_millis(1_150)));
+        assert_eq!(break_time(1, Some(1052)), Some(Duration::from_millis(300)));
         // Tierra: dureza 0.5 y no exige herramienta.
         assert_eq!(break_time(10, None), Some(Duration::from_millis(750)));
     }
@@ -256,25 +256,25 @@ mod tests {
     #[test]
     fn obsidian_needs_a_high_tier_pickaxe() {
         // Obsidiana: dureza 50 y pico de nivel 4.
-        assert_eq!(break_time(4925, Some(1053)), Some(Duration::from_millis(9_400)));
-        assert_eq!(break_time(4925, Some(1048)), Some(Duration::from_millis(41_700)));
+        assert_eq!(break_time(4925, Some(1052)), Some(Duration::from_millis(9_400)));
+        assert_eq!(break_time(4925, Some(1047)), Some(Duration::from_millis(41_700)));
     }
 
     #[test]
     fn drops_depend_on_the_tool() {
         assert_eq!(dropped_item(1, None), None);
-        assert_eq!(dropped_item(1, Some(1028)), Some(2));
-        assert_eq!(dropped_item(10, None), Some(56));
-        assert_eq!(dropped_item(4925, Some(1053)), Some(395));
-        assert_eq!(dropped_item(4925, Some(1048)), None);
+        assert_eq!(dropped_item(1, Some(1027)), Some(1));
+        assert_eq!(dropped_item(10, None), Some(55));
+        assert_eq!(dropped_item(4925, Some(1052)), Some(394));
+        assert_eq!(dropped_item(4925, Some(1047)), None);
     }
 
     #[test]
     fn can_harvest_checks_the_tool_kind_and_tier() {
         assert!(can_harvest(10, None));
         assert!(!can_harvest(1, None));
-        assert!(can_harvest(1, Some(1028)));
-        assert!(!can_harvest(1, Some(1029)));
+        assert!(can_harvest(1, Some(1027)));
+        assert!(!can_harvest(1, Some(1028)));
     }
 
     #[test]

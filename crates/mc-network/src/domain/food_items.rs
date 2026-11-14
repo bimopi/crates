@@ -1,5 +1,5 @@
 /// Propiedades de comida de un objeto, tomadas de `Foods` de 26.3.
-/// `item_id` es el id de red del objeto (id interno del registro más uno).
+/// `item_id` es el id de red del objeto: su índice en el registro de objetos de 26.3, sin sumar nada.
 /// La tabla está ordenada por `item_id` para poder buscarla con bisección.
 pub struct Food {
     pub item_id: i32,
@@ -10,34 +10,40 @@ pub struct Food {
 
 pub const FOODS: &[Food] = &[
     Food {
-        item_id: 1008,
+        item_id: 1007,
         nutrition: 4,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1062,
+        item_id: 1061,
         nutrition: 6,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1068,
+        item_id: 1067,
         nutrition: 5,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1098,
+        item_id: 1097,
         nutrition: 3,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1099,
+        item_id: 1098,
         nutrition: 8,
         saturation_modifier: 0.8,
         always_edible: false,
+    },
+    Food {
+        item_id: 1100,
+        nutrition: 4,
+        saturation_modifier: 1.2,
+        always_edible: true,
     },
     Food {
         item_id: 1101,
@@ -46,10 +52,10 @@ pub const FOODS: &[Food] = &[
         always_edible: true,
     },
     Food {
-        item_id: 1102,
-        nutrition: 4,
-        saturation_modifier: 1.2,
-        always_edible: true,
+        item_id: 1190,
+        nutrition: 2,
+        saturation_modifier: 0.1,
+        always_edible: false,
     },
     Food {
         item_id: 1191,
@@ -59,7 +65,7 @@ pub const FOODS: &[Food] = &[
     },
     Food {
         item_id: 1192,
-        nutrition: 2,
+        nutrition: 1,
         saturation_modifier: 0.1,
         always_edible: false,
     },
@@ -71,165 +77,165 @@ pub const FOODS: &[Food] = &[
     },
     Food {
         item_id: 1194,
-        nutrition: 1,
-        saturation_modifier: 0.1,
-        always_edible: false,
-    },
-    Food {
-        item_id: 1195,
         nutrition: 5,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1196,
+        item_id: 1195,
         nutrition: 6,
         saturation_modifier: 0.8,
         always_edible: false,
     },
     Food {
-        item_id: 1237,
+        item_id: 1236,
         nutrition: 2,
         saturation_modifier: 0.1,
         always_edible: false,
     },
     Food {
-        item_id: 1257,
+        item_id: 1256,
         nutrition: 2,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1258,
+        item_id: 1257,
         nutrition: 1,
+        saturation_modifier: 0.3,
+        always_edible: false,
+    },
+    Food {
+        item_id: 1260,
+        nutrition: 3,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
         item_id: 1261,
-        nutrition: 3,
-        saturation_modifier: 0.3,
-        always_edible: false,
-    },
-    Food {
-        item_id: 1262,
         nutrition: 8,
         saturation_modifier: 0.8,
         always_edible: false,
     },
     Food {
-        item_id: 1263,
+        item_id: 1262,
         nutrition: 2,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1264,
+        item_id: 1263,
         nutrition: 6,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1265,
+        item_id: 1264,
         nutrition: 4,
         saturation_modifier: 0.1,
         always_edible: false,
     },
     Food {
-        item_id: 1273,
+        item_id: 1272,
         nutrition: 2,
         saturation_modifier: 0.8,
         always_edible: false,
     },
     Food {
-        item_id: 1379,
+        item_id: 1378,
         nutrition: 3,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1380,
+        item_id: 1379,
         nutrition: 1,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1381,
+        item_id: 1380,
         nutrition: 5,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1382,
+        item_id: 1381,
         nutrition: 2,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1384,
+        item_id: 1383,
         nutrition: 6,
         saturation_modifier: 1.2,
         always_edible: false,
     },
     Food {
-        item_id: 1393,
+        item_id: 1392,
         nutrition: 8,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1401,
+        item_id: 1400,
         nutrition: 3,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1402,
+        item_id: 1401,
         nutrition: 5,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1403,
+        item_id: 1402,
         nutrition: 10,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1416,
+        item_id: 1415,
         nutrition: 2,
         saturation_modifier: 0.3,
         always_edible: false,
     },
     Food {
-        item_id: 1417,
+        item_id: 1416,
         nutrition: 6,
         saturation_modifier: 0.8,
         always_edible: false,
     },
     Food {
-        item_id: 1435,
+        item_id: 1434,
         nutrition: 4,
         saturation_modifier: 0.3,
         always_edible: true,
     },
     Food {
-        item_id: 1439,
+        item_id: 1438,
         nutrition: 1,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1441,
+        item_id: 1440,
         nutrition: 6,
         saturation_modifier: 0.6,
         always_edible: false,
     },
     Food {
-        item_id: 1493,
+        item_id: 1492,
         nutrition: 6,
         saturation_modifier: 0.6,
         always_edible: true,
+    },
+    Food {
+        item_id: 1525,
+        nutrition: 2,
+        saturation_modifier: 0.1,
+        always_edible: false,
     },
     Food {
         item_id: 1526,
@@ -238,13 +244,7 @@ pub const FOODS: &[Food] = &[
         always_edible: false,
     },
     Food {
-        item_id: 1527,
-        nutrition: 2,
-        saturation_modifier: 0.1,
-        always_edible: false,
-    },
-    Food {
-        item_id: 1534,
+        item_id: 1533,
         nutrition: 6,
         saturation_modifier: 0.1,
         always_edible: true,
@@ -270,12 +270,12 @@ mod tests {
 
     #[test]
     fn known_foods_match_the_26_3_registry() {
-        assert_eq!(food(1008).map(|food| food.nutrition), Some(4)); // apple
-        assert_eq!(food(1068).map(|food| food.nutrition), Some(5)); // bread
-        assert_eq!(food(1262).map(|food| food.nutrition), Some(8)); // cooked_beef
-        assert!(food(1008).is_some_and(|food| !food.always_edible));
-        assert!(food(1101).is_some_and(|food| food.always_edible)); // golden_apple
-        assert!(food(2).is_none()); // la piedra no es comida
+        assert_eq!(food(1007).map(|food| food.nutrition), Some(4)); // apple
+        assert_eq!(food(1067).map(|food| food.nutrition), Some(5)); // bread
+        assert_eq!(food(1261).map(|food| food.nutrition), Some(8)); // cooked_beef
+        assert!(food(1007).is_some_and(|food| !food.always_edible));
+        assert!(food(1100).is_some_and(|food| food.always_edible)); // golden_apple
+        assert!(food(1).is_none()); // la piedra no es comida
     }
 
     #[test]
@@ -287,9 +287,9 @@ mod tests {
 
     #[test]
     fn saturation_is_nutrition_times_modifier_times_two() {
-        let apple = food(1008).unwrap();
+        let apple = food(1007).unwrap();
         assert!((saturation(apple) - 2.4).abs() < 0.001);
-        let golden = food(1101).unwrap();
+        let golden = food(1100).unwrap();
         assert!((saturation(golden) - 9.6).abs() < 0.001);
     }
 }

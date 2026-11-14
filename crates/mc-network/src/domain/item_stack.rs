@@ -1,5 +1,5 @@
 /// Pila de objeto tal como viaja en el protocolo. `count == 0` es una casilla vacía.
-/// `item_id` es el id de red del registro de objetos: el id interno del registro más uno.
+/// `item_id` es el id de red del objeto: su índice en el registro de objetos de 26.3, sin sumar nada.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ItemStack {
     pub count: i32,

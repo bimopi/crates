@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(inventory.menu_slots(), block_palette::starting_slots());
         assert_eq!(inventory.selected(), 0);
         assert!(inventory.carried().is_empty());
-        assert_eq!(inventory.held(), ItemStack::of(2));
+        assert_eq!(inventory.held(), ItemStack::of(1));
         assert!(inventory.offhand().is_empty());
     }
 
@@ -503,13 +503,13 @@ mod tests {
         let mut inventory = Inventory::starting();
         let outcome = inventory.click(36, 0, ContainerInput::Pickup, false);
         assert!(inventory.slot(36).is_empty());
-        assert_eq!(inventory.carried(), ItemStack::of(2));
+        assert_eq!(inventory.carried(), ItemStack::of(1));
         assert_eq!(outcome.changed, vec![36]);
         assert!(outcome.carried_changed);
         assert!(outcome.held_changed);
 
         let outcome = inventory.click(20, 0, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(20), ItemStack::of(2));
+        assert_eq!(inventory.slot(20), ItemStack::of(1));
         assert!(inventory.carried().is_empty());
         assert_eq!(outcome.changed, vec![20]);
         assert!(outcome.carried_changed);
@@ -520,22 +520,22 @@ mod tests {
     fn right_click_takes_half_and_places_one() {
         let mut inventory = Inventory::starting();
         inventory.click(36, 1, ContainerInput::Pickup, false);
-        assert_eq!(inventory.carried(), ItemStack { count: 32, item_id: 2 });
-        assert_eq!(inventory.slot(36), ItemStack { count: 32, item_id: 2 });
+        assert_eq!(inventory.carried(), ItemStack { count: 32, item_id: 1 });
+        assert_eq!(inventory.slot(36), ItemStack { count: 32, item_id: 1 });
 
         inventory.click(20, 1, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(20), ItemStack::one(2));
-        assert_eq!(inventory.carried(), ItemStack { count: 31, item_id: 2 });
+        assert_eq!(inventory.slot(20), ItemStack::one(1));
+        assert_eq!(inventory.carried(), ItemStack { count: 31, item_id: 1 });
     }
 
     #[test]
     fn left_click_merges_onto_a_same_item_stack() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 10, item_id: 2 });
-        inventory.set_slot(37, ItemStack { count: 20, item_id: 2 });
-        inventory.set_carried(ItemStack { count: 10, item_id: 2 });
+        inventory.set_slot(36, ItemStack { count: 10, item_id: 1 });
+        inventory.set_slot(37, ItemStack { count: 20, item_id: 1 });
+        inventory.set_carried(ItemStack { count: 10, item_id: 1 });
         inventory.click(37, 0, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(37), ItemStack { count: 30, item_id: 2 });
+        assert_eq!(inventory.slot(37), ItemStack { count: 30, item_id: 1 });
         assert!(inventory.carried().is_empty());
     }
 
@@ -544,8 +544,8 @@ mod tests {
         let mut inventory = Inventory::starting();
         inventory.click(36, 0, ContainerInput::Pickup, false);
         inventory.click(37, 0, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(37), ItemStack::of(2));
-        assert_eq!(inventory.carried(), ItemStack::of(55));
+        assert_eq!(inventory.slot(37), ItemStack::of(1));
+        assert_eq!(inventory.carried(), ItemStack::of(54));
     }
 
     #[test]
@@ -579,7 +579,7 @@ mod tests {
     fn throw_drops_the_stack_and_clears_the_slot() {
         let mut inventory = Inventory::starting();
         let outcome = inventory.click(36, 1, ContainerInput::Throw, false);
-        assert_eq!(outcome.dropped, vec![ItemStack::of(2)]);
+        assert_eq!(outcome.dropped, vec![ItemStack::of(1)]);
         assert!(inventory.slot(36).is_empty());
         assert!(outcome.held_changed);
 
@@ -598,10 +598,10 @@ mod tests {
     #[test]
     fn give_fills_existing_then_empty_and_reports_full() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 60, item_id: 2 });
-        let outcome = inventory.give(ItemStack { count: 10, item_id: 2 });
-        assert_eq!(inventory.slot(36), ItemStack::of(2));
-        assert_eq!(inventory.slot(18), ItemStack { count: 6, item_id: 2 });
+        inventory.set_slot(36, ItemStack { count: 60, item_id: 1 });
+        let outcome = inventory.give(ItemStack { count: 10, item_id: 1 });
+        assert_eq!(inventory.slot(36), ItemStack::of(1));
+        assert_eq!(inventory.slot(18), ItemStack { count: 6, item_id: 1 });
         assert!(outcome.stored);
         assert!(outcome.changed.contains(&36));
         assert!(outcome.changed.contains(&18));
@@ -658,7 +658,7 @@ mod tests {
     #[test]
     fn invalid_slots_and_crafting_result_are_ignored() {
         let mut inventory = Inventory::starting();
-        inventory.set_carried(ItemStack::one(2));
+        inventory.set_carried(ItemStack::one(1));
         assert_eq!(
             inventory.click(-1, 0, ContainerInput::Pickup, false),
             ClickOutcome::default()
@@ -671,14 +671,14 @@ mod tests {
             inventory.click(0, 0, ContainerInput::Pickup, false),
             ClickOutcome::default()
         );
-        assert_eq!(inventory.carried(), ItemStack::one(2));
+        assert_eq!(inventory.carried(), ItemStack::one(1));
     }
 
     #[test]
     fn creative_clone_fills_carried_from_a_slot() {
         let mut inventory = Inventory::starting();
         let outcome = inventory.click(36, 0, ContainerInput::Clone, true);
-        assert_eq!(inventory.carried(), ItemStack::of(2));
+        assert_eq!(inventory.carried(), ItemStack::of(1));
         assert!(outcome.carried_changed);
         assert!(outcome.changed.is_empty());
 
@@ -702,8 +702,8 @@ mod tests {
         assert!(!inventory.set_selected(9));
         assert_eq!(inventory.held(), inventory.slot(HOTBAR_MENU_START + 3));
 
-        assert_eq!(inventory.hotbar_index_of(2), Some(0));
-        assert_eq!(inventory.hotbar_index_of(55), Some(1));
+        assert_eq!(inventory.hotbar_index_of(1), Some(0));
+        assert_eq!(inventory.hotbar_index_of(54), Some(1));
         assert_eq!(inventory.hotbar_index_of(12345), None);
     }
 }
