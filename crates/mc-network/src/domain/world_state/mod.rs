@@ -537,6 +537,30 @@ mod tests {
     }
 
     #[test]
+    fn a_source_dropped_onto_the_ground_makes_one_puddle() {
+        // Como vanilla: una fuente que cae sobre el suelo forma un charco de unos 113
+        // bloques (rombo de radio 7), más la columna de caída. No se apila.
+        let mut world = WorldState::default();
+        let source = BlockCoord::new(0, 90, 0);
+        world.set_block_state(source, fluid::WATER);
+        world.wake_fluid(source);
+        for _ in 0..200 {
+            world.step_fluids();
+        }
+        let mut count = 0usize;
+        for x in -40..=40 {
+            for y in 40..=95 {
+                for z in -40..=40 {
+                    if fluid::is_fluid(world.block_state(BlockCoord::new(x, y, z))) {
+                        count += 1;
+                    }
+                }
+            }
+        }
+        assert!((100..=160).contains(&count), "charco de {count} bloques");
+    }
+
+    #[test]
     fn water_on_a_floor_never_flows_past_seven_blocks() {
         // Regresión: el agua no puede extenderse sin límite (antes llenaba el mundo).
         let mut world = WorldState::default();

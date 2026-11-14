@@ -13,6 +13,17 @@ fn fluid_neighbours(position: BlockCoord) -> [BlockCoord; 6] {
     ]
 }
 
+/// Celda a la que apunta el índice de `fluid::spread`.
+fn spread_target(position: BlockCoord, index: usize) -> BlockCoord {
+    match index {
+        0 => position.offset((0, -1, 0)),
+        1 => position.offset((0, 0, -1)),
+        2 => position.offset((0, 0, 1)),
+        3 => position.offset((-1, 0, 0)),
+        _ => position.offset((1, 0, 0)),
+    }
+}
+
 impl WorldState {
     /// Marca los fluidos en `position` y sus seis vecinas para revisar su flujo.
     pub fn wake_fluid(&mut self, position: BlockCoord) {
@@ -23,65 +34,49 @@ impl WorldState {
         }
     }
 
-    /// Avanza un paso del flujo: cada celda pendiente ajusta su nivel o se seca,
-    /// y deja fluido en las casillas de al lado que estén en aire. Las celdas que
-    /// se acaban de tocar no se vuelven a procesar en esta llamada: se despiertan
-    /// para la siguiente, así el flujo avanza una generación por paso.
-    /// Devuelve los cambios `(posición, estado)` para anunciarlos.
+    /// Avanza un tic del flujo. Cada decisión se toma sobre el mundo tal como estaba
+    /// al empezar el tic, y los cambios se aplican al final: así el orden en que se
+    /// revisan las celdas no altera el resultado. Lo que cambia despierta a sus
+    /// vecinos para el siguiente tic. Devuelve los cambios `(posición, estado)`.
     pub fn step_fluids(&mut self) -> Vec<(BlockCoord, i32)> {
         let pending = std::mem::take(&mut self.fluids);
         self.fluid_pending.clear();
         let mut pending = pending.into_iter();
         let batch: Vec<_> = pending.by_ref().take(MAX_FLUID_UPDATES).collect();
         self.fluids.extend(pending);
-        self.fluid_pending.extend(self.fluids.iter().copied());
-        let mut changes = Vec::new();
-        let mut written: HashSet<BlockCoord> = HashSet::new();
+
+        let mut writes: Vec<(BlockCoord, i32)> = Vec::new();
         for position in batch {
-            if written.contains(&position) {
-                continue;
-            }
             let state = self.block_state(position);
             if !fluid::is_fluid(state) {
                 continue;
             }
             let above = self.block_state(position.offset((0, 1, 0)));
+            let below = self.block_state(position.offset((0, -1, 0)));
             let sides = [
                 self.block_state(position.offset((0, 0, -1))),
                 self.block_state(position.offset((0, 0, 1))),
                 self.block_state(position.offset((-1, 0, 0))),
                 self.block_state(position.offset((1, 0, 0))),
             ];
-            let settled_state = match fluid::settle(state, above, sides) {
-                None => {
-                    if self.set_block_state(position, BLOCK_STATE_AIR) {
-                        changes.push((position, BLOCK_STATE_AIR));
-                        written.insert(position);
-                    }
-                    // Una celda seca ya no derrama.
-                    continue;
-                }
+            match fluid::settle(state, above, sides) {
+                // Una celda seca desaparece y ya no derrama.
+                None => writes.push((position, BLOCK_STATE_AIR)),
                 Some(next) => {
-                    if next != state && self.set_block_state(position, next) {
-                        changes.push((position, next));
-                        written.insert(position);
+                    if next != state {
+                        writes.push((position, next));
                     }
-                    next
+                    for (index, new_state) in fluid::spread(next, below, sides) {
+                        writes.push((spread_target(position, index), new_state));
+                    }
                 }
-            };
-            let below = self.block_state(position.offset((0, -1, 0)));
-            for (index, new_state) in fluid::spread(settled_state, below, sides) {
-                let cell = match index {
-                    0 => position.offset((0, -1, 0)),
-                    1 => position.offset((0, 0, -1)),
-                    2 => position.offset((0, 0, 1)),
-                    3 => position.offset((-1, 0, 0)),
-                    _ => position.offset((1, 0, 0)),
-                };
-                if self.set_block_state(cell, new_state) {
-                    changes.push((cell, new_state));
-                    written.insert(cell);
-                }
+            }
+        }
+
+        let mut changes = Vec::new();
+        for (cell, state) in writes {
+            if self.set_block_state(cell, state) {
+                changes.push((cell, state));
             }
         }
         changes

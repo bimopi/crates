@@ -122,6 +122,12 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
         // sobre algo. Si no, cada columna de agua generaría más columnas sin fin.
         return out;
     }
+    // Una columna que cae no se derrama, ni sobre otro líquido ni sobre una
+    // columna. Solo se derrama una superficie sobre un estanque quieto, o lo que
+    // aterriza sobre suelo sólido.
+    if is_fluid(below) && (is_falling(state) || is_falling(below)) {
+        return out;
+    }
     // Las laterales pierden nivel según el tipo de fluido, hasta el 7.
     let current = level(state);
     let drop_off = if is_falling(state) { 1 } else { drop_off(state) };
