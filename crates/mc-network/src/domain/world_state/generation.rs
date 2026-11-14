@@ -144,6 +144,20 @@ mod generation_tests {
     }
 
     #[test]
+    fn a_light_source_lights_the_neighbouring_chunk_and_clears_when_removed() {
+        use crate::domain::light::block_at;
+        const GLOWSTONE: i32 = 8686;
+        let mut world = WorldState::flat();
+        let source = BlockCoord::new(15, 70, 5);
+        world.set_block_state(source, GLOWSTONE);
+        let lit = block_at(&world.light_for_chunk(1, 0), 0, 70, 5);
+        assert!(lit >= 13, "la luz no cruza al chunk vecino: {lit}");
+        world.set_block_state(source, BLOCK_STATE_AIR);
+        let dark = block_at(&world.light_for_chunk(1, 0), 0, 70, 5);
+        assert_eq!(dark, 0, "la luz sobrevive al quitar la fuente");
+    }
+
+    #[test]
     fn a_block_placed_on_the_terrain_overrides_it_and_the_floor_stays_stone() {
         let mut world = WorldState::default();
         let height = world.column_at(0, 0).height;

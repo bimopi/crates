@@ -64,7 +64,7 @@ where
                 world.prepare_terrain(&entered);
                 let ring: Vec<(i32, i32)> = entered
                     .iter()
-                    .filter(|&&(chunk_x, chunk_z)| world.chunk_is_edited(chunk_x, chunk_z))
+                    .filter(|&&(chunk_x, chunk_z)| world.chunk_needs_light(chunk_x, chunk_z))
                     .flat_map(|&(chunk_x, chunk_z)| {
                         (-1..=1).flat_map(move |dx| {
                             (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz))
@@ -119,7 +119,23 @@ where
     fn update_light(&mut self, position: BlockCoord) -> Result<(), SessionError> {
         let chunk_x = chunk_coord(f64::from(position.x));
         let chunk_z = chunk_coord(f64::from(position.z));
-        self.broadcast_light(chunk_x, chunk_z)
+        self.broadcast_light_around(chunk_x, chunk_z)
+    }
+
+    /// Anuncia la luz del chunk y de sus ocho vecinos: un cambio cerca del borde
+    /// cambia la luz del chunk de al lado. Se calcula en paralelo antes de mandar.
+    fn broadcast_light_around(&mut self, chunk_x: i32, chunk_z: i32) -> Result<(), SessionError> {
+        let around: Vec<(i32, i32)> = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz)))
+            .collect();
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .prefill_light(&around);
+        for (x, z) in around {
+            self.broadcast_light(x, z)?;
+        }
+        Ok(())
     }
 
     /// Calcula la luz de un chunk y la manda a todos los clientes.

@@ -118,7 +118,18 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             light_chunks.push(chunk);
         }
     }
+    // La explosión cambia la luz también de los chunks vecinos: se anuncian los ocho.
+    let mut around: Vec<(i32, i32)> = Vec::new();
     for (chunk_x, chunk_z) in light_chunks {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                if !around.contains(&(chunk_x + dx, chunk_z + dz)) {
+                    around.push((chunk_x + dx, chunk_z + dz));
+                }
+            }
+        }
+    }
+    for (chunk_x, chunk_z) in around {
         let light = {
             let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
             light::compute(chunk_x, chunk_z, |p| guard.block_state(p))

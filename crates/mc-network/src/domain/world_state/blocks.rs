@@ -60,10 +60,16 @@ impl WorldState {
         self.chunk_overrides.contains_key(&(chunk_x, chunk_z))
     }
 
+    /// ¿Necesita luz calculada? Sí si el chunk o uno de sus ocho vecinos tiene cambios:
+    /// una fuente de luz junto al borde ilumina el chunk de al lado.
+    pub fn chunk_needs_light(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        (-1..=1).any(|dx| (-1..=1).any(|dz| self.chunk_is_edited(chunk_x + dx, chunk_z + dz)))
+    }
+
     /// Luz de un chunk. Los chunks sin ediciones salen directamente de la altura del
     /// terreno; los editados, de la caché si sigue válida, o la calculan y la guardan.
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
-        if !self.chunk_is_edited(chunk_x, chunk_z) {
+        if !self.chunk_needs_light(chunk_x, chunk_z) {
             let heights = self.chunk_columns(chunk_x, chunk_z).map(|column| column.height);
             return light::terrain_light(&heights);
         }
@@ -81,7 +87,7 @@ impl WorldState {
         let missing: Vec<(i32, i32)> = chunks
             .iter()
             .copied()
-            .filter(|chunk| self.chunk_is_edited(chunk.0, chunk.1) && !self.light_cache.contains_key(chunk))
+            .filter(|chunk| self.chunk_needs_light(chunk.0, chunk.1) && !self.light_cache.contains_key(chunk))
             .collect();
         if missing.is_empty() {
             return;

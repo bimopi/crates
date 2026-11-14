@@ -124,7 +124,7 @@ where
             }
         }
         for (chunk_x, chunk_z) in chunks {
-            self.broadcast_light(chunk_x, chunk_z)?;
+            self.broadcast_light_around(chunk_x, chunk_z)?;
         }
         Ok(())
     }
