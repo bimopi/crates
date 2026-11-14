@@ -16,8 +16,10 @@ where
         position: BlockCoord,
         offset: (i32, i32, i32),
     ) -> Result<(), SessionError> {
+        // Como vanilla, el huevo aparece aunque el cuerpo del jugador ocupe la casilla
+        // (al pulsar el suelo bajo sus pies): solo hace falta que sea aire.
         let target = position.offset(offset);
-        if self.block_state(target) != BLOCK_STATE_AIR || self.placement_blocked(target) {
+        if self.block_state(target) != BLOCK_STATE_AIR {
             return self.resend_block(target);
         }
         let entity_id = self.entities.allocate_entity_id();
