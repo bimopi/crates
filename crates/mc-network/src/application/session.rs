@@ -16,7 +16,9 @@ use crate::domain::flat_world::{
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};
+use crate::domain::redstone;
 use crate::domain::survival::{self, Vitals};
+use crate::domain::tnt;
 use crate::domain::{
     is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage,
     GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
@@ -388,8 +390,16 @@ where
                 Ok(true)
             }
             ServerboundPacket::AcceptTeleportation { id } => {
-                if self.awaiting_teleport.is_some_and(|pending| pending.id == id) {
-                    self.awaiting_teleport = None;
+                match self.awaiting_teleport {
+                    Some(pending) if pending.id == id => {
+                        println!("[teletransporte] {} confirmó id {id}", self.player_name);
+                        self.awaiting_teleport = None;
+                    }
+                    Some(pending) => println!(
+                        "[teletransporte] {} confirmó id {id}, se esperaba {}",
+                        self.player_name, pending.id
+                    ),
+                    None => {}
                 }
                 Ok(true)
             }
@@ -1098,8 +1108,68 @@ where
                 self.encoder,
             )?;
             self.broadcaster.broadcast(frame::encode(&payload));
+            self.refresh_redstone(position)?;
+            self.ignite_nearby_tnt(&[position])?;
         }
         Ok(changed)
+    }
+
+    /// Recalcula la energía de la redstone alrededor de `position` y avisa de los cambios.
+    fn refresh_redstone(&mut self, position: BlockCoord) -> Result<(), SessionError> {
+        let changes = redstone::refresh(position, |near| self.block_state(near));
+        let mut written = Vec::new();
+        for change in changes {
+            let changed = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .set_block_state(change.position, change.state);
+            if changed {
+                written.push(change.position);
+                self.broadcast_packet(&ClientboundPacket::BlockUpdate {
+                    position: change.position,
+                    state: change.state,
+                })?;
+            }
+        }
+        self.ignite_nearby_tnt(&written)
+    }
+
+    /// Enciende los TNT alimentados junto a `origins` (y los que están en ellos).
+    fn ignite_nearby_tnt(&mut self, origins: &[BlockCoord]) -> Result<(), SessionError> {
+        let mut candidates = Vec::new();
+        for origin in origins {
+            for cell in std::iter::once(*origin).chain(tnt::neighbours(*origin)) {
+                if !candidates.contains(&cell) {
+                    candidates.push(cell);
+                }
+            }
+        }
+        for cell in candidates {
+            let state = self.block_state(cell);
+            if tnt::is_tnt(state) && tnt::powered(|near| self.block_state(near), cell) {
+                self.ignite(cell, tnt::FUSE)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Quita el TNT del mundo, lo muestra como entidad encendida y lo programa para explotar.
+    fn ignite(&mut self, position: BlockCoord, fuse: Duration) -> Result<(), SessionError> {
+        let entity_id = self.entities.allocate_entity_id();
+        let changed = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            let changed = world.set_block_state(position, BLOCK_STATE_AIR);
+            world.prime(entity_id, position, fuse, Instant::now());
+            changed
+        };
+        if changed {
+            self.broadcast_packet(&ClientboundPacket::BlockUpdate {
+                position,
+                state: BLOCK_STATE_AIR,
+            })?;
+        }
+        self.broadcast_packet(&tnt::add_entity_packet(entity_id, position))
     }
 
     fn block_state(&self, position: BlockCoord) -> i32 {
@@ -1679,6 +1749,10 @@ where
     }
 
     fn send_pending(&mut self, pending: PendingTeleport) -> Result<(), SessionError> {
+        println!(
+            "[teletransporte] {} id {} a {:.2} {:.2} {:.2}",
+            self.player_name, pending.id, pending.x, pending.y, pending.z
+        );
         self.send(&ClientboundPacket::PlayerPosition {
             teleport_id: pending.id,
             x: pending.x,

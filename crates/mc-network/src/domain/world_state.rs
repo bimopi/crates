@@ -88,6 +88,14 @@ pub struct DropEvents {
     pub absolute: Vec<AbsoluteDrop>,
 }
 
+/// TNT encendido que explotará en `detonate_at`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrimedTnt {
+    pub entity_id: i32,
+    pub position: BlockCoord,
+    pub detonate_at: Instant,
+}
+
 #[derive(Debug)]
 pub struct WorldState {
     overrides: HashMap<BlockCoord, i32>,
@@ -98,6 +106,7 @@ pub struct WorldState {
     weather: i32,
     drops: Vec<GroundDrop>,
     simulated_at: Option<Instant>,
+    primed: Vec<PrimedTnt>,
 }
 
 impl Default for WorldState {
@@ -110,6 +119,7 @@ impl Default for WorldState {
             weather: 0,
             drops: Vec::new(),
             simulated_at: None,
+            primed: Vec::new(),
         }
     }
 }
@@ -117,6 +127,14 @@ impl Default for WorldState {
 impl WorldState {
     pub fn time(&self) -> i64 {
         self.time
+    }
+
+    /// Avanza el reloj del mundo `ticks` tics. Se guarda con el resto del mundo.
+    pub fn advance_time(&mut self, ticks: i64) {
+        if ticks != 0 {
+            self.time += ticks;
+            self.dirty = true;
+        }
     }
 
     pub fn set_time(&mut self, ticks: i64) {
@@ -200,6 +218,23 @@ impl WorldState {
             .iter()
             .position(|drop| drop.entity_id == entity_id)?;
         Some(self.drops.remove(index))
+    }
+
+    pub fn prime(&mut self, entity_id: i32, position: BlockCoord, fuse: Duration, now: Instant) {
+        self.primed.push(PrimedTnt {
+            entity_id,
+            position,
+            detonate_at: now + fuse,
+        });
+    }
+
+    /// Saca los TNT cuya mecha ha terminado; los demás siguen encendidos.
+    pub fn take_detonations(&mut self, now: Instant) -> Vec<PrimedTnt> {
+        let (ready, pending): (Vec<PrimedTnt>, Vec<PrimedTnt>) = std::mem::take(&mut self.primed)
+            .into_iter()
+            .partition(|tnt| tnt.detonate_at <= now);
+        self.primed = pending;
+        ready
     }
 
     /// Avanza el mundo como mucho 20 ticks. La primera llamada solo arranca el reloj.
@@ -697,6 +732,17 @@ mod tests {
     }
 
     #[test]
+    fn the_clock_advances_and_is_saved() {
+        let mut world = WorldState::default();
+        assert!(!world.take_dirty());
+        world.advance_time(20);
+        assert_eq!(world.time(), 20);
+        assert!(world.take_dirty());
+        world.advance_time(0);
+        assert!(!world.take_dirty());
+    }
+
+    #[test]
     fn repeating_a_block_does_not_mark_the_world_dirty() {
         let mut world = WorldState::default();
         assert!(!world.set_block_state(BlockCoord::new(0, 64, 0), 0));
@@ -817,6 +863,52 @@ mod tests {
         now += Duration::from_millis(50);
         world.step_drops(now);
         assert_eq!(world.drops().len(), 2);
+    }
+
+    #[test]
+    fn primed_tnt_explodes_only_after_its_fuse() {
+        let mut world = WorldState::default();
+        let now = Instant::now();
+        world.prime(
+            3,
+            BlockCoord::new(0, 64, 0),
+            Duration::from_millis(4000),
+            now,
+        );
+        assert!(world
+            .take_detonations(now + Duration::from_millis(3999))
+            .is_empty());
+        let ready = world.take_detonations(now + Duration::from_millis(4000));
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].entity_id, 3);
+        assert_eq!(ready[0].position, BlockCoord::new(0, 64, 0));
+        assert!(world
+            .take_detonations(now + Duration::from_secs(10))
+            .is_empty());
+    }
+
+    #[test]
+    fn a_fuse_that_has_not_ended_stays_primed() {
+        let mut world = WorldState::default();
+        let now = Instant::now();
+        world.prime(
+            1,
+            BlockCoord::new(0, 64, 0),
+            Duration::from_millis(4000),
+            now,
+        );
+        world.prime(
+            2,
+            BlockCoord::new(5, 64, 5),
+            Duration::from_millis(1000),
+            now,
+        );
+        let early = world.take_detonations(now + Duration::from_millis(1000));
+        assert_eq!(early.len(), 1);
+        assert_eq!(early[0].entity_id, 2);
+        let later = world.take_detonations(now + Duration::from_millis(4000));
+        assert_eq!(later.len(), 1);
+        assert_eq!(later[0].entity_id, 1);
     }
 
     #[test]

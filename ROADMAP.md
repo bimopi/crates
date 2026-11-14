@@ -6,7 +6,9 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-La fase 1 está completa. Lo siguiente es la fase 2: que la hora avance sola, la arena y la grava que caen, y las palancas que activan redstone y TNT (hoy la palanca se alterna pero no activa nada).
+La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. La hora avanza sola y se guarda. Pendiente: daño de la explosión a los jugadores, objetos que suelta un bloque destruido, lámparas, repetidores y la arena que cae.
+
+Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de las TNT encendidas por una explosión es aleatorio (10–30 tics) y la onda las empuja; aquí es fijo (1 s) y se quedan quietas. Por revisar también: el orden exacto en que se encienden y explotan las de la cadena.
 
 ## Ya está
 
