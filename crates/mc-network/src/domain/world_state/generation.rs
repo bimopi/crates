@@ -358,26 +358,4 @@ mod generation_tests {
             + x.rem_euclid(16) as usize;
         assert_eq!(states[index], world.block_state(BlockCoord::new(x, height, z)));
     }
-    #[test]
-    #[ignore]
-    fn probe_join_costs() {
-        use std::time::Instant;
-        let chunks: Vec<(i32, i32)> = (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))).collect();
-        let mut world = WorldState::default();
-        let started = Instant::now();
-        world.prepare_terrain(&chunks);
-        let terrain_ms = started.elapsed().as_secs_f64() * 1e3;
-        let started = Instant::now();
-        let mut states = 0;
-        for &(x, z) in &chunks {
-            states += world.chunk_block_states(x, z).len();
-        }
-        let states_ms = started.elapsed().as_secs_f64() * 1e3;
-        let started = Instant::now();
-        for &(x, z) in &chunks {
-            let _ = world.light_for_chunk(x, z);
-        }
-        let light_ms = started.elapsed().as_secs_f64() * 1e3;
-        println!("PROBE_JOIN terreno_ms={terrain_ms:.0} bloques_ms={states_ms:.0} luz_ms={light_ms:.0} celdas={states}");
-    }
 }

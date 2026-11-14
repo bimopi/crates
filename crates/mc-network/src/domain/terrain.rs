@@ -484,7 +484,7 @@ fn pick_biome(x: i32, z: i32) -> Biome {
     if continental < -0.42 {
         return deep_ocean(temperature);
     }
-    if continental < -0.2 {
+    if continental < -0.11 {
         return ocean(temperature);
     }
     if continental < -0.06 {
@@ -792,22 +792,17 @@ mod tests {
         assert!(spawn_height() > FLOOR_TOP_Y);
         assert_eq!(spawn_height(), column(0, 0).height + 1);
     }
+
     #[test]
-    #[ignore]
-    fn probe_biome_coherence() {
-        let mut changes = 0;
-        let mut worst_step = 0;
+    fn neighbouring_columns_never_jump_a_cliff() {
+        // Un paseo de 1.000 bloques lejos del spawn: el terreno cambia poco de un bloque al siguiente.
         let mut previous = column(300, 500);
-        let mut biomes = std::collections::HashSet::new();
+        let mut worst = 0;
         for x in 301..1300 {
             let current = column(x, 500);
-            biomes.insert(current.biome);
-            if current.biome != previous.biome {
-                changes += 1;
-            }
-            worst_step = worst_step.max((current.height - previous.height).abs());
+            worst = worst.max((current.height - previous.height).abs());
             previous = current;
         }
-        println!("PROBE biome_changes={changes} worst_height_step={worst_step} biomes={biomes:?}");
+        assert!(worst <= 12, "salto de {worst} bloques entre vecinos");
     }
 }
