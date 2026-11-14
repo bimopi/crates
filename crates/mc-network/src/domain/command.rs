@@ -11,6 +11,8 @@ pub enum Command {
     Difficulty { level: i32 },
     Time { ticks: i64 },
     Block { name: String },
+    Egg { kind: String },
+    Mobs { clear: bool },
     Unknown,
 }
 
@@ -70,6 +72,14 @@ pub fn parse(line: &str) -> Command {
         "block" => Command::Block {
             name: rest.split_whitespace().next().unwrap_or("").to_owned(),
         },
+        "egg" => Command::Egg {
+            kind: rest.split_whitespace().next().unwrap_or("").to_owned(),
+        },
+        "mobs" => match rest.split_whitespace().next() {
+            None => Command::Mobs { clear: false },
+            Some("clear") => Command::Mobs { clear: true },
+            _ => Command::Unknown,
+        },
         "time" => {
             let mut words = rest.split_whitespace();
             let mode = words.next();
@@ -91,5 +101,5 @@ pub fn parse(line: &str) -> Command {
 }
 
 pub fn help_text() -> &'static str {
-    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>, /block <nombre>. La barra rápida elige el bloque que colocas."
+    "Comandos: /help, /spawn, /list, /say <texto>, /me <acción>, /tp <x> <y> <z>, /gamemode <survival|creative>, /weather <clear|rain|thunder>, /difficulty <peaceful|easy|normal|hard>, /time set <day|noon|night|midnight|n>, /block <nombre>, /egg <cow|pig|sheep|chicken>, /mobs [clear]. La barra rápida elige el bloque que colocas."
 }

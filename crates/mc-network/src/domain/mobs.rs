@@ -40,6 +40,35 @@ impl MobKind {
             MobKind::Chicken => 26,
         }
     }
+
+    /// Id del huevo de aparición de esta criatura en el registro de objetos de 26.3.
+    pub fn spawn_egg(self) -> i32 {
+        match self {
+            MobKind::Chicken => 1280,
+            MobKind::Cow => 1281,
+            MobKind::Pig => 1282,
+            MobKind::Sheep => 1283,
+        }
+    }
+
+    pub fn from_spawn_egg(item_id: i32) -> Option<MobKind> {
+        MobKind::ALL
+            .into_iter()
+            .find(|kind| kind.spawn_egg() == item_id)
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            MobKind::Cow => "cow",
+            MobKind::Pig => "pig",
+            MobKind::Sheep => "sheep",
+            MobKind::Chicken => "chicken",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<MobKind> {
+        MobKind::ALL.into_iter().find(|kind| kind.name() == name)
+    }
 }
 
 /// Una criatura viva. Su paseo (destino y pausa) es interno; el cliente solo ve la posición.
@@ -51,6 +80,9 @@ pub struct Mob {
     pub y: f64,
     pub z: f64,
     pub yaw: f32,
+    /// Las criaturas de huevo no cuentan para el tope de spawn natural y no se
+    /// quitan por distancia: se quedan hasta `/mobs clear` o hasta reiniciar.
+    pub persistent: bool,
     pub(super) target: Option<(f64, f64)>,
     pub(super) idle_ticks: u32,
 }
@@ -64,6 +96,7 @@ impl Mob {
             y,
             z,
             yaw: 0.0,
+            persistent: false,
             target: None,
             idle_ticks: 0,
         }
@@ -105,6 +138,17 @@ pub fn sync_packet(mob: &Mob) -> ClientboundPacket {
     }
 }
 
+/// Resumen de las criaturas para `/mobs`: cuántas hay, cuál chunk tiene más y lo que
+/// cuesta un tic.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MobStats {
+    pub total: usize,
+    pub persistent: usize,
+    /// Chunk con más criaturas y cuántas tiene, si hay alguna.
+    pub busiest_chunk: Option<((i32, i32), usize)>,
+    pub tick_micros: u64,
+}
+
 /// Lo que hizo un tic de criaturas, para anunciarlo a los clientes.
 #[derive(Debug, Default, Clone)]
 pub struct MobEvents {
@@ -120,6 +164,16 @@ mod tests {
     #[test]
     fn mob_uuids_are_distinct_per_entity() {
         assert_ne!(mob_uuid(1), mob_uuid(2));
+    }
+
+    #[test]
+    fn each_spawn_egg_maps_back_to_its_kind() {
+        for kind in MobKind::ALL {
+            assert_eq!(MobKind::from_spawn_egg(kind.spawn_egg()), Some(kind));
+            assert_eq!(MobKind::from_name(kind.name()), Some(kind));
+        }
+        assert_eq!(MobKind::from_spawn_egg(1), None);
+        assert_eq!(MobKind::from_name("zombie"), None);
     }
 
     #[test]

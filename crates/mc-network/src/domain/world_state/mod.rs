@@ -4,12 +4,12 @@ use std::time::{Duration, Instant};
 use super::block_items;
 use super::falling_states::is_falling;
 use super::flat_world::{
-    default_block_state, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y, SECTION_COUNT,
-    WORLD_HEIGHT,
+    chunk_coord, default_block_state, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y,
+    SECTION_COUNT, WORLD_HEIGHT,
 };
 use super::fluid;
 use super::light::{self, ChunkLight};
-use super::mobs::{self, Mob, MobEvents, MobKind};
+use super::mobs::{self, Mob, MobEvents, MobKind, MobStats};
 use super::terrain::{self, block_in_column, Biome, Column, GRASS_BLOCK};
 use super::tnt::{self, PrimedBody};
 use super::{weather, BlockCoord, ItemStack, Uuid};
@@ -162,6 +162,8 @@ pub struct WorldState {
     mobs: Vec<Mob>,
     /// Estado del generador de números aleatorios (xorshift64) de las criaturas.
     rng: u64,
+    /// Lo que costó el último tic de criaturas, en microsegundos.
+    mob_tick_micros: u64,
 }
 
 impl Default for WorldState {
@@ -184,6 +186,7 @@ impl Default for WorldState {
             terrain: HashMap::new(),
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
+            mob_tick_micros: 0,
         }
     }
 }

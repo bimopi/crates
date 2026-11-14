@@ -8,6 +8,7 @@ impl WorldState {
     /// intenta un spawn a distancia de uno de ellos y deja andar a las demás.
     /// `players` son las posiciones horizontales `(x, z)`; `allocate` da ids de entidad.
     pub fn step_mobs(&mut self, players: &[(f64, f64)], mut allocate: impl FnMut() -> i32) -> MobEvents {
+        let started = Instant::now();
         let mut events = MobEvents::default();
         let mut kept = Vec::with_capacity(self.mobs.len());
         for mob in std::mem::take(&mut self.mobs) {
@@ -15,7 +16,7 @@ impl WorldState {
                 let (dx, dz) = (mob.x - px, mob.z - pz);
                 dx * dx + dz * dz <= mobs::DESPAWN_DISTANCE * mobs::DESPAWN_DISTANCE
             });
-            if near {
+            if near || mob.persistent {
                 kept.push(mob);
             } else {
                 events.removed.push(mob.entity_id);
@@ -23,10 +24,8 @@ impl WorldState {
         }
         self.mobs = kept;
 
-        if !players.is_empty()
-            && self.mobs.len() < mobs::MAX_MOBS
-            && self.random_unit() < mobs::SPAWN_CHANCE
-        {
+        let natural = self.mobs.iter().filter(|mob| !mob.persistent).count();
+        if !players.is_empty() && natural < mobs::MAX_MOBS && self.random_unit() < mobs::SPAWN_CHANCE {
             let (px, pz) = players[self.random_index(players.len())];
             let angle = self.random_unit() * std::f64::consts::TAU;
             let span = mobs::SPAWN_MAX_DISTANCE - mobs::SPAWN_MIN_DISTANCE;
@@ -49,7 +48,53 @@ impl WorldState {
                 events.moved.push(mob);
             }
         }
+        self.mob_tick_micros = started.elapsed().as_micros() as u64;
         events
+    }
+
+    /// Invoca una criatura persistente en `position` (un huevo de aparición). Cae hasta
+    /// apoyarse en el primer bloque sólido de debajo, como un spawn en vanilla.
+    pub fn summon_mob(&mut self, kind: MobKind, position: BlockCoord, entity_id: i32) -> Mob {
+        let mut y = position.y;
+        while y > MIN_Y && self.block_state(BlockCoord::new(position.x, y - 1, position.z)) == BLOCK_STATE_AIR {
+            y -= 1;
+        }
+        let mut mob = Mob::new(
+            entity_id,
+            kind,
+            f64::from(position.x) + 0.5,
+            f64::from(y),
+            f64::from(position.z) + 0.5,
+        );
+        mob.persistent = true;
+        self.mobs.push(mob);
+        mob
+    }
+
+    /// Quita todas las criaturas y devuelve sus ids para anunciarlo.
+    pub fn clear_mobs(&mut self) -> Vec<i32> {
+        std::mem::take(&mut self.mobs)
+            .iter()
+            .map(|mob| mob.entity_id)
+            .collect()
+    }
+
+    /// Cuántas criaturas hay, cuál chunk tiene más y lo que costó el último tic.
+    pub fn mob_stats(&self) -> MobStats {
+        let mut per_chunk: HashMap<(i32, i32), usize> = HashMap::new();
+        for mob in &self.mobs {
+            let chunk = (chunk_coord(mob.x), chunk_coord(mob.z));
+            *per_chunk.entry(chunk).or_insert(0) += 1;
+        }
+        let busiest_chunk = per_chunk
+            .into_iter()
+            .max_by_key(|&(chunk, count)| (count, std::cmp::Reverse(chunk)));
+        MobStats {
+            total: self.mobs.len(),
+            persistent: self.mobs.iter().filter(|mob| mob.persistent).count(),
+            busiest_chunk,
+            tick_micros: self.mob_tick_micros,
+        }
     }
 
     /// Un tic de paseo: quieta, elige destino o da un paso. Devuelve si se movió.
@@ -155,6 +200,46 @@ mod creature_tests {
             .removed
             .len();
         assert_eq!(removed, mobs.len());
+    }
+
+    #[test]
+    fn summoned_mobs_stay_put_and_are_counted_per_chunk() {
+        let mut world = WorldState::default();
+        let surface = terrain::column(0, 0).height + 1;
+        let mut next_id = 100;
+        for _ in 0..5 {
+            next_id += 1;
+            let mob = world.summon_mob(MobKind::Cow, BlockCoord::new(0, surface, 0), next_id);
+            assert_eq!(mob.y, f64::from(surface));
+        }
+        next_id += 1;
+        world.summon_mob(MobKind::Pig, BlockCoord::new(40, surface, 40), next_id);
+
+        let before = world.mob_stats();
+        assert_eq!(before.total, 6);
+        assert_eq!(before.persistent, 6);
+        assert_eq!(before.busiest_chunk, Some(((0, 0), 5)));
+
+        // Lejos de cualquier jugador, las de huevo se quedan.
+        let far = [(10_000.0, 10_000.0)];
+        world.step_mobs(&far, || {
+            next_id += 1;
+            next_id
+        });
+        assert_eq!(world.mob_stats().persistent, 6);
+
+        let total = world.mob_stats().total;
+        let removed = world.clear_mobs();
+        assert_eq!(removed.len(), total);
+        assert_eq!(world.mob_stats().total, 0);
+    }
+
+    #[test]
+    fn a_summoned_mob_falls_to_the_first_solid_block_below() {
+        let mut world = WorldState::default();
+        let surface = terrain::column(0, 0).height;
+        let mob = world.summon_mob(MobKind::Sheep, BlockCoord::new(0, surface + 6, 0), 7);
+        assert_eq!(mob.y, f64::from(surface + 1));
     }
 
     #[test]

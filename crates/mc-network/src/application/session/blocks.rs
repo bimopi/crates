@@ -332,6 +332,11 @@ where
         if !held.is_empty() && is_bucket(held.item_id) {
             return Ok(());
         }
+        if !held.is_empty() {
+            if let Some(kind) = MobKind::from_spawn_egg(held.item_id) {
+                return self.use_spawn_egg(kind, position, offset);
+            }
+        }
         let placement = if held.is_empty() {
             None
         } else {

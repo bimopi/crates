@@ -14,7 +14,7 @@ use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
     MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE,
 };
-use crate::domain::mobs;
+use crate::domain::mobs::{self, MobKind};
 use crate::domain::terrain::{self, Biome};
 use crate::domain::fluid;
 use crate::domain::food_items;

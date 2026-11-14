@@ -8,6 +8,32 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
+    /// Usa un huevo sobre la cara pulsada: aparece una criatura persistente en la casilla
+    /// libre que hay tras esa cara. Sin límite de spawn natural, para probar cuántas caben.
+    fn use_spawn_egg(
+        &mut self,
+        kind: MobKind,
+        position: BlockCoord,
+        offset: (i32, i32, i32),
+    ) -> Result<(), SessionError> {
+        let target = position.offset(offset);
+        if self.block_state(target) != BLOCK_STATE_AIR || self.placement_blocked(target) {
+            return self.resend_block(target);
+        }
+        let entity_id = self.entities.allocate_entity_id();
+        let mob = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .summon_mob(kind, target, entity_id);
+        self.broadcast_packet(&mobs::add_packet(&mob))?;
+        self.broadcast_packet(&mobs::sync_packet(&mob))?;
+        if !self.creative {
+            self.consume_held()?;
+        }
+        Ok(())
+    }
+
     /// Anuncia a quien entra las criaturas que ya andan por el mundo.
     fn send_existing_mobs(&mut self) -> Result<(), SessionError> {
         let mobs = self

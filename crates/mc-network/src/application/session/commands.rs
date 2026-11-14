@@ -9,11 +9,18 @@ where
     S: PlayerStore,
 {
     fn select_block(&mut self, block: &block_palette::PaletteBlock) -> Result<(), SessionError> {
-        if let Some(index) = self.inventory.hotbar_index_of(block.item_id) {
+        self.hold_item(block.item_id)?;
+        self.message_local(&format!("Ahora colocas: {}", block.name))
+    }
+
+    /// Pone `item_id` en la mano: lo selecciona si ya está en la barra, o lo mete en la
+    /// casilla seleccionada.
+    fn hold_item(&mut self, item_id: i32) -> Result<(), SessionError> {
+        if let Some(index) = self.inventory.hotbar_index_of(item_id) {
             self.inventory.set_selected(index);
             self.send(&ClientboundPacket::SetHeldSlot { slot: index as i32 })?;
         } else {
-            let stack = ItemStack::of(block.item_id);
+            let stack = ItemStack::of(item_id);
             let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
             self.inventory.set_slot(menu_slot, stack);
             let state_id = self.next_inventory_state();
@@ -23,8 +30,36 @@ where
                 item: stack,
             })?;
         }
-        self.sync_equipment()?;
-        self.message_local(&format!("Ahora colocas: {}", block.name))
+        self.sync_equipment()
+    }
+
+    /// `/mobs`: resumen de criaturas, o `/mobs clear` para quitarlas todas.
+    fn run_mobs(&mut self, clear: bool) -> Result<(), SessionError> {
+        if clear {
+            let ids = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clear_mobs();
+            let count = ids.len();
+            if !ids.is_empty() {
+                self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids })?;
+            }
+            return self.message_local(&format!("Criaturas quitadas: {count}"));
+        }
+        let stats = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mob_stats();
+        let busiest = match stats.busiest_chunk {
+            Some(((x, z), count)) => format!("chunk {x},{z} con {count}"),
+            None => "ninguno".to_owned(),
+        };
+        self.message_local(&format!(
+            "Criaturas: {} ({} de huevo). Chunk con más: {busiest}. Último tic: {} µs.",
+            stats.total, stats.persistent, stats.tick_micros
+        ))
     }
 
     fn send_abilities(&mut self) -> Result<(), SessionError> {
@@ -128,6 +163,14 @@ where
                     self.message_local(&format!("Bloque desconocido. Opciones: {options}"))
                 }
             },
+            Command::Egg { kind } => match MobKind::from_name(&kind) {
+                Some(kind) => {
+                    self.hold_item(kind.spawn_egg())?;
+                    self.message_local(&format!("Ahora tienes un huevo de {}", kind.name()))
+                }
+                None => self.message_local("Huevos: cow, pig, sheep, chicken"),
+            },
+            Command::Mobs { clear } => self.run_mobs(clear),
             Command::Unknown => self.message_local("Comando desconocido. Usa /help"),
         }
     }
