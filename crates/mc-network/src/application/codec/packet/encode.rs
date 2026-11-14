@@ -146,18 +146,12 @@ pub fn encode_clientbound<E: JsonEncoder>(
         ClientboundPacket::LevelChunkWithLight {
             x,
             z,
-            biome_id,
+            biomes,
             block_states,
             light,
         } => {
             varint::write(&mut out, 0x2e);
-            chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states, light)?;
-        }
-        ClientboundPacket::LevelChunkBody { x, z, body } => {
-            varint::write(&mut out, 0x2e);
-            out.extend_from_slice(&x.to_be_bytes());
-            out.extend_from_slice(&z.to_be_bytes());
-            out.extend_from_slice(body);
+            chunk::write_chunk(&mut out, *x, *z, biomes, block_states, light)?;
         }
         ClientboundPacket::LightUpdate { x, z, light } => {
             varint::write(&mut out, 0x31);

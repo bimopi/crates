@@ -3,6 +3,7 @@ use std::sync::{Mutex, PoisonError};
 use crate::application::codec::{frame, packet};
 use crate::domain::flat_world::{chunk_coord, BLOCK_STATE_AIR};
 use crate::domain::light;
+use crate::domain::mobs;
 use crate::domain::redstone;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
@@ -391,6 +392,39 @@ pub fn tick_weather<B: Broadcaster, E: JsonEncoder>(
         for packet in weather_packets(weather) {
             send(broadcaster, encoder, &packet);
         }
+    }
+}
+
+/// Avanza un tic las criaturas: aparecen, se van o andan, y se anuncia a todos.
+pub fn tick_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let positions: Vec<(f64, f64)> = players
+        .snapshot()
+        .iter()
+        .map(|player| (player.x, player.z))
+        .collect();
+    let events = world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .step_mobs(&positions, || players.allocate_entity_id());
+    for mob in &events.added {
+        send(broadcaster, encoder, &mobs::add_packet(mob));
+    }
+    for mob in &events.moved {
+        send(broadcaster, encoder, &mobs::sync_packet(mob));
+    }
+    if !events.removed.is_empty() {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.removed,
+            },
+        );
     }
 }
 

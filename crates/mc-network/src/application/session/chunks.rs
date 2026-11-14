@@ -56,43 +56,41 @@ where
         })?;
         if !entered.is_empty() {
             let batch_size = entered.len() as i32;
-            let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
             self.send(&ClientboundPacket::ChunkBatchStart)?;
-            // Primero se calcula en paralelo la luz de los chunks editados que falten.
-            self.world
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .prefill_light(&entered);
-            // Un chunk plano sin ediciones es el mismo cuerpo siempre: se codifica una sola vez.
-            let default_body = crate::application::codec::chunk::default_chunk_body(biome_id)?;
+            // El terreno de los chunks que llegan, y de los vecinos de los editados (su luz
+            // mira a esos vecinos), se calcula antes de codificar.
+            {
+                let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                world.prepare_terrain(&entered);
+                let ring: Vec<(i32, i32)> = entered
+                    .iter()
+                    .filter(|&&(chunk_x, chunk_z)| world.chunk_is_edited(chunk_x, chunk_z))
+                    .flat_map(|&(chunk_x, chunk_z)| {
+                        (-1..=1).flat_map(move |dx| {
+                            (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz))
+                        })
+                    })
+                    .collect();
+                world.prepare_terrain(&ring);
+                world.prefill_light(&entered);
+            }
             for (chunk_x, chunk_z) in entered {
-                let edited = self
-                    .world
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .chunk_is_edited(chunk_x, chunk_z);
-                if edited {
-                    let (block_states, light) = {
-                        let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                        (
-                            world.chunk_block_states(chunk_x, chunk_z),
-                            world.light_for_chunk(chunk_x, chunk_z),
-                        )
-                    };
-                    self.send(&ClientboundPacket::LevelChunkWithLight {
-                        x: chunk_x,
-                        z: chunk_z,
-                        biome_id,
-                        block_states,
-                        light,
-                    })?;
-                } else {
-                    self.send(&ClientboundPacket::LevelChunkBody {
-                        x: chunk_x,
-                        z: chunk_z,
-                        body: default_body.clone(),
-                    })?;
-                }
+                let (biomes, block_states, light) = {
+                    let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                    (
+                        world.chunk_biomes(chunk_x, chunk_z),
+                        world.chunk_block_states(chunk_x, chunk_z),
+                        world.light_for_chunk(chunk_x, chunk_z),
+                    )
+                };
+                let biomes = self.biome_ids(&biomes)?;
+                self.send(&ClientboundPacket::LevelChunkWithLight {
+                    x: chunk_x,
+                    z: chunk_z,
+                    biomes,
+                    block_states,
+                    light,
+                })?;
                 self.loaded_chunks.insert((chunk_x, chunk_z));
             }
             self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
@@ -106,6 +104,15 @@ where
         }
         self.chunk_center = Some(center);
         Ok(())
+    }
+
+    /// Id de registro de cada bioma de las 16 celdas de 4×4 de un chunk.
+    fn biome_ids(&self, biomes: &[Biome; 16]) -> Result<[i32; 16], SessionError> {
+        let mut ids = [0; 16];
+        for (id, biome) in ids.iter_mut().zip(biomes) {
+            *id = self.registry_index(BIOME_REGISTRY, biome.registry_name())?;
+        }
+        Ok(ids)
     }
 
     /// Recalcula y anuncia la luz del chunk que contiene `position`.

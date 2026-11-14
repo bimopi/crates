@@ -3,7 +3,7 @@ impl WorldState {
         self.overrides
             .get(&position)
             .copied()
-            .unwrap_or_else(|| default_block_state(position.y))
+            .unwrap_or_else(|| self.terrain_block(position))
     }
 
     pub fn set_block_state(&mut self, position: BlockCoord, state: i32) -> bool {
@@ -60,11 +60,12 @@ impl WorldState {
         self.chunk_overrides.contains_key(&(chunk_x, chunk_z))
     }
 
-    /// Luz de un chunk. Los chunks sin ediciones usan la luz por defecto; los editados,
-    /// la de la caché si sigue válida, o la calculan y la guardan.
+    /// Luz de un chunk. Los chunks sin ediciones salen directamente de la altura del
+    /// terreno; los editados, de la caché si sigue válida, o la calculan y la guardan.
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
         if !self.chunk_is_edited(chunk_x, chunk_z) {
-            return light::default_light();
+            let heights = self.chunk_columns(chunk_x, chunk_z).map(|column| column.height);
+            return light::terrain_light(&heights);
         }
         if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
             return cached.clone();
@@ -121,11 +122,27 @@ impl WorldState {
     }
 
     pub fn chunk_block_states(&self, chunk_x: i32, chunk_z: i32) -> Vec<i32> {
-        let mut states = Vec::with_capacity(SECTION_COUNT * 4096);
+        let columns = self.chunk_columns(chunk_x, chunk_z);
+        let highest = columns.iter().map(|column| column.height).max().unwrap_or(i32::MIN);
+        let mut states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
         for section in 0..SECTION_COUNT {
+            let base_y = MIN_Y + section as i32 * 16;
+            let cells = section * 4096..(section + 1) * 4096;
+            // Las secciones enteras bajo 63 son suelo de piedra y las enteras sobre la
+            // superficie más alta son aire (ya inicializado): no hace falta recorrerlas.
+            if base_y + 15 <= FLOOR_TOP_Y {
+                states[cells].fill(BLOCK_STATE_STONE);
+                continue;
+            }
+            if base_y > highest {
+                continue;
+            }
             for local_y in 0..16 {
-                let y = MIN_Y + section as i32 * 16 + local_y;
-                states.extend(std::iter::repeat_n(default_block_state(y), 256));
+                let y = base_y + local_y;
+                let row = section * 4096 + local_y as usize * 256;
+                for (cell, column) in columns.iter().enumerate() {
+                    states[row + cell] = block_in_column(*column, y);
+                }
             }
         }
         if let Some(overrides) = self.chunk_overrides.get(&(chunk_x, chunk_z)) {

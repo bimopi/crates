@@ -32,6 +32,8 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
 - Daño de caída: tres bloques no hacen nada y cada bloque de más quita medio corazón. En creativo o volando no cuenta. Por debajo de y=-128 el vacío quita dos corazones por tick, también en creativo.
+- Terreno generado por ruido determinista (semilla fija): tres biomas (llanura, desierto y llanura nevada) con relieve sobre el suelo de piedra. Los bloques ya guardados siguen valiendo porque el suelo bajo 63 no cambia. Sin árboles, cuevas ni menas todavía.
+- Criaturas pasivas: vacas, cerdos, ovejas y gallinas que aparecen en la llanura, deambulan por la hierba y desaparecen lejos de los jugadores. No se guardan; se regeneran al reiniciar. Sin combate ni tablas de botín.
 - Otros jugadores: movimiento relativo, giro de la cabeza y objeto en la mano. La piel es la de Steve o Alex.
 - Chat de sistema, keepalive y estos comandos: `/help`, `/spawn`, `/list`, `/say`, `/me`, `/tp`, `/gamemode`, `/weather`, `/difficulty`, `/time`, `/block`.
 

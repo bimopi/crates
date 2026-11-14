@@ -12,8 +12,10 @@ use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
-    FLOOR_TOP_Y, MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
+    MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE,
 };
+use crate::domain::mobs;
+use crate::domain::terrain::{self, Biome};
 use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
@@ -442,7 +444,7 @@ where
                     self.vitals = Vitals::FULL;
                     self.fall_distance = 0.0;
                     self.send_health()?;
-                    self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5)?;
+                    self.teleport(0.5, f64::from(terrain::spawn_height()), 0.5)?;
                 }
                 Ok(true)
             }
@@ -550,5 +552,6 @@ include!("commands.rs");
 include!("motion.rs");
 include!("blocks.rs");
 include!("drops.rs");
+include!("creatures.rs");
 include!("survival.rs");
 include!("net.rs");

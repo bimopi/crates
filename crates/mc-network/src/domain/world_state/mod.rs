@@ -3,9 +3,14 @@ use std::time::{Duration, Instant};
 
 use super::block_items;
 use super::falling_states::is_falling;
-use super::flat_world::{default_block_state, BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
+use super::flat_world::{
+    default_block_state, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y, SECTION_COUNT,
+    WORLD_HEIGHT,
+};
 use super::fluid;
 use super::light::{self, ChunkLight};
+use super::mobs::{self, Mob, MobEvents, MobKind};
+use super::terrain::{self, block_in_column, Biome, Column, GRASS_BLOCK};
 use super::tnt::{self, PrimedBody};
 use super::{weather, BlockCoord, ItemStack, Uuid};
 
@@ -152,6 +157,11 @@ pub struct WorldState {
     fluid_pending: HashSet<BlockCoord>,
     /// Luz ya calculada de los chunks editados; se tira al cambiar el chunk o un vecino.
     light_cache: HashMap<(i32, i32), ChunkLight>,
+    /// Terreno de los chunks ya calculados, por columna en orden z·16 + x.
+    terrain: HashMap<(i32, i32), Box<[Column; 256]>>,
+    mobs: Vec<Mob>,
+    /// Estado del generador de números aleatorios (xorshift64) de las criaturas.
+    rng: u64,
 }
 
 impl Default for WorldState {
@@ -171,6 +181,9 @@ impl Default for WorldState {
             fluids: Vec::new(),
             fluid_pending: HashSet::new(),
             light_cache: HashMap::new(),
+            terrain: HashMap::new(),
+            mobs: Vec::new(),
+            rng: 0x2545_F491_4F6C_DD1D,
         }
     }
 }
@@ -184,6 +197,8 @@ include!("fluids.rs");
 include!("blocks.rs");
 include!("collision.rs");
 include!("physics.rs");
+include!("generation.rs");
+include!("creatures.rs");
 
 #[cfg(test)]
 mod tests {
@@ -207,7 +222,7 @@ mod tests {
 
     #[test]
     fn the_clock_advances_and_is_saved() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         assert!(!world.take_dirty());
         world.advance_time(20);
         assert_eq!(world.time(), 20);
@@ -218,7 +233,7 @@ mod tests {
 
     #[test]
     fn the_weather_advances_when_its_timer_runs_out() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let before = world.weather();
         let remaining = world.weather_remaining();
         assert!(remaining > 0);
@@ -234,7 +249,7 @@ mod tests {
 
     #[test]
     fn repeating_a_block_does_not_mark_the_world_dirty() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         assert!(!world.set_block_state(BlockCoord::new(0, 64, 0), 0));
         assert!(world.set_block_state(BlockCoord::new(0, 63, 0), 0));
         assert!(world.take_dirty());
@@ -244,7 +259,7 @@ mod tests {
 
     #[test]
     fn feet_on_the_floor_are_clear_and_a_body_inside_stone_is_not() {
-        let world = WorldState::default();
+        let world = WorldState::flat();
         assert!(!world.blocks_body(0.5, 64.0, 0.5));
         assert!(world.supports_body(0.5, 64.0, 0.5));
         assert!(!world.supports_body(0.5, 64.2, 0.5));
@@ -260,7 +275,7 @@ mod tests {
 
     #[test]
     fn a_wall_blocks_the_segment_even_if_both_ends_are_clear() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         assert!(world.set_block_state(BlockCoord::new(1, 64, 0), BLOCK_STATE_AIR + 1));
         assert!(world.set_block_state(BlockCoord::new(1, 65, 0), BLOCK_STATE_AIR + 1));
         assert!(!world.blocks_body(0.5, 64.0, 0.5));
@@ -270,7 +285,7 @@ mod tests {
 
     #[test]
     fn the_clock_steps_once_and_caps_a_long_pause() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let start = Instant::now();
         assert!(world.step_drops(start).relative.is_empty());
         revealed(&mut world, 7, 0.5, 200.0, 0.5, ItemStack::one(2));
@@ -285,7 +300,7 @@ mod tests {
 
     #[test]
     fn a_drop_falls_onto_the_floor_then_rests() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let mut now = Instant::now();
         world.step_drops(now);
         revealed(&mut world, 8, 0.5, 70.0, 0.5, ItemStack::one(2));
@@ -309,7 +324,7 @@ mod tests {
 
     #[test]
     fn pickup_waits_ten_ticks_and_matching_stacks_merge() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let mut now = Instant::now();
         world.step_drops(now);
         revealed(&mut world, 4, 0.5, 64.0, 0.5, ItemStack::one(2));
@@ -343,7 +358,7 @@ mod tests {
 
     #[test]
     fn a_full_stack_does_not_absorb_another() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let mut now = Instant::now();
         world.step_drops(now);
         let mut full = ItemStack::one(2);
@@ -357,7 +372,7 @@ mod tests {
 
     #[test]
     fn priming_puts_the_body_at_the_centre_of_the_block() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         world.prime(3, BlockCoord::new(2, 64, -1), 80);
         assert_eq!(world.primed().len(), 1);
         let primed = world.primed()[0];
@@ -379,7 +394,7 @@ mod tests {
 
     #[test]
     fn the_fuse_is_counted_down_by_the_caller() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         world.prime(1, BlockCoord::new(0, 64, 0), 2);
         world.prime(2, BlockCoord::new(5, 64, 5), 1);
         for primed in world.primed_mut().iter_mut() {
@@ -391,7 +406,7 @@ mod tests {
 
     #[test]
     fn drops_despawn_after_five_minutes() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let mut now = Instant::now();
         world.step_drops(now);
         revealed(&mut world, 9, 0.5, 64.0, 0.5, ItemStack::one(2));
@@ -408,7 +423,7 @@ mod tests {
 
     #[test]
     fn a_falling_block_with_air_below_starts_and_one_on_stone_does_not() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         world.set_block_state(BlockCoord::new(0, 70, 0), sand());
         let started = world.check_falling(7, BlockCoord::new(0, 70, 0));
         assert_eq!(started, Some((7, sand(), 0.5, 70.0, 0.5)));
@@ -423,7 +438,7 @@ mod tests {
 
     #[test]
     fn a_falling_block_falls_and_lands_placing_itself() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         world.set_block_state(BlockCoord::new(2, 70, 2), sand());
         world
             .check_falling(9, BlockCoord::new(2, 70, 2))
@@ -446,7 +461,7 @@ mod tests {
 
     #[test]
     fn a_falling_block_that_lands_on_a_filled_cell_drops_an_item() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         world.set_block_state(BlockCoord::new(4, 70, 4), sand());
         world
             .check_falling(12, BlockCoord::new(4, 70, 4))
@@ -471,7 +486,7 @@ mod tests {
 
     #[test]
     fn a_water_source_spreads_to_the_sides_and_falls() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         // Sobre suelo: se derrama a los cuatro lados.
         let source = BlockCoord::new(0, 80, 0);
         world.set_block_state(BlockCoord::new(0, 79, 0), crate::domain::flat_world::BLOCK_STATE_STONE);
@@ -500,7 +515,7 @@ mod tests {
 
     #[test]
     fn chunk_block_states_overlay_negative_chunk_coordinates() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let top = BlockCoord::new(-17, 63, -1);
         let bottom = BlockCoord::new(-32, -64, -16);
         world.set_block_state(top, fluid::WATER);
@@ -519,7 +534,7 @@ mod tests {
 
     #[test]
     fn removing_the_source_lets_the_water_dry_up() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let source = BlockCoord::new(4, 80, 4);
         world.set_block_state(BlockCoord::new(4, 79, 4), crate::domain::flat_world::BLOCK_STATE_STONE);
         world.set_block_state(source, fluid::WATER);
@@ -540,7 +555,7 @@ mod tests {
     fn a_source_dropped_onto_the_ground_makes_one_puddle() {
         // Como vanilla: una fuente que cae sobre el suelo forma un charco de unos 113
         // bloques (rombo de radio 7), más la columna de caída. No se apila.
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let source = BlockCoord::new(0, 90, 0);
         world.set_block_state(source, fluid::WATER);
         world.wake_fluid(source);
@@ -563,7 +578,7 @@ mod tests {
     #[test]
     fn water_on_a_floor_never_flows_past_seven_blocks() {
         // Regresión: el agua no puede extenderse sin límite (antes llenaba el mundo).
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         for x in -20..=20 {
             for z in -20..=20 {
                 world.set_block_state(BlockCoord::new(x, 79, z), crate::domain::flat_world::BLOCK_STATE_STONE);
@@ -589,7 +604,7 @@ mod tests {
 
     #[test]
     fn a_lava_source_flows_the_same_way() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::flat();
         let source = BlockCoord::new(-3, 80, -3);
         world.set_block_state(BlockCoord::new(-3, 79, -3), crate::domain::flat_world::BLOCK_STATE_STONE);
         world.set_block_state(source, fluid::LAVA);

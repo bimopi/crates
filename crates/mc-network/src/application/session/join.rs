@@ -14,7 +14,18 @@ where
         player
             .map(|player| player.position)
             .map(|position| (position.x, position.y, position.z, position.yaw, position.pitch))
-            .unwrap_or((0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0))
+            .unwrap_or((0.5, f64::from(terrain::spawn_height()), 0.5, 0.0, 0.0))
+    }
+
+    /// Si la posición guardada quedó dentro del terreno (por ejemplo, tras un cambio de
+    /// semilla o de altura), la sube a la superficie de su columna.
+    fn unburied(&self, x: f64, y: f64, z: f64) -> f64 {
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        if world.blocks_body(x, y, z) {
+            f64::from(world.surface_at(x.floor() as i32, z.floor() as i32) + 1)
+        } else {
+            y
+        }
     }
 
     /// Estado actual del jugador para guardarlo: posición, modo, vida y hambre
@@ -168,12 +179,14 @@ where
         }
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
             Self::spawn_position(stored.as_ref());
+        let spawn_y = self.unburied(spawn_x, spawn_y, spawn_z);
         self.view_distance = self.wanted_view_distance();
         self.send(&ClientboundPacket::SetChunkCacheRadius {
             radius: self.view_distance,
         })?;
         self.ensure_chunks(spawn_x, spawn_z)?;
         self.send_existing_drops()?;
+        self.send_existing_mobs()?;
         self.send_position(spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch)?;
         let others = self.entities.snapshot();
         self.entities.register(PlayerSnapshot {

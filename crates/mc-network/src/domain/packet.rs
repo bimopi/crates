@@ -155,15 +155,10 @@ pub enum ClientboundPacket {
     LevelChunkWithLight {
         x: i32,
         z: i32,
-        biome_id: i32,
+        /// Id de registro del bioma de cada celda de 4×4 horizontal (16 celdas).
+        biomes: [i32; 16],
         block_states: Vec<i32>,
         light: ChunkLight,
-    },
-    /// Chunk cuyo cuerpo ya está codificado (un chunk plano sin ediciones).
-    LevelChunkBody {
-        x: i32,
-        z: i32,
-        body: std::sync::Arc<Vec<u8>>,
     },
     LightUpdate {
         x: i32,

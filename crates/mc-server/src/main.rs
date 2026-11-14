@@ -120,6 +120,7 @@ fn main() -> std::io::Result<()> {
                 world_tick::tick_fluids(world, chat, &encoder);
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
+                world_tick::tick_mobs(world, players, chat, &encoder);
             }
         });
         scope.spawn(move || {

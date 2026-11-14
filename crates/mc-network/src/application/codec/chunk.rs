@@ -1,40 +1,41 @@
-use std::sync::{Arc, OnceLock};
-
 use crate::domain::flat_world::{BLOCK_STATE_AIR, SECTION_COUNT};
-use crate::domain::light::{self, ChunkLight};
-use crate::domain::WorldState;
+use crate::domain::light::ChunkLight;
 
 use super::error::CodecError;
 use super::varint;
 
 const SECTION_CELLS: usize = 4096;
-const MIN_INDIRECT_BITS: u32 = 4;
-const MAX_INDIRECT_BITS: u32 = 8;
+/// Celdas de bioma de una sección: 4×4×4. El bioma es el mismo en todas las alturas.
+const BIOME_CELLS: usize = 64;
+/// Celdas horizontales de 4×4 del chunk, en orden de filas de z.
+const BIOME_COLUMNS: usize = 16;
+const MIN_BLOCK_BITS: u32 = 4;
+const MAX_BLOCK_BITS: u32 = 8;
+const MIN_BIOME_BITS: u32 = 1;
+const MAX_BIOME_BITS: u32 = 3;
 const LIGHT_SECTION_BYTES: usize = 2048;
 
 pub fn write_chunk(
     out: &mut Vec<u8>,
     x: i32,
     z: i32,
-    biome_id: i32,
+    biomes: &[i32; BIOME_COLUMNS],
     block_states: &[i32],
     light: &ChunkLight,
 ) -> Result<(), CodecError> {
     out.extend_from_slice(&x.to_be_bytes());
     out.extend_from_slice(&z.to_be_bytes());
-    write_chunk_body(out, biome_id, block_states, light)
+    write_chunk_body(out, biomes, block_states, light)
 }
 
-/// Cuerpo del chunk (todo lo que va después de sus coordenadas). Es igual para
-/// dos chunks con los mismos bloques y la misma luz, por eso se puede reutilizar.
-pub fn write_chunk_body(
+fn write_chunk_body(
     out: &mut Vec<u8>,
-    biome_id: i32,
+    biomes: &[i32; BIOME_COLUMNS],
     block_states: &[i32],
     light: &ChunkLight,
 ) -> Result<(), CodecError> {
     varint::write(out, 0);
-    let sections = section_buffer(biome_id, block_states)?;
+    let sections = section_buffer(biomes, block_states)?;
     varint::write(out, sections.len() as i32);
     out.extend_from_slice(&sections);
     varint::write(out, 0);
@@ -42,7 +43,10 @@ pub fn write_chunk_body(
     Ok(())
 }
 
-fn section_buffer(biome_id: i32, block_states: &[i32]) -> Result<Vec<u8>, CodecError> {
+fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result<Vec<u8>, CodecError> {
+    // Los biomas son iguales en todas las secciones: su contenedor se codifica una vez.
+    let mut biome_container = Vec::new();
+    write_palette(&mut biome_container, &biome_cells(biomes), MIN_BIOME_BITS, MAX_BIOME_BITS)?;
     let mut out = Vec::new();
     for section in 0..SECTION_COUNT {
         let cells = &block_states[section * SECTION_CELLS..(section + 1) * SECTION_CELLS];
@@ -52,31 +56,44 @@ fn section_buffer(biome_id: i32, block_states: &[i32]) -> Result<Vec<u8>, CodecE
             .count() as i16;
         out.extend_from_slice(&non_air.to_be_bytes());
         out.extend_from_slice(&0i16.to_be_bytes());
-        write_block_container(&mut out, cells)?;
-        out.push(0);
-        varint::write(&mut out, biome_id);
+        write_palette(&mut out, cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS)?;
+        out.extend_from_slice(&biome_container);
     }
     Ok(out)
 }
 
-fn write_block_container(out: &mut Vec<u8>, cells: &[i32]) -> Result<(), CodecError> {
+/// Las 64 celdas de bioma de una sección: la de la fila de 4×4 se repite en cada altura.
+fn biome_cells(biomes: &[i32; BIOME_COLUMNS]) -> Vec<i32> {
+    (0..BIOME_CELLS).map(|index| biomes[index % BIOME_COLUMNS]).collect()
+}
+
+/// Contenedor paletizado de vanilla: si todas las celdas son iguales va un solo valor;
+/// si no, una paleta con los estados y los índices empaquetados en longs.
+fn write_palette(
+    out: &mut Vec<u8>,
+    cells: &[i32],
+    min_bits: u32,
+    max_bits: u32,
+) -> Result<(), CodecError> {
+    if let Some(&first) = cells.first() {
+        if cells.iter().all(|state| *state == first) {
+            out.push(0);
+            varint::write(out, first);
+            return Ok(());
+        }
+    }
     let mut palette: Vec<i32> = Vec::new();
     for state in cells {
         if !palette.contains(state) {
             palette.push(*state);
         }
     }
-    if palette.len() == 1 {
-        out.push(0);
-        varint::write(out, palette[0]);
-        return Ok(());
-    }
 
-    let mut bits = MIN_INDIRECT_BITS;
+    let mut bits = min_bits;
     while (1usize << bits) < palette.len() {
         bits += 1;
     }
-    if bits > MAX_INDIRECT_BITS {
+    if bits > max_bits {
         return Err(CodecError::PaletteTooLarge(palette.len()));
     }
 
@@ -87,7 +104,7 @@ fn write_block_container(out: &mut Vec<u8>, cells: &[i32]) -> Result<(), CodecEr
     }
 
     let per_long = (64 / bits) as usize;
-    let mut data = vec![0u64; SECTION_CELLS.div_ceil(per_long)];
+    let mut data = vec![0u64; cells.len().div_ceil(per_long)];
     for (index, state) in cells.iter().enumerate() {
         let value = palette
             .iter()
@@ -158,28 +175,26 @@ fn bit_set_bytes(bits: &[usize]) -> Vec<u8> {
     bytes
 }
 
-/// Cuerpo de un chunk plano sin ediciones, codificado una sola vez y compartido.
-/// Un chunk sin cambios es idéntico a cualquier otro salvo por sus coordenadas.
-pub fn default_chunk_body(biome_id: i32) -> Result<Arc<Vec<u8>>, CodecError> {
-    static BODY: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
-    if let Some(body) = BODY.get() {
-        return Ok(body.clone());
-    }
-    let states = WorldState::default().chunk_block_states(0, 0);
-    let mut out = Vec::new();
-    write_chunk_body(&mut out, biome_id, &states, &light::default_light())?;
-    Ok(BODY.get_or_init(|| Arc::new(out)).clone())
-}
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_shared_default_body_is_what_a_flat_chunk_encodes_to() {
-        let states = WorldState::default().chunk_block_states(3, -2);
-        let mut full = Vec::new();
-        write_chunk(&mut full, 3, -2, 1, &states, &light::default_light()).unwrap();
-        let shared = default_chunk_body(1).unwrap();
-        assert_eq!(&full[8..], shared.as_slice());
+    fn one_biome_everywhere_is_a_single_value_container() {
+        let mut out = Vec::new();
+        write_palette(&mut out, &biome_cells(&[7; 16]), MIN_BIOME_BITS, MAX_BIOME_BITS).unwrap();
+        assert_eq!(out, vec![0, 7]);
+    }
+
+    #[test]
+    fn two_biomes_use_a_one_bit_palette() {
+        let mut biomes = [1; 16];
+        biomes[15] = 2;
+        let mut out = Vec::new();
+        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS).unwrap();
+        // Bits por índice, tamaño de la paleta y las dos entradas.
+        assert_eq!(out[0], 1);
+        assert_eq!(out[1], 2);
+        assert_eq!(&out[2..4], &[1, 2]);
     }
 }

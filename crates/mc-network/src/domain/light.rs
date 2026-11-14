@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use super::flat_world::{FLOOR_TOP_Y, MIN_Y, WORLD_HEIGHT};
+use super::flat_world::{MIN_Y, WORLD_HEIGHT};
 use super::light_data::light_state;
 use super::BlockCoord;
 
@@ -37,22 +37,31 @@ pub struct ChunkLight {
     pub block: Vec<[u8; SECTION_BYTES]>,
 }
 
-/// Luz por defecto de un chunk plano sin ediciones: cielo a 15 y sin luz de bloque.
-/// Un chunk sin bloques cambiados no necesita calcularse; el interior de la piedra
-/// queda a 15 pero no se ve.
-pub fn default_light() -> ChunkLight {
-    // El cielo llega a 15 solo por encima del suelo; bajo tierra va a 0. Las
-    // secciones de 0 se mandan vacías, sin bytes.
-    let sky = (0..LIGHT_SECTIONS)
-        .map(|section| {
-            let base_y = MIN_Y - 16 + (section as i32) * 16;
-            if base_y > FLOOR_TOP_Y {
-                [0xff; SECTION_BYTES]
-            } else {
-                [0x00; SECTION_BYTES]
+/// Luz de un chunk sin ediciones: el cielo llega a 15 sobre la altura de cada columna
+/// (`heights` en orden z·16 + x) y no hay luz de bloque. El terreno no tiene voladizos
+/// ni cuevas, así que no hace falta propagar. Las secciones enteras de aire van a 15 y
+/// las enteras de piedra a 0 sin recorrer sus celdas.
+pub fn terrain_light(heights: &[i32; 256]) -> ChunkLight {
+    let lowest = heights.iter().copied().min().unwrap_or(i32::MAX);
+    let highest = heights.iter().copied().max().unwrap_or(i32::MIN);
+    let mut sky = Vec::with_capacity(LIGHT_SECTIONS);
+    for section in 0..LIGHT_SECTIONS {
+        let base_y = MIN_Y - 16 + (section as i32) * 16;
+        let mut bytes = [0u8; SECTION_BYTES];
+        if base_y > highest {
+            bytes.fill(0xff);
+        } else if base_y + 15 > lowest {
+            for (column, top) in heights.iter().enumerate() {
+                let (x, z) = (column % 16, column / 16);
+                for y_local in 0..16usize {
+                    if base_y + y_local as i32 > *top {
+                        set_nibble(&mut bytes, (y_local << 8) | (z << 4) | x, 15);
+                    }
+                }
             }
-        })
-        .collect();
+        }
+        sky.push(bytes);
+    }
     ChunkLight {
         sky,
         block: vec![[0x00; SECTION_BYTES]; LIGHT_SECTIONS],
@@ -342,12 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn the_default_light_has_sky_only_above_the_ground() {
-        let light = default_light();
+    fn the_terrain_light_has_sky_only_above_each_column() {
+        // Todas las columnas con superficie en y=70: el cielo empieza en 71.
+        let light = terrain_light(&[70; 256]);
         // La sección 1 (y -64..-49) está bajo tierra: sin cielo.
         assert!(light.sky[1].iter().all(|byte| *byte == 0));
-        // La sección 9 (y 64..79) está sobre el suelo: cielo a 15.
-        assert!(light.sky[9].iter().all(|byte| *byte == 0xff));
+        // La sección 9 (y 64..79): la mitad de arriba es cielo a 15 y la de abajo no.
+        assert_eq!(sky_at(&light, 3, 71, 3), 15);
+        assert_eq!(sky_at(&light, 3, 70, 3), 0);
         assert!(light.block.iter().all(|section| section.iter().all(|b| *b == 0)));
     }
 
