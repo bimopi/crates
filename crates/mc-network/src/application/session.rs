@@ -4,6 +4,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::domain::direction::offset_for;
+use crate::domain::block_items;
 use crate::domain::block_palette::{self, HOTBAR_MENU_START, HOTBAR_SIZE};
 use crate::domain::command::{self, Command};
 use crate::domain::flat_world::{
@@ -448,7 +449,7 @@ where
             self.hotbar_state[index] = None;
             return;
         }
-        self.hotbar_state[index] = block_palette::by_item_id(item.item_id).map(|block| block.state);
+        self.hotbar_state[index] = block_items::state_for_item(item.item_id);
         self.hotbar[index] = item;
     }
 
