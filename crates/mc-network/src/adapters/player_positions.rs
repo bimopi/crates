@@ -132,7 +132,7 @@ impl PlayerStore for PlayerPositions {
             text.push_str(&format_line(name, player));
             text.push('\n');
         }
-        if let Err(error) = fs::write(&self.path, text) {
+        if let Err(error) = crate::adapters::atomic_file::write(&self.path, &text) {
             eprintln!("no se pudieron guardar los jugadores: {error}");
         }
     }

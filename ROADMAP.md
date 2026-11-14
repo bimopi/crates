@@ -6,13 +6,13 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-El inventario, comer, la dureza con herramientas, la orientación al colocar y el guardado de la partida ya están. Lo siguiente es la escritura atómica del mundo: `fs::write` trunca el archivo y un cierre a medias puede vaciarlo.
+La fase 1 está completa. Lo siguiente es la fase 2: que la hora avance sola (hoy solo cambia con `/time set` y el valor se guarda).
 
 ## Ya está
 
 - Handshake, estado, ping, login offline y configuración. Se envían 32 registros y los tags del data pack.
 - Mundo plano: piedra desde y=-64 hasta y=63, aire arriba, bioma llanura, luz al máximo. La ventana es de 5×5 chunks y sigue al jugador y a `/tp`.
-- Los bloques cambiados se guardan en `world-overrides.txt` cada 2 segundos, solo si hubo un cambio real. La posición de salida se guarda en `players.txt`.
+- Los bloques cambiados se guardan en `world-overrides.txt` cada 2 segundos, solo si hubo un cambio real.
 - Creativo: vuelo, rotura instantánea, cualquier bloque del registro se coloca con su estado por defecto, sin gastar el objeto.
 - Supervivencia: vida, saturación, hambre, tiempos de rotura aproximados, el bloque suelta su objeto, colocarlo gasta uno, el hambre mata en difícil y reaparecer llena la vida en el origen.
 - Inventario completo: las 36 casillas, la armadura y la mano secundaria, con el objeto del cursor y el clic del contenedor (coger, soltar, apilar, partir con el botón derecho, mayús-clic, tecla numérica, tirar y clonar en creativo). La armadura y la mano secundaria se ven en los demás jugadores. Al morir, el inventario cae al suelo.
@@ -20,6 +20,8 @@ El inventario, comer, la dureza con herramientas, la orientación al colocar y e
 - Rotura real: cada bloque tiene su dureza del registro y su herramienta. La velocidad sale del material (madera 2, oro 12, piedra 4, cobre 5, hierro 6, diamante 8, netherita 9) y el objeto solo cae si la herramienta es la correcta y del nivel suficiente: un pico para la piedra, una pala para la tierra, etc. La roca madre no se rompe.
 - Colocar orientado: la cara pulsada decide. Los troncos y los pilares cogen el eje, las escaleras, las losas y los hornos eligen su mitad o su frente según el jugador y la cara, y las antorchas van de pie o de pared.
 - Guardado: `players.txt` guarda por jugador posición, modo, vida, hambre e inventario de las 46 casillas; `world-overrides.txt` empieza con la hora, la dificultad y el clima y sigue con los bloques. Los dos formatos antiguos se siguen leyendo.
+- Escritura atómica: `world-overrides.txt` y `players.txt` se escriben en un temporal del mismo directorio, se bajan a disco y se renombran, así que un cierre a medias no los vacía.
+- Cierre limpio: Ctrl+C guarda el mundo antes de salir, y cada jugador se guarda cada 2 segundos, así que apagar el proceso deja el último guardado escrito.
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
@@ -46,10 +48,7 @@ Mientras el juego siga creciendo dentro de la sesión de red, cada sistema nuevo
 
 ### 1. Un mundo con reloj y con suelo
 
-El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
-
-- Escritura atómica del mundo. `fs::write` trunca el archivo; un cierre a medias puede vaciarlo.
-- Apagar el proceso deja el último guardado escrito.
+Fase completa. El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
 
 ### 2. El mundo reacciona
 

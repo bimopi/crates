@@ -1,3 +1,4 @@
+pub mod atomic_file;
 pub mod data_pack;
 pub mod json;
 pub mod local_chat;

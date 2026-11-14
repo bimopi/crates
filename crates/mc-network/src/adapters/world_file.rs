@@ -113,7 +113,7 @@ pub fn save(path: &Path, world: &WorldState) -> io::Result<()> {
             position.x, position.y, position.z, state
         ));
     }
-    fs::write(path, text)
+    crate::adapters::atomic_file::write(path, &text)
 }
 
 #[cfg(test)]

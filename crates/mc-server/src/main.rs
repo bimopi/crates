@@ -20,6 +20,47 @@ use mc_network::domain::{Players, ServerStatus, Version};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
+const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+
+/// Cierre limpio: Ctrl+C pide guardar y salir en vez de cortar el proceso.
+#[cfg(windows)]
+mod shutdown {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+
+    extern "system" {
+        fn SetConsoleCtrlHandler(
+            handler: Option<extern "system" fn(u32) -> i32>,
+            add: i32,
+        ) -> i32;
+    }
+
+    extern "system" fn handler(_control: u32) -> i32 {
+        REQUESTED.store(true, Ordering::SeqCst);
+        1
+    }
+
+    /// Registra el manejador de Ctrl+C. Devuelve falso si el sistema lo rechaza.
+    pub fn install() -> bool {
+        unsafe { SetConsoleCtrlHandler(Some(handler), 1) != 0 }
+    }
+
+    pub fn requested() -> bool {
+        REQUESTED.load(Ordering::SeqCst)
+    }
+}
+
+#[cfg(not(windows))]
+mod shutdown {
+    pub fn install() -> bool {
+        false
+    }
+
+    pub fn requested() -> bool {
+        false
+    }
+}
 
 fn main() -> std::io::Result<()> {
     let address = "0.0.0.0:25565";
@@ -55,6 +96,9 @@ fn main() -> std::io::Result<()> {
     );
     println!("cambios del mundo en {}", world_path.display());
     println!("reloj del mundo a 20 ticks por segundo");
+    if !shutdown::install() {
+        println!("aviso: no se pudo registrar el cierre con Ctrl+C");
+    }
 
     thread::scope(|scope| {
         let world = &world;
@@ -64,7 +108,7 @@ fn main() -> std::io::Result<()> {
         let world_path = &world_path;
         scope.spawn(move || {
             let encoder = StdJsonEncoder;
-            loop {
+            while !shutdown::requested() {
                 thread::sleep(TICK_INTERVAL);
                 let events = world
                     .lock()
@@ -73,21 +117,31 @@ fn main() -> std::io::Result<()> {
                 world_tick::publish_drop_events(chat, &encoder, &events);
             }
         });
-        scope.spawn(move || loop {
-            thread::sleep(SAVE_INTERVAL);
-            let mut guard = world
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if guard.take_dirty() {
-                if let Err(error) = world_file::save(world_path, &guard) {
-                    eprintln!("no se pudo guardar el mundo: {error}");
+        scope.spawn(move || {
+            while !shutdown::requested() {
+                thread::sleep(SAVE_INTERVAL);
+                let mut guard = world
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if guard.take_dirty() {
+                    if let Err(error) = world_file::save(world_path, &guard) {
+                        eprintln!("no se pudo guardar el mundo: {error}");
+                    }
                 }
             }
         });
 
-        for stream in listener.incoming() {
-            match stream {
-                Ok(stream) => {
+        // El bucle de aceptación no bloquea para poder mirar la señal de cierre.
+        if let Err(error) = listener.set_nonblocking(true) {
+            eprintln!("no se pudo poner el listener en modo no bloqueante: {error}");
+        }
+        while !shutdown::requested() {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    if let Err(error) = stream.set_nonblocking(false) {
+                        eprintln!("no se pudo preparar la conexión: {error}");
+                        continue;
+                    }
                     let status = &status;
                     let encoder = &encoder;
                     let profiles = &profiles;
@@ -110,9 +164,27 @@ fn main() -> std::io::Result<()> {
                         }
                     });
                 }
-                Err(error) => eprintln!("no se pudo aceptar una conexión: {error}"),
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
+                Err(error) => {
+                    eprintln!("no se pudo aceptar una conexión: {error}");
+                    thread::sleep(ACCEPT_POLL_INTERVAL);
+                }
             }
         }
+
+        // Salida limpia: el mundo queda escrito antes de terminar.
+        {
+            let guard = world
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = world_file::save(world_path, &guard) {
+                eprintln!("no se pudo guardar el mundo al salir: {error}");
+            }
+        }
+        println!("guardado; saliendo");
+        std::process::exit(0);
     });
     Ok(())
 }

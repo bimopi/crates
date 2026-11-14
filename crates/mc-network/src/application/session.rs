@@ -32,6 +32,8 @@ use super::codec::{entity, error::CodecError, frame, packet};
 
 const VANILLA_FEATURE: &str = "minecraft:vanilla";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// Cada cuánto se guarda al jugador, para que un cierre no pierda lo último.
+const PLAYER_SAVE_INTERVAL: Duration = Duration::from_secs(2);
 const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
 const PLAYER_ENTITY_ID: i32 = 1;
 const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
@@ -107,6 +109,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     sent_ready: bool,
     vitals: Vitals,
     vitals_at: Instant,
+    last_player_save: Instant,
     fall_distance: f32,
     dead: bool,
     breaking: Option<(BlockCoord, Instant)>,
@@ -174,6 +177,7 @@ where
             sent_ready: false,
             vitals: Vitals::FULL,
             vitals_at: Instant::now(),
+            last_player_save: Instant::now(),
             fall_distance: 0.0,
             dead: false,
             breaking: None,
@@ -475,6 +479,16 @@ where
 
     /// Estado actual del jugador para guardarlo: posición, modo, vida y hambre
     /// e inventario (solo las casillas del menú con objeto).
+    /// Guarda al jugador cada `PLAYER_SAVE_INTERVAL` para que un cierre no pierda
+    /// lo último. El archivo se escribe de forma atómica.
+    fn autosave_player(&mut self) {
+        if self.last_player_save.elapsed() < PLAYER_SAVE_INTERVAL {
+            return;
+        }
+        self.last_player_save = Instant::now();
+        self.player_store.save(&self.player_name, self.stored_player());
+    }
+
     fn stored_player(&self) -> StoredPlayer {
         let position = self
             .entities
@@ -1530,6 +1544,7 @@ where
         if !self.joined {
             return Ok(());
         }
+        self.autosave_player();
         let elapsed = self.vitals_at.elapsed();
         self.vitals_at = Instant::now();
         let ticks = i32::try_from(elapsed.as_millis() / 50)
