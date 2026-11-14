@@ -5,6 +5,7 @@ use super::block_items;
 use super::falling_states::is_falling;
 use super::flat_world::{default_block_state, BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
 use super::fluid;
+use super::light::{self, ChunkLight};
 use super::tnt::{self, PrimedBody};
 use super::{weather, BlockCoord, ItemStack, Uuid};
 
@@ -149,6 +150,8 @@ pub struct WorldState {
     fluids: Vec<BlockCoord>,
     /// Evita encolar dos veces la misma celda de fluido.
     fluid_pending: HashSet<BlockCoord>,
+    /// Luz ya calculada de los chunks editados; se tira al cambiar el chunk o un vecino.
+    light_cache: HashMap<(i32, i32), ChunkLight>,
 }
 
 impl Default for WorldState {
@@ -167,6 +170,7 @@ impl Default for WorldState {
             falling: Vec::new(),
             fluids: Vec::new(),
             fluid_pending: HashSet::new(),
+            light_cache: HashMap::new(),
         }
     }
 }
@@ -530,6 +534,33 @@ mod tests {
         }
         assert_eq!(world.block_state(source), BLOCK_STATE_AIR);
         assert_eq!(world.block_state(source.offset((0, 0, 1))), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn water_on_a_floor_never_flows_past_seven_blocks() {
+        // Regresión: el agua no puede extenderse sin límite (antes llenaba el mundo).
+        let mut world = WorldState::default();
+        for x in -20..=20 {
+            for z in -20..=20 {
+                world.set_block_state(BlockCoord::new(x, 79, z), crate::domain::flat_world::BLOCK_STATE_STONE);
+            }
+        }
+        let source = BlockCoord::new(0, 80, 0);
+        world.set_block_state(source, fluid::WATER);
+        world.wake_fluid(source);
+        for _ in 0..300 {
+            world.step_fluids();
+        }
+        for x in -20..=20 {
+            for z in -20..=20 {
+                for y in 80..=84 {
+                    let cell = BlockCoord::new(x, y, z);
+                    if fluid::is_fluid(world.block_state(cell)) {
+                        assert!(x.abs().max(z.abs()) <= 7, "agua fuera de rango en {cell:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

@@ -17,7 +17,6 @@ use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};
-use crate::domain::light::{self, ChunkLight};
 use crate::domain::redstone;
 use crate::domain::survival::{self, Vitals};
 use crate::domain::tnt;

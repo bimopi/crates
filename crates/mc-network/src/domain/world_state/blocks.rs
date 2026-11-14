@@ -31,6 +31,13 @@ impl WorldState {
     }
 
     fn index_override(&mut self, position: BlockCoord, state: i32) {
+        // La luz de una celda depende de sus vecinos: se tira la caché del chunk y de sus ocho vecinos.
+        let (chunk_x, chunk_z) = (position.x.div_euclid(16), position.z.div_euclid(16));
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                self.light_cache.remove(&(chunk_x + dx, chunk_z + dz));
+            }
+        }
         let y = (position.y - MIN_Y) as usize;
         let index = (y / 16) * 4096
             + (y % 16) * 256
@@ -51,6 +58,62 @@ impl WorldState {
     /// ¿El chunk tiene algún bloque cambiado? Sólo esos necesitan calcular su luz.
     pub fn chunk_is_edited(&self, chunk_x: i32, chunk_z: i32) -> bool {
         self.chunk_overrides.contains_key(&(chunk_x, chunk_z))
+    }
+
+    /// Luz de un chunk. Los chunks sin ediciones usan la luz por defecto; los editados,
+    /// la de la caché si sigue válida, o la calculan y la guardan.
+    pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
+        if !self.chunk_is_edited(chunk_x, chunk_z) {
+            return light::default_light();
+        }
+        if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
+            return cached.clone();
+        }
+        let computed = light::compute(chunk_x, chunk_z, |p| self.block_state(p));
+        self.light_cache.insert((chunk_x, chunk_z), computed.clone());
+        computed
+    }
+
+    /// Calcula en paralelo la luz de los chunks editados que aún no están en la caché.
+    /// Así una entrada que ve muchos chunks cambiados reparte el trabajo entre los núcleos.
+    pub fn prefill_light(&mut self, chunks: &[(i32, i32)]) {
+        let missing: Vec<(i32, i32)> = chunks
+            .iter()
+            .copied()
+            .filter(|chunk| self.chunk_is_edited(chunk.0, chunk.1) && !self.light_cache.contains_key(chunk))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .min(missing.len());
+        let per_thread = missing.len().div_ceil(threads);
+        let world: &WorldState = self;
+        let computed: Vec<((i32, i32), ChunkLight)> = std::thread::scope(|scope| {
+            let handles: Vec<_> = missing
+                .chunks(per_thread)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|&(chunk_x, chunk_z)| {
+                                let light =
+                                    light::compute(chunk_x, chunk_z, |p| world.block_state(p));
+                                ((chunk_x, chunk_z), light)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        });
+        for (chunk, light) in computed {
+            self.light_cache.insert(chunk, light);
+        }
     }
 
     pub fn take_dirty(&mut self) -> bool {

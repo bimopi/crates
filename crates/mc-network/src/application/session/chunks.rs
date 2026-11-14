@@ -58,13 +58,19 @@ where
             let batch_size = entered.len() as i32;
             let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
             self.send(&ClientboundPacket::ChunkBatchStart)?;
+            // Primero se calcula en paralelo la luz de los chunks editados que falten.
+            self.world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .prefill_light(&entered);
             for (chunk_x, chunk_z) in entered {
-                let block_states = self
-                    .world
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .chunk_block_states(chunk_x, chunk_z);
-                let light = self.chunk_light(chunk_x, chunk_z);
+                let (block_states, light) = {
+                    let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                    (
+                        world.chunk_block_states(chunk_x, chunk_z),
+                        world.light_for_chunk(chunk_x, chunk_z),
+                    )
+                };
                 self.send(&ClientboundPacket::LevelChunkWithLight {
                     x: chunk_x,
                     z: chunk_z,
@@ -87,18 +93,6 @@ where
         Ok(())
     }
 
-    /// Calcula la luz de cielo y de bloque de un chunk desde el mundo actual.
-    fn chunk_light(&self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
-        // Un chunk sin ediciones es plano y ya está bien con la luz por defecto;
-        // calcularla sólo donde hay cambios evita 441 cálculos al entrar.
-        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-        if world.chunk_is_edited(chunk_x, chunk_z) {
-            light::compute(chunk_x, chunk_z, |p| world.block_state(p))
-        } else {
-            light::default_light()
-        }
-    }
-
     /// Recalcula y anuncia la luz del chunk que contiene `position`.
     fn update_light(&mut self, position: BlockCoord) -> Result<(), SessionError> {
         let chunk_x = chunk_coord(f64::from(position.x));
@@ -108,7 +102,11 @@ where
 
     /// Calcula la luz de un chunk y la manda a todos los clientes.
     fn broadcast_light(&mut self, chunk_x: i32, chunk_z: i32) -> Result<(), SessionError> {
-        let light = self.chunk_light(chunk_x, chunk_z);
+        let light = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .light_for_chunk(chunk_x, chunk_z);
         self.broadcast_packet(&ClientboundPacket::LightUpdate {
             x: chunk_x,
             z: chunk_z,
