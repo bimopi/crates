@@ -11,7 +11,7 @@ use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
-    FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
+    FLOOR_TOP_Y, MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
 };
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
@@ -108,6 +108,9 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     keep_alive_id: i64,
     teleport_id: i32,
     awaiting_teleport: Option<PendingTeleport>,
+    /// Radio de chunks efectivo: el de la distancia de vista del cliente, sin pasar del máximo.
+    view_distance: i32,
+    client_view_distance: Option<i32>,
     creative: bool,
     flying: bool,
     inventory: Inventory,
@@ -177,6 +180,8 @@ where
             keep_alive_id: 0,
             teleport_id: 0,
             awaiting_teleport: None,
+            view_distance: MAX_VIEW_DISTANCE,
+            client_view_distance: None,
             creative: true,
             flying: false,
             inventory: Inventory::starting(),
@@ -389,6 +394,11 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::ClientInformation { view_distance } => {
+                self.client_view_distance = Some(view_distance);
+                self.apply_view_distance()?;
+                Ok(true)
+            }
             ServerboundPacket::AcceptTeleportation { id } => {
                 match self.awaiting_teleport {
                     Some(pending) if pending.id == id => {
@@ -579,12 +589,36 @@ where
         }
     }
 
+    /// Radio pedido por el cliente, acotado a 2..=`MAX_VIEW_DISTANCE` (10, como vanilla).
+    fn wanted_view_distance(&self) -> i32 {
+        self.client_view_distance
+            .unwrap_or(MAX_VIEW_DISTANCE)
+            .clamp(2, MAX_VIEW_DISTANCE)
+    }
+
+    /// Aplica el radio del cliente. Si ya está dentro, reajusta los chunks al instante.
+    fn apply_view_distance(&mut self) -> Result<(), SessionError> {
+        let wanted = self.wanted_view_distance();
+        if wanted == self.view_distance {
+            return Ok(());
+        }
+        self.view_distance = wanted;
+        if self.joined {
+            self.send(&ClientboundPacket::SetChunkCacheRadius { radius: wanted })?;
+            if let Some((x, _, z)) = self.feet() {
+                self.chunk_center = None;
+                self.ensure_chunks(x, z)?;
+            }
+        }
+        Ok(())
+    }
+
     fn ensure_chunks(&mut self, x: f64, z: f64) -> Result<(), SessionError> {
         let center = (chunk_coord(x), chunk_coord(z));
         if self.chunk_center == Some(center) {
             return Ok(());
         }
-        let desired = chunks_around(center.0, center.1, VIEW_RADIUS);
+        let desired = chunks_around(center.0, center.1, self.view_distance);
         let desired_set: HashSet<(i32, i32)> = desired.iter().copied().collect();
         let entered: Vec<(i32, i32)> = desired
             .into_iter()
@@ -1148,19 +1182,19 @@ where
         for cell in candidates {
             let state = self.block_state(cell);
             if tnt::is_tnt(state) && tnt::powered(|near| self.block_state(near), cell) {
-                self.ignite(cell, tnt::FUSE)?;
+                self.ignite(cell, tnt::PRIMED_FUSE_TICKS)?;
             }
         }
         Ok(())
     }
 
-    /// Quita el TNT del mundo, lo muestra como entidad encendida y lo programa para explotar.
-    fn ignite(&mut self, position: BlockCoord, fuse: Duration) -> Result<(), SessionError> {
+    /// Quita el TNT del mundo y lo enciende como entidad que cae y explota al acabar su mecha.
+    fn ignite(&mut self, position: BlockCoord, fuse: i32) -> Result<(), SessionError> {
         let entity_id = self.entities.allocate_entity_id();
         let changed = {
             let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
             let changed = world.set_block_state(position, BLOCK_STATE_AIR);
-            world.prime(entity_id, position, fuse, Instant::now());
+            world.prime(entity_id, position, fuse);
             changed
         };
         if changed {
@@ -1881,7 +1915,7 @@ where
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
-            view_radius: VIEW_RADIUS,
+            view_radius: MAX_VIEW_DISTANCE,
         })?;
         self.send(&ClientboundPacket::GameEvent {
             event: GAME_EVENT_LOAD_CHUNKS,
@@ -1920,6 +1954,10 @@ where
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
             Self::spawn_position(stored.as_ref());
+        self.view_distance = self.wanted_view_distance();
+        self.send(&ClientboundPacket::SetChunkCacheRadius {
+            radius: self.view_distance,
+        })?;
         self.ensure_chunks(spawn_x, spawn_z)?;
         self.send_existing_drops()?;
         self.send_position(spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch)?;

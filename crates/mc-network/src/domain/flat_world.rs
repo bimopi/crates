@@ -3,7 +3,8 @@ pub const WORLD_HEIGHT: usize = 384;
 pub const SECTION_COUNT: usize = WORLD_HEIGHT / 16;
 pub const LIGHT_SECTION_COUNT: usize = SECTION_COUNT + 2;
 pub const FLOOR_TOP_Y: i32 = 63;
-pub const VIEW_RADIUS: i32 = 2;
+/// Radio máximo de chunks, el valor por defecto de vanilla (iew-distance 10).
+pub const MAX_VIEW_DISTANCE: i32 = 10;
 
 /// Chunk de una coordenada de bloque. Los negativos usan división hacia menos infinito, como el cliente.
 pub fn chunk_coord(block: f64) -> i32 {
@@ -45,7 +46,7 @@ mod tests {
 
     #[test]
     fn view_is_a_square_around_the_player() {
-        let chunks = chunks_around(3, -1, VIEW_RADIUS);
+        let chunks = chunks_around(3, -1, 2);
         assert_eq!(chunks.len(), 25);
         assert!(chunks.contains(&(3, -1)));
         assert!(chunks.contains(&(1, -3)));

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use super::flat_world::{default_block_state, BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
+use super::tnt::PrimedBody;
 use super::{BlockCoord, ItemStack, Uuid};
 
 const DROP_LIFETIME_TICKS: u32 = 6_000;
@@ -88,12 +89,12 @@ pub struct DropEvents {
     pub absolute: Vec<AbsoluteDrop>,
 }
 
-/// TNT encendido que explotará en `detonate_at`.
+/// TNT encendido: su cuerpo se mueve y explota cuando `fuse` llega a cero, en tics.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PrimedTnt {
     pub entity_id: i32,
-    pub position: BlockCoord,
-    pub detonate_at: Instant,
+    pub body: PrimedBody,
+    pub fuse: i32,
 }
 
 #[derive(Debug)]
@@ -220,21 +221,29 @@ impl WorldState {
         Some(self.drops.remove(index))
     }
 
-    pub fn prime(&mut self, entity_id: i32, position: BlockCoord, fuse: Duration, now: Instant) {
+    /// Enciende un TNT en el centro de `position`, quieto, con `fuse` tics de mecha.
+    pub fn prime(&mut self, entity_id: i32, position: BlockCoord, fuse: i32) {
         self.primed.push(PrimedTnt {
             entity_id,
-            position,
-            detonate_at: now + fuse,
+            body: PrimedBody {
+                x: f64::from(position.x) + 0.5,
+                y: f64::from(position.y),
+                z: f64::from(position.z) + 0.5,
+                vx: 0.0,
+                vy: 0.0,
+                vz: 0.0,
+                on_ground: false,
+            },
+            fuse,
         });
     }
 
-    /// Saca los TNT cuya mecha ha terminado; los demás siguen encendidos.
-    pub fn take_detonations(&mut self, now: Instant) -> Vec<PrimedTnt> {
-        let (ready, pending): (Vec<PrimedTnt>, Vec<PrimedTnt>) = std::mem::take(&mut self.primed)
-            .into_iter()
-            .partition(|tnt| tnt.detonate_at <= now);
-        self.primed = pending;
-        ready
+    pub fn primed(&self) -> &[PrimedTnt] {
+        &self.primed
+    }
+
+    pub fn primed_mut(&mut self) -> &mut Vec<PrimedTnt> {
+        &mut self.primed
     }
 
     /// Avanza el mundo como mucho 20 ticks. La primera llamada solo arranca el reloj.
@@ -866,49 +875,37 @@ mod tests {
     }
 
     #[test]
-    fn primed_tnt_explodes_only_after_its_fuse() {
+    fn priming_puts_the_body_at_the_centre_of_the_block() {
         let mut world = WorldState::default();
-        let now = Instant::now();
-        world.prime(
-            3,
-            BlockCoord::new(0, 64, 0),
-            Duration::from_millis(4000),
-            now,
+        world.prime(3, BlockCoord::new(2, 64, -1), 80);
+        assert_eq!(world.primed().len(), 1);
+        let primed = world.primed()[0];
+        assert_eq!(primed.entity_id, 3);
+        assert_eq!(primed.fuse, 80);
+        assert_eq!(
+            primed.body,
+            PrimedBody {
+                x: 2.5,
+                y: 64.0,
+                z: -0.5,
+                vx: 0.0,
+                vy: 0.0,
+                vz: 0.0,
+                on_ground: false,
+            }
         );
-        assert!(world
-            .take_detonations(now + Duration::from_millis(3999))
-            .is_empty());
-        let ready = world.take_detonations(now + Duration::from_millis(4000));
-        assert_eq!(ready.len(), 1);
-        assert_eq!(ready[0].entity_id, 3);
-        assert_eq!(ready[0].position, BlockCoord::new(0, 64, 0));
-        assert!(world
-            .take_detonations(now + Duration::from_secs(10))
-            .is_empty());
     }
 
     #[test]
-    fn a_fuse_that_has_not_ended_stays_primed() {
+    fn the_fuse_is_counted_down_by_the_caller() {
         let mut world = WorldState::default();
-        let now = Instant::now();
-        world.prime(
-            1,
-            BlockCoord::new(0, 64, 0),
-            Duration::from_millis(4000),
-            now,
-        );
-        world.prime(
-            2,
-            BlockCoord::new(5, 64, 5),
-            Duration::from_millis(1000),
-            now,
-        );
-        let early = world.take_detonations(now + Duration::from_millis(1000));
-        assert_eq!(early.len(), 1);
-        assert_eq!(early[0].entity_id, 2);
-        let later = world.take_detonations(now + Duration::from_millis(4000));
-        assert_eq!(later.len(), 1);
-        assert_eq!(later[0].entity_id, 1);
+        world.prime(1, BlockCoord::new(0, 64, 0), 2);
+        world.prime(2, BlockCoord::new(5, 64, 5), 1);
+        for primed in world.primed_mut().iter_mut() {
+            primed.fuse -= 1;
+        }
+        assert_eq!(world.primed()[0].fuse, 1);
+        assert_eq!(world.primed()[1].fuse, 0);
     }
 
     #[test]

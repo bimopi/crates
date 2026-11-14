@@ -1,48 +1,71 @@
 use std::sync::{Mutex, PoisonError};
-use std::time::Instant;
 
 use crate::application::codec::{frame, packet};
 use crate::domain::flat_world::BLOCK_STATE_AIR;
 use crate::domain::redstone;
-use crate::domain::tnt;
-use crate::domain::{ClientboundPacket, DropEvents, WorldState};
+use crate::domain::tnt::{self, PrimedBody};
+use crate::domain::{BlockCoord, ClientboundPacket, DropEvents, WorldState};
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
 
-/// Hace explotar el TNT cuya mecha ha terminado: quita los bloques de la esfera,
-/// enciende el TNT que encuentra y avisa a los clientes.
-pub fn detonate<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+/// Avanza un tic los TNT encendidos: caen y se mueven, y los que acaban su mecha
+/// explotan donde están. Las explosiones empujan a los demás TNT y encienden los
+/// TNT de la esfera.
+pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
     players: &P,
     broadcaster: &B,
     encoder: &E,
-    now: Instant,
 ) {
     let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-    let detonations = guard.take_detonations(now);
-    if detonations.is_empty() {
-        return;
+    let mut moved = Vec::new();
+    let mut detonating = Vec::new();
+    for index in 0..guard.primed().len() {
+        let mut primed = guard.primed()[index];
+        primed.fuse -= 1;
+        if primed.fuse <= 0 {
+            detonating.push(primed);
+        } else {
+            let before = primed.body;
+            tnt::step(&mut primed.body, |cell| {
+                guard.block_state(cell) != BLOCK_STATE_AIR
+            });
+            if (before.x, before.y, before.z) != (primed.body.x, primed.body.y, primed.body.z) {
+                moved.push((primed.entity_id, primed.body));
+            }
+        }
+        guard.primed_mut()[index] = primed;
     }
+
     let mut updates = Vec::new();
-    let mut destroyed = Vec::new();
-    let mut chained = Vec::new();
-    for primed in &detonations {
-        for cell in tnt::explosion_cells(primed.position) {
+    let mut added = Vec::new();
+    for primed in &detonating {
+        guard
+            .primed_mut()
+            .retain(|other| other.entity_id != primed.entity_id);
+        let centre = blast_centre(&primed.body);
+        let at = (primed.body.x, primed.body.y + 0.5, primed.body.z);
+        for other in guard.primed_mut().iter_mut() {
+            push_from(&mut other.body, at);
+        }
+        for cell in tnt::explosion_cells(centre) {
             let state = guard.block_state(cell);
-            if tnt::is_tnt(state) && cell != primed.position {
+            if tnt::is_tnt(state) {
                 if guard.set_block_state(cell, BLOCK_STATE_AIR) {
                     let entity_id = players.allocate_entity_id();
-                    guard.prime(entity_id, cell, tnt::CHAIN_FUSE, now);
-                    chained.push((entity_id, cell));
-                    destroyed.push(cell);
+                    guard.prime(entity_id, cell, tnt::chain_fuse(entity_id));
+                    if let Some(chained) = guard.primed_mut().last_mut() {
+                        push_from(&mut chained.body, at);
+                    }
+                    added.push((entity_id, cell));
                     updates.push((cell, BLOCK_STATE_AIR));
                 }
             } else if tnt::destructible(state) && guard.set_block_state(cell, BLOCK_STATE_AIR) {
-                destroyed.push(cell);
                 updates.push((cell, BLOCK_STATE_AIR));
             }
         }
     }
-    let changes: Vec<redstone::Change> = destroyed
+    let origins: Vec<BlockCoord> = updates.iter().map(|(position, _)| *position).collect();
+    let changes: Vec<redstone::Change> = origins
         .iter()
         .flat_map(|cell| redstone::refresh(*cell, |near| guard.block_state(near)))
         .collect();
@@ -53,6 +76,21 @@ pub fn detonate<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     }
     drop(guard);
 
+    for (entity_id, body) in moved {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::SyncEntityPosition {
+                entity_id,
+                x: body.x,
+                y: body.y,
+                z: body.z,
+                yaw: 0.0,
+                pitch: 0.0,
+                on_ground: body.on_ground,
+            },
+        );
+    }
     for (position, state) in updates {
         send(
             broadcaster,
@@ -60,19 +98,39 @@ pub fn detonate<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             &ClientboundPacket::BlockUpdate { position, state },
         );
     }
-    send(
-        broadcaster,
-        encoder,
-        &ClientboundPacket::RemoveEntities {
-            ids: detonations.iter().map(|primed| primed.entity_id).collect(),
-        },
-    );
-    for (entity_id, position) in chained {
+    if !detonating.is_empty() {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: detonating.iter().map(|primed| primed.entity_id).collect(),
+            },
+        );
+    }
+    for (entity_id, position) in added {
         send(
             broadcaster,
             encoder,
             &tnt::add_entity_packet(entity_id, position),
         );
+    }
+}
+
+/// Casilla de la explosión de un TNT: su posición redondeada, como en vanilla.
+fn blast_centre(body: &PrimedBody) -> BlockCoord {
+    BlockCoord::new(
+        body.x.floor() as i32,
+        (body.y + 0.5).floor() as i32,
+        body.z.floor() as i32,
+    )
+}
+
+/// Aplica a `body` el empuje de una explosión en `centre`, si le alcanza.
+fn push_from(body: &mut PrimedBody, centre: (f64, f64, f64)) {
+    if let Some((vx, vy, vz)) = tnt::knockback(centre, (body.x, body.y, body.z)) {
+        body.vx += vx;
+        body.vy += vy;
+        body.vz += vz;
     }
 }
 

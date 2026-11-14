@@ -99,6 +99,13 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 sequence,
             }
         }
+        (ProtocolState::Configuration, 0x00) | (ProtocolState::Play, 0x0e) => {
+            // Idioma (texto) y luego la distancia de vista como byte sin signo.
+            let _language = reader.read_string(16)?;
+            ServerboundPacket::ClientInformation {
+                view_distance: i32::from(reader.read_u8()?),
+            }
+        }
         (ProtocolState::Play, 0x00) => ServerboundPacket::AcceptTeleportation {
             id: reader.read_varint()?,
         },
@@ -622,6 +629,10 @@ pub fn encode_clientbound<E: JsonEncoder>(
             out.extend_from_slice(&slot.to_be_bytes());
             item::write(&mut out, *stack);
         }
+        ClientboundPacket::SetChunkCacheRadius { radius } => {
+            varint::write(&mut out, 0x61);
+            varint::write(&mut out, *radius);
+        }
         ClientboundPacket::SetHeldSlot { slot } => {
             varint::write(&mut out, 0x6b);
             varint::write(&mut out, *slot);
@@ -828,6 +839,32 @@ mod tests {
         );
     }
 
+    #[test]
+    fn client_information_decodes_the_view_distance() {
+        // "es_es" (cadena con longitud 5) y distancia de vista 12.
+        let payload = [0x0e, 0x05, b'e', b's', b'_', b'e', b's', 12];
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::ClientInformation { view_distance: 12 })
+        );
+        let configuring = [0x00, 0x02, b'e', b'n', 8];
+        let decoded = decode_serverbound(ProtocolState::Configuration, &configuring).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::ClientInformation { view_distance: 8 })
+        );
+    }
+
+    #[test]
+    fn chunk_cache_radius_uses_the_26_3_id() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::SetChunkCacheRadius { radius: 10 },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded, vec![0x61, 10]);
+    }
     #[test]
     fn accept_teleportation_decodes_its_id() {
         let decoded = decode_serverbound(ProtocolState::Play, &[0x00, 0x07]).unwrap();

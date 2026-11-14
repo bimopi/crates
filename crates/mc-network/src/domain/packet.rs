@@ -38,6 +38,9 @@ pub enum ServerboundPacket {
     AcceptTeleportation {
         id: i32,
     },
+    ClientInformation {
+        view_distance: i32,
+    },
     UseItem {
         hand: i32,
     },
@@ -254,6 +257,9 @@ pub enum ClientboundPacket {
     },
     SetHeldSlot {
         slot: i32,
+    },
+    SetChunkCacheRadius {
+        radius: i32,
     },
     SetCursorItem {
         item: ItemStack,

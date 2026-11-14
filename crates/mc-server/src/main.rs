@@ -115,8 +115,8 @@ fn main() -> std::io::Result<()> {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .step_drops(Instant::now());
                 world_tick::publish_drop_events(chat, &encoder, &events);
-                world_tick::detonate(world, players, chat, &encoder, Instant::now());
-        world_tick::tick_clock(world, chat, &encoder);
+                world_tick::step_primed(world, players, chat, &encoder);
+                world_tick::tick_clock(world, chat, &encoder);
             }
         });
         scope.spawn(move || {

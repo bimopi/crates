@@ -1,5 +1,3 @@
-use std::time::Duration;
-
 use super::block_breaking;
 use super::redstone_states::{is_lever_powered, wire_power};
 use super::survival;
@@ -9,13 +7,20 @@ use super::{BlockCoord, ClientboundPacket, Uuid};
 pub const TNT_STATES: &[i32] = &[3833, 3834];
 /// Tipo de entidad `minecraft:tnt` en el registro de 26.3.
 pub const TNT_ENTITY_TYPE: i32 = 136;
-/// Cuatro segundos de mecha, como vanilla.
-pub const FUSE: Duration = Duration::from_millis(4000);
-/// Mecha del TNT que la explosión enciende en vez de destruir.
-pub const CHAIN_FUSE: Duration = Duration::from_millis(1000);
+/// Cuatro segundos de mecha para el TNT encendido por redstone, como vanilla.
+pub const PRIMED_FUSE_TICKS: i32 = 80;
+const CHAIN_FUSE_MIN: i32 = 10;
+const CHAIN_FUSE_RANGE: i32 = 20;
 pub const RADIUS: i32 = 4;
 /// Por encima de esta dureza el bloque sobrevive a la explosión (la obsidiana es 50).
 const BLAST_HARDNESS_LIMIT: f32 = 50.0;
+const GRAVITY: f64 = 0.04;
+const DRAG: f64 = 0.98;
+const GROUND_FRICTION: f64 = 0.7;
+/// Dos radios: más allá de esta distancia la explosión no empuja el TNT.
+const KNOCKBACK_RADIUS: f64 = 8.0;
+/// Pequeño impulso hacia arriba que hace que el TNT empujado dé un salto.
+const KNOCKBACK_HOP: f64 = 0.1;
 const NEIGHBOURS: [(i32, i32, i32); 6] = [
     (1, 0, 0),
     (-1, 0, 0),
@@ -76,10 +81,123 @@ pub fn add_entity_packet(entity_id: i32, position: BlockCoord) -> ClientboundPac
     }
 }
 
+/// Cuerpo de un TNT encendido: posición continua, velocidad y si descansa sobre un bloque.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrimedBody {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub vx: f64,
+    pub vy: f64,
+    pub vz: f64,
+    pub on_ground: bool,
+}
+
+/// Mecha de un TNT que otra explosión enciende: 10 a 29 tics según su id.
+pub fn chain_fuse(entity_id: i32) -> i32 {
+    CHAIN_FUSE_MIN + entity_id.rem_euclid(CHAIN_FUSE_RANGE)
+}
+
+/// Velocidad que una explosión en `center` añade a un TNT en `at`. `None` si está
+/// fuera del radio o justo en el centro.
+pub fn knockback(center: (f64, f64, f64), at: (f64, f64, f64)) -> Option<(f64, f64, f64)> {
+    let dx = at.0 - center.0;
+    let dy = at.1 - center.1;
+    let dz = at.2 - center.2;
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+    if distance <= 0.0 || distance >= KNOCKBACK_RADIUS {
+        return None;
+    }
+    let impact = 1.0 - distance / KNOCKBACK_RADIUS;
+    Some((
+        dx / distance * impact,
+        dy / distance * impact + KNOCKBACK_HOP * impact,
+        dz / distance * impact,
+    ))
+}
+
+/// Un tic de física del TNT: gravedad, choque con bloques (cada uno es un cubo),
+/// aterrizaje y rozamiento.
+pub fn step(body: &mut PrimedBody, solid: impl Fn(BlockCoord) -> bool) {
+    body.vy -= GRAVITY;
+    let mut nx = body.x + body.vx;
+    let mut nz = body.z + body.vz;
+    let mut ny = body.y + body.vy;
+    if solid(cell(nx, body.y, body.z)) {
+        nx = body.x;
+        body.vx = 0.0;
+    }
+    if solid(cell(nx, body.y, nz)) {
+        nz = body.z;
+        body.vz = 0.0;
+    }
+    let mut on_ground = false;
+    if body.vy < 0.0 {
+        if let Some(top) = landing(nx, nz, body.y, ny, &solid) {
+            ny = top;
+            body.vy = 0.0;
+            on_ground = true;
+        }
+    } else if solid(cell(nx, ny, nz)) {
+        ny = body.y;
+        body.vy = 0.0;
+    }
+    body.vx *= DRAG;
+    body.vy *= DRAG;
+    body.vz *= DRAG;
+    if on_ground {
+        body.vx *= GROUND_FRICTION;
+        body.vz *= GROUND_FRICTION;
+        body.vy = 0.0;
+    }
+    body.x = nx;
+    body.y = ny;
+    body.z = nz;
+    body.on_ground = on_ground;
+}
+
+fn cell(x: f64, y: f64, z: f64) -> BlockCoord {
+    BlockCoord::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
+}
+
+/// Cara superior del bloque sólido más alto que el cuerpo atraviesa al bajar de `y`
+/// a `next_y` en su columna. `None` si no hay suelo entre medias.
+fn landing(
+    x: f64,
+    z: f64,
+    y: f64,
+    next_y: f64,
+    solid: &impl Fn(BlockCoord) -> bool,
+) -> Option<f64> {
+    let (column_x, column_z) = (x.floor() as i32, z.floor() as i32);
+    let highest = y.floor() as i32 - 1;
+    let lowest = next_y.floor() as i32;
+    (lowest..=highest)
+        .rev()
+        .find(|&layer| solid(BlockCoord::new(column_x, layer, column_z)))
+        .map(|layer| f64::from(layer + 1))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::redstone_states::{wire_state, LEVER_POWERED, LEVER_UNPOWERED};
+
+    fn floor_below_64(cell: BlockCoord) -> bool {
+        cell.y <= 63
+    }
+
+    fn falling_at(x: f64, y: f64, z: f64) -> PrimedBody {
+        PrimedBody {
+            x,
+            y,
+            z,
+            vx: 0.0,
+            vy: 0.0,
+            vz: 0.0,
+            on_ground: false,
+        }
+    }
 
     #[test]
     fn both_tnt_states_are_tnt_and_air_or_stone_are_not() {
@@ -125,5 +243,75 @@ mod tests {
         let empty = wire_state(0, [false; 4]).expect("estado de polvo");
         assert!(!powered(|near| if near == wire { empty } else { 0 }, tnt));
         assert!(!powered(|_| 0, tnt));
+    }
+
+    #[test]
+    fn chain_fuse_is_between_10_and_29_ticks() {
+        for entity_id in -50..500 {
+            assert!((10..=29).contains(&chain_fuse(entity_id)));
+        }
+        assert_eq!(chain_fuse(7), 17);
+    }
+
+    #[test]
+    fn knockback_is_absent_at_the_centre_and_beyond_eight_blocks() {
+        let centre = (0.0, 64.0, 0.0);
+        assert_eq!(knockback(centre, centre), None);
+        assert_eq!(knockback(centre, (8.0, 64.0, 0.0)), None);
+        assert_eq!(knockback(centre, (9.0, 64.0, 0.0)), None);
+        assert!(knockback(centre, (7.9, 64.0, 0.0)).is_some());
+    }
+
+    #[test]
+    fn knockback_is_stronger_up_close_and_points_away_from_the_blast() {
+        let centre = (0.0, 64.0, 0.0);
+        let near = knockback(centre, (2.0, 64.0, 0.0)).expect("dentro del radio");
+        let far = knockback(centre, (6.0, 64.0, 0.0)).expect("dentro del radio");
+        assert!(near.0 > far.0 && far.0 > 0.0);
+        assert!((near.0 - 0.75).abs() < 1e-9);
+        let (x, _, z) = knockback(centre, (-3.0, 64.0, 0.0)).expect("dentro del radio");
+        assert!(x < 0.0);
+        assert!(z.abs() < 1e-9);
+    }
+
+    #[test]
+    fn gravity_pulls_a_free_body_down_with_drag() {
+        let mut body = falling_at(0.5, 70.0, 0.5);
+        step(&mut body, |_| false);
+        assert!((body.vy + 0.04 * 0.98).abs() < 1e-9);
+        assert!(body.y < 70.0);
+        assert!(!body.on_ground);
+    }
+
+    #[test]
+    fn a_body_dropped_five_blocks_lands_on_the_floor() {
+        let mut body = falling_at(0.5, 69.0, 0.5);
+        for _ in 0..20 {
+            step(&mut body, floor_below_64);
+            if body.on_ground {
+                break;
+            }
+        }
+        assert!(body.on_ground);
+        assert_eq!(body.y, 64.0);
+        assert_eq!(body.vy, 0.0);
+        step(&mut body, floor_below_64);
+        assert!(body.on_ground);
+        assert_eq!(body.y, 64.0);
+    }
+
+    #[test]
+    fn a_wall_stops_horizontal_motion_on_that_axis() {
+        let wall = |cell: BlockCoord| cell.x >= 2;
+        let mut body = PrimedBody {
+            vx: 1.0,
+            ..falling_at(0.5, 70.0, 0.5)
+        };
+        for _ in 0..10 {
+            step(&mut body, wall);
+        }
+        assert!(body.x < 2.0);
+        assert_eq!(body.vx, 0.0);
+        assert!(body.y < 70.0);
     }
 }

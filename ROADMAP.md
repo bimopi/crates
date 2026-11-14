@@ -81,7 +81,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 - El suelo de piedra actual sigue siendo el mundo ya guardado. La generación nueva solo rellena columnas que no tengan datos.
 - Formato de chunks por región, o uno propio indexado. Un único texto con cada bloque cambiado no aguanta un mundo generado.
 - Mapas de altura dentro del paquete de chunk.
-- Distancia de visión configurable. Se queda en 2 hasta que el tick y la luz estén medidos: en este PC el panel es de 60 Hz y subir la distancia baja los cuadros.
+- Distancia de visión: el radio es el que pide el cliente, acotado a 10 (el valor por defecto de vanilla). Cargar muchos chunks de golpe puede dar tirones; si pasa, repartir la carga entre ticks.
 - Borde del mundo y protección del spawn.
 
 ### 5. Otras dimensiones
