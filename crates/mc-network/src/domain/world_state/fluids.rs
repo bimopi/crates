@@ -13,6 +13,33 @@ fn fluid_neighbours(position: BlockCoord) -> [BlockCoord; 6] {
     ]
 }
 
+/// Piedra, adoquín u obsidiana: lo que deja el contacto de lava y agua.
+fn reaction_solid(state: i32) -> bool {
+    state == BLOCK_STATE_STONE || state == fluid::COBBLESTONE || state == fluid::OBSIDIAN
+}
+
+/// Una celda puede recibir varias escrituras en el mismo tic. Si una es el
+/// sólido de la reacción, esa gana: si no, el aire o el fluido que se anota
+/// después borra la piedra, el adoquín o la obsidiana en cuanto aparecen.
+fn collapse_writes(writes: Vec<(BlockCoord, i32)>) -> Vec<(BlockCoord, i32)> {
+    let mut order = Vec::new();
+    let mut chosen = HashMap::new();
+    for (cell, state) in writes {
+        if let Some(previous) = chosen.get(&cell).copied() {
+            if reaction_solid(previous) && !reaction_solid(state) {
+                continue;
+            }
+        } else {
+            order.push(cell);
+        }
+        chosen.insert(cell, state);
+    }
+    order
+        .into_iter()
+        .map(|cell| (cell, chosen[&cell]))
+        .collect()
+}
+
 /// Celda a la que apunta el índice de `fluid::spread`.
 fn spread_target(position: BlockCoord, index: usize) -> BlockCoord {
     match index {
@@ -79,7 +106,13 @@ impl WorldState {
         }
 
         let mut changes = Vec::new();
-        for (cell, state) in writes {
+        for (cell, state) in collapse_writes(writes) {
+            // Un bloque ya sólido (el que acaba de colocar el jugador, u otro
+            // producto de la reacción) no se sustituye por aire ni por fluido.
+            let current = self.block_state(cell);
+            if current != BLOCK_STATE_AIR && !fluid::is_fluid(current) {
+                continue;
+            }
             if self.set_block_state(cell, state) {
                 changes.push((cell, state));
             }

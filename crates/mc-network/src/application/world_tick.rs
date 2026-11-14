@@ -245,15 +245,18 @@ pub fn tick_falling<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 }
 
 /// Avanza un tic el flujo de los fluidos y anuncia cada bloque que cambió.
+///
+/// El anuncio se hace con el mundo todavía bloqueado. Si se soltara el cerrojo
+/// antes de enviar, el jugador puede colocar un bloque, avisar al cliente y,
+/// después, recibir el estado de fluido que este tic ya había decidido: el
+/// bloque nuevo desaparece y lo sustituye agua, lava o el sólido de la reacción.
 pub fn tick_fluids<B: Broadcaster, E: JsonEncoder>(
     world: &Mutex<WorldState>,
     broadcaster: &B,
     encoder: &E,
 ) {
-    let changes = {
-        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.step_fluids()
-    };
+    let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+    let changes = guard.step_fluids();
     for (position, state) in changes {
         send(
             broadcaster,
@@ -451,7 +454,67 @@ fn send<B: Broadcaster, E: JsonEncoder>(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::Receiver;
+
     use super::*;
+    use crate::domain::fluid;
+    use crate::domain::flat_world::BLOCK_STATE_STONE;
+    use crate::ports::{Broadcaster, JsonEncoder};
+
+    struct UnusedEncoder;
+
+    impl JsonEncoder for UnusedEncoder {
+        fn status(&self, _status: &crate::domain::ServerStatus) -> String {
+            String::new()
+        }
+
+        fn text_component(&self, text: &str) -> String {
+            text.to_owned()
+        }
+    }
+
+    struct LockProbe<'a> {
+        world: &'a Mutex<WorldState>,
+        held: &'a AtomicBool,
+    }
+
+    impl Broadcaster for LockProbe<'_> {
+        fn register(&self) -> (u64, Receiver<Vec<u8>>) {
+            let (_sender, receiver) = std::sync::mpsc::channel();
+            (0, receiver)
+        }
+
+        fn unregister(&self, _id: u64) {}
+
+        fn broadcast(&self, _framed: Vec<u8>) {
+            if self.world.try_lock().is_err() {
+                self.held.store(true, Ordering::Relaxed);
+            }
+        }
+
+        fn broadcast_except(&self, _exclude: u64, _framed: Vec<u8>) {}
+    }
+
+    #[test]
+    fn fluid_updates_are_sent_while_the_world_stays_locked() {
+        let world = Mutex::new(WorldState::flat());
+        {
+            let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+            guard.set_block_state(BlockCoord::new(0, 80, 0), fluid::WATER);
+        }
+        let held = AtomicBool::new(false);
+        tick_fluids(
+            &world,
+            &LockProbe {
+                world: &world,
+                held: &held,
+            },
+            &UnusedEncoder,
+        );
+        assert!(held.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn the_weather_packets_match_the_rain_and_thunder_levels() {

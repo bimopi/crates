@@ -209,6 +209,9 @@ include!("creatures.rs");
 mod tests {
     use super::*;
 
+    /// Tierra, estado por defecto de 26.3.
+    const DIRT: i32 = 10;
+
     fn uuid(n: u32) -> Uuid {
         Uuid::from_u128(u128::from(n))
     }
@@ -676,6 +679,87 @@ mod tests {
         world.set_block_state(BlockCoord::new(0, 81, 0), fluid::LAVA);
         world.step_fluids();
         assert_eq!(world.block_state(BlockCoord::new(0, 80, 0)), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(BlockCoord::new(0, 81, 0)), fluid::LAVA);
+    }
+
+    #[test]
+    fn lava_onto_flowing_water_keeps_the_stone() {
+        // La lava se decide antes y anota piedra. El agua que fluye, sin alimento,
+        // anota aire en la misma celda. Si gana la última escritura, la piedra
+        // desaparece en el mismo tic en que se formó.
+        let mut world = WorldState::flat();
+        let water = BlockCoord::new(0, 80, 0);
+        let lava = BlockCoord::new(0, 81, 0);
+        world.set_block_state(lava, fluid::LAVA);
+        world.set_block_state(water, fluid::WATER + 3);
+        world.step_fluids();
+        assert_eq!(world.block_state(water), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(lava), fluid::LAVA);
+        let beside = BlockCoord::new(1, 80, 0);
+        world.set_block_state(beside, DIRT);
+        for _ in 0..40 {
+            world.step_fluids();
+        }
+        assert_eq!(world.block_state(water), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(beside), DIRT);
+    }
+
+    /// Tierra colocada junto a obsidiana, adoquín o piedra. El fluido que sigue
+    /// activo al lado no se come ni el producto ni el bloque nuevo.
+    #[test]
+    fn a_block_placed_beside_a_fluid_product_stays() {
+        let mut world = WorldState::flat();
+        let lava = BlockCoord::new(0, 80, 0);
+        let water = BlockCoord::new(1, 80, 0);
+        world.set_block_state(lava.offset((0, -1, 0)), BLOCK_STATE_STONE);
+        world.set_block_state(water.offset((0, -1, 0)), BLOCK_STATE_STONE);
+        world.set_block_state(lava, fluid::LAVA);
+        world.set_block_state(water, fluid::WATER);
+        world.step_fluids();
+        assert_eq!(world.block_state(lava), fluid::OBSIDIAN);
+        let beside = BlockCoord::new(0, 80, -1);
+        world.set_block_state(beside, DIRT);
+        world.set_block_state(water, DIRT);
+        for _ in 0..40 {
+            world.step_fluids();
+        }
+        assert_eq!(world.block_state(lava), fluid::OBSIDIAN);
+        assert_eq!(world.block_state(beside), DIRT);
+        assert_eq!(world.block_state(water), DIRT);
+
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 79, 1), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(1, 79, 1), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::LAVA);
+        world.step_fluids();
+        let flowing = BlockCoord::new(0, 80, 1);
+        assert_eq!(world.block_state(flowing), fluid::LAVA + 2);
+        world.set_block_state(BlockCoord::new(1, 80, 1), fluid::WATER);
+        world.step_fluids();
+        assert_eq!(world.block_state(flowing), fluid::COBBLESTONE);
+        let beside = BlockCoord::new(-1, 80, 1);
+        world.set_block_state(beside, DIRT);
+        for _ in 0..40 {
+            world.step_fluids();
+        }
+        assert_eq!(world.block_state(flowing), fluid::COBBLESTONE);
+        assert_eq!(world.block_state(beside), DIRT);
+
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+        let stone = BlockCoord::new(0, 80, 0);
+        world.set_block_state(stone, fluid::WATER);
+        world.set_block_state(BlockCoord::new(0, 81, 0), fluid::LAVA);
+        world.step_fluids();
+        assert_eq!(world.block_state(stone), BLOCK_STATE_STONE);
+        let beside = BlockCoord::new(1, 80, 0);
+        world.set_block_state(beside, DIRT);
+        for _ in 0..40 {
+            world.step_fluids();
+        }
+        assert_eq!(world.block_state(stone), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(beside), DIRT);
         assert_eq!(world.block_state(BlockCoord::new(0, 81, 0)), fluid::LAVA);
     }
 
