@@ -132,6 +132,8 @@ pub struct PrimedTnt {
 #[derive(Debug)]
 pub struct WorldState {
     overrides: HashMap<BlockCoord, i32>,
+    /// Cambios de bloques indexados por chunk para construirlo sin buscar cada celda.
+    chunk_overrides: HashMap<(i32, i32), HashMap<usize, i32>>,
     dirty: bool,
     time: i64,
     difficulty: i32,
@@ -153,6 +155,7 @@ impl Default for WorldState {
     fn default() -> Self {
         Self {
             overrides: HashMap::new(),
+            chunk_overrides: HashMap::new(),
             dirty: false,
             time: 0,
             difficulty: 2,
@@ -465,11 +468,13 @@ mod tests {
     #[test]
     fn a_water_source_spreads_to_the_sides_and_falls() {
         let mut world = WorldState::default();
+        // Sobre suelo: se derrama a los cuatro lados.
         let source = BlockCoord::new(0, 80, 0);
+        world.set_block_state(BlockCoord::new(0, 79, 0), crate::domain::flat_world::BLOCK_STATE_STONE);
         world.set_block_state(source, fluid::WATER);
         world.wake_fluid(source);
         let changes = world.step_fluids();
-        assert_eq!(changes.len(), 5);
+        assert_eq!(changes.len(), 4);
         assert_eq!(world.block_state(source), fluid::WATER);
         for side in [
             source.offset((0, 0, -1)),
@@ -479,16 +484,40 @@ mod tests {
         ] {
             assert_eq!(world.block_state(side), fluid::WATER + 1, "{side:?}");
         }
-        assert_eq!(
-            world.block_state(source.offset((0, -1, 0))),
-            fluid::WATER + 8
-        );
+
+        // En el aire solo cae, en columna, y no se derrama.
+        let high = BlockCoord::new(10, 70, 10);
+        world.set_block_state(high, fluid::WATER);
+        world.wake_fluid(high);
+        world.step_fluids();
+        assert_eq!(world.block_state(high.offset((0, -1, 0))), fluid::WATER + 8);
+        assert_eq!(world.block_state(high.offset((1, 0, 0))), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn chunk_block_states_overlay_negative_chunk_coordinates() {
+        let mut world = WorldState::default();
+        let top = BlockCoord::new(-17, 63, -1);
+        let bottom = BlockCoord::new(-32, -64, -16);
+        world.set_block_state(top, fluid::WATER);
+        world.set_block_state(bottom, fluid::LAVA);
+
+        let states = world.chunk_block_states(-2, -1);
+        let top_index = 7 * 4096 + 15 * 256 + 15 * 16 + 15;
+
+        assert_eq!(states.len(), SECTION_COUNT * 4096);
+        assert_eq!(states[0], fluid::LAVA);
+        assert_eq!(states[top_index], fluid::WATER);
+        assert_eq!(states[top_index - 1], crate::domain::flat_world::BLOCK_STATE_STONE);
+        assert!(world.chunk_is_edited(-2, -1));
+        assert!(!world.chunk_is_edited(-1, -1));
     }
 
     #[test]
     fn removing_the_source_lets_the_water_dry_up() {
         let mut world = WorldState::default();
         let source = BlockCoord::new(4, 80, 4);
+        world.set_block_state(BlockCoord::new(4, 79, 4), crate::domain::flat_world::BLOCK_STATE_STONE);
         world.set_block_state(source, fluid::WATER);
         world.wake_fluid(source);
         world.step_fluids();
@@ -501,24 +530,18 @@ mod tests {
         }
         assert_eq!(world.block_state(source), BLOCK_STATE_AIR);
         assert_eq!(world.block_state(source.offset((0, 0, 1))), BLOCK_STATE_AIR);
-        assert_eq!(
-            world.block_state(source.offset((0, -1, 0))),
-            BLOCK_STATE_AIR
-        );
     }
 
     #[test]
     fn a_lava_source_flows_the_same_way() {
         let mut world = WorldState::default();
         let source = BlockCoord::new(-3, 80, -3);
+        world.set_block_state(BlockCoord::new(-3, 79, -3), crate::domain::flat_world::BLOCK_STATE_STONE);
         world.set_block_state(source, fluid::LAVA);
         world.wake_fluid(source);
         world.step_fluids();
-        assert_eq!(world.block_state(source.offset((0, 0, 1))), fluid::LAVA + 1);
-        assert_eq!(
-            world.block_state(source.offset((0, -1, 0))),
-            fluid::LAVA + 8
-        );
+        // La lava baja dos niveles por bloque, como `LavaFluid` en vanilla.
+        assert_eq!(world.block_state(source.offset((0, 0, 1))), fluid::LAVA + 2);
         world.set_block_state(source, BLOCK_STATE_AIR);
         world.wake_fluid(source);
         for _ in 0..8 {

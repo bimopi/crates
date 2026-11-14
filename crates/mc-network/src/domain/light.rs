@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use super::flat_world::{MIN_Y, WORLD_HEIGHT};
+use super::flat_world::{FLOOR_TOP_Y, MIN_Y, WORLD_HEIGHT};
 use super::light_data::light_state;
 use super::BlockCoord;
 
@@ -41,8 +41,20 @@ pub struct ChunkLight {
 /// Un chunk sin bloques cambiados no necesita calcularse; el interior de la piedra
 /// queda a 15 pero no se ve.
 pub fn default_light() -> ChunkLight {
+    // El cielo llega a 15 solo por encima del suelo; bajo tierra va a 0. Las
+    // secciones de 0 se mandan vacías, sin bytes.
+    let sky = (0..LIGHT_SECTIONS)
+        .map(|section| {
+            let base_y = MIN_Y - 16 + (section as i32) * 16;
+            if base_y > FLOOR_TOP_Y {
+                [0xff; SECTION_BYTES]
+            } else {
+                [0x00; SECTION_BYTES]
+            }
+        })
+        .collect();
     ChunkLight {
-        sky: vec![[0xff; SECTION_BYTES]; LIGHT_SECTIONS],
+        sky,
         block: vec![[0x00; SECTION_BYTES]; LIGHT_SECTIONS],
     }
 }
@@ -327,6 +339,16 @@ mod tests {
         let light = light_of(&map);
         assert_eq!(block_at(&light, 4, 64, 4), 15);
         assert_eq!(block_at(&light, 5, 64, 4), 14);
+    }
+
+    #[test]
+    fn the_default_light_has_sky_only_above_the_ground() {
+        let light = default_light();
+        // La sección 1 (y -64..-49) está bajo tierra: sin cielo.
+        assert!(light.sky[1].iter().all(|byte| *byte == 0));
+        // La sección 9 (y 64..79) está sobre el suelo: cielo a 15.
+        assert!(light.sky[9].iter().all(|byte| *byte == 0xff));
+        assert!(light.block.iter().all(|section| section.iter().all(|b| *b == 0)));
     }
 
     #[test]

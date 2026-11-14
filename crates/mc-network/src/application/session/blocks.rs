@@ -166,6 +166,14 @@ where
             .block_state(position)
     }
 
+    /// Despierta el fluido de una casilla y sus vecinos para que el tick lo recalcule.
+    fn wake_fluid_at(&mut self, position: BlockCoord) {
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wake_fluid(position);
+    }
+
     fn handle_dig(&mut self, action: i32, position: BlockCoord) -> Result<(), SessionError> {
         if self.dead {
             return Ok(());
@@ -248,6 +256,7 @@ where
             if self.change_block(position, BLOCK_STATE_AIR)? {
                 self.replace_held(full)?;
             }
+            self.wake_fluid_at(position);
             return Ok(());
         }
         let source = if item_id == WATER_BUCKET {
@@ -266,6 +275,7 @@ where
         if self.change_block(target, source)? {
             self.replace_held(EMPTY_BUCKET)?;
         }
+        self.wake_fluid_at(target);
         Ok(())
     }
 

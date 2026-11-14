@@ -118,6 +118,9 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
     // Cualquier nivel cae hacia abajo.
     if below == BLOCK_STATE_AIR {
         out.push((0, with_level(state, 0, true)));
+        // Lo que cae en el aire no se derrama a los lados: solo al aterrizar
+        // sobre algo. Si no, cada columna de agua generaría más columnas sin fin.
+        return out;
     }
     // Las laterales pierden nivel según el tipo de fluido, hasta el 7.
     let current = level(state);
@@ -184,11 +187,26 @@ mod tests {
     }
 
     #[test]
-    fn a_source_spreads_down_and_to_the_four_sides() {
-        let cells = spread(WATER, BLOCK_STATE_AIR, [0, 0, 0, 0]);
-        assert_eq!(cells.len(), 5);
-        assert_eq!(cells[0], (0, WATER + 8)); // abajo, cayendo
-        assert!(cells[1..].iter().all(|(_, state)| *state == WATER + 1));
+    fn falling_water_in_the_air_does_not_spread_sideways() {
+        // Cayendo sobre el aire solo baja; al aterrizar (suelo debajo) se derrama.
+        let falling = with_level(WATER, 0, true);
+        let in_air = spread(falling, BLOCK_STATE_AIR, [0, 0, 0, 0]);
+        assert_eq!(in_air.len(), 1);
+        assert_eq!(in_air[0].0, 0);
+        let landed = spread(falling, 1, [0, 0, 0, 0]);
+        assert_eq!(landed.len(), 4);
+        assert!(landed.iter().all(|(index, _)| *index != 0));
+    }
+
+    #[test]
+    fn a_source_spreads_to_the_four_sides_only_when_it_has_ground() {
+        // Sobre el aire solo cae.
+        let in_air = spread(WATER, BLOCK_STATE_AIR, [0, 0, 0, 0]);
+        assert_eq!(in_air, vec![(0, WATER + 8)]);
+        // Sobre suelo se derrama a los cuatro lados.
+        let on_ground = spread(WATER, 1, [0, 0, 0, 0]);
+        assert_eq!(on_ground.len(), 4);
+        assert!(on_ground.iter().all(|(_, state)| *state == WATER + 1));
         // Nada que hacer si las casillas no son aire.
         assert!(spread(WATER, 1, [1, 1, 1, 1]).is_empty());
     }
