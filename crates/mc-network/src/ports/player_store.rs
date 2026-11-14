@@ -7,7 +7,21 @@ pub struct StoredPosition {
     pub pitch: f32,
 }
 
+/// Lo que se guarda de un jugador: posición, modo, vida y hambre e inventario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StoredPlayer {
+    pub position: StoredPosition,
+    /// 0 supervivencia, 1 creativo.
+    pub mode: i32,
+    pub health: f32,
+    pub food: i32,
+    pub saturation: f32,
+    pub exhaustion: f32,
+    /// Casillas del menú con objeto: (casilla, id de objeto, cantidad).
+    pub items: Vec<(usize, i32, i32)>,
+}
+
 pub trait PlayerStore {
-    fn load(&self, name: &str) -> Option<StoredPosition>;
-    fn save(&self, name: &str, position: StoredPosition);
+    fn load(&self, name: &str) -> Option<StoredPlayer>;
+    fn save(&self, name: &str, player: StoredPlayer);
 }

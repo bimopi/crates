@@ -32,6 +32,7 @@ pub enum ServerboundPacket {
     UseItemOn {
         position: BlockCoord,
         direction: i32,
+        hit_y: f32,
         sequence: i32,
     },
     UseItem {

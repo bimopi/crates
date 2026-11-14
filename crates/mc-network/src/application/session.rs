@@ -24,7 +24,7 @@ use crate::domain::{
 use crate::ports::transport::Received;
 use crate::ports::{
     Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource,
-    StoredPosition, Transport,
+    StoredPlayer, StoredPosition, Transport,
 };
 
 use super::codec::packet::Decoded;
@@ -358,9 +358,10 @@ where
             ServerboundPacket::UseItemOn {
                 position,
                 direction,
+                hit_y,
                 sequence,
             } => {
-                self.handle_place(position, direction)?;
+                self.handle_place(position, direction, hit_y)?;
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
@@ -463,16 +464,53 @@ where
         }
     }
 
-    fn spawn_position(&self) -> (f64, f64, f64, f32, f32) {
-        match self.player_store.load(&self.player_name) {
-            Some(position) => (
-                position.x,
-                position.y,
-                position.z,
-                position.yaw,
-                position.pitch,
-            ),
-            None => (0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0),
+    /// Posición de aparición del jugador guardado, o el punto por defecto. Recibe
+    /// el jugador ya cargado para no volver a leer el almacén.
+    fn spawn_position(player: Option<&StoredPlayer>) -> (f64, f64, f64, f32, f32) {
+        player
+            .map(|player| player.position)
+            .map(|position| (position.x, position.y, position.z, position.yaw, position.pitch))
+            .unwrap_or((0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0))
+    }
+
+    /// Estado actual del jugador para guardarlo: posición, modo, vida y hambre
+    /// e inventario (solo las casillas del menú con objeto).
+    fn stored_player(&self) -> StoredPlayer {
+        let position = self
+            .entities
+            .snapshot()
+            .into_iter()
+            .find(|player| player.entity_id == self.entity_id)
+            .map(|player| StoredPosition {
+                x: player.x,
+                y: player.y,
+                z: player.z,
+                yaw: player.yaw,
+                pitch: player.pitch,
+            })
+            .unwrap_or(StoredPosition {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+        let items = self
+            .inventory
+            .menu_slots()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, stack)| !stack.is_empty())
+            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
+            .collect();
+        StoredPlayer {
+            position,
+            mode: if self.creative { 1 } else { 0 },
+            health: self.vitals.health,
+            food: self.vitals.food,
+            saturation: self.vitals.saturation,
+            exhaustion: self.vitals.exhaustion,
+            items,
         }
     }
 
@@ -537,12 +575,13 @@ where
         Ok(())
     }
 
-    fn held_state(&self) -> Option<i32> {
+    /// Objeto de la mano, o `None` si la casilla está vacía.
+    fn held_item(&self) -> Option<i32> {
         let held = self.inventory.held();
         if held.is_empty() {
             None
         } else {
-            block_items::state_for_item(held.item_id)
+            Some(held.item_id)
         }
     }
 
@@ -735,6 +774,10 @@ where
                 self.broadcast_system(text)
             }
             Command::Weather { rain, thunder } => {
+                self.world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .set_weather(if thunder { 2 } else if rain { 1 } else { 0 });
                 if rain {
                     self.send(&ClientboundPacket::GameEvent {
                         event: 1,
@@ -1054,7 +1097,7 @@ where
         }
         match action {
             0 => {
-                if survival::break_time(self.block_state(position)).is_some() {
+                if survival::break_time(self.block_state(position), self.held_item()).is_some() {
                     self.breaking = Some((position, Instant::now()));
                 } else {
                     self.breaking = None;
@@ -1072,9 +1115,11 @@ where
             }
             BLOCK_ACTION_STOP_DESTROY => {
                 let state = self.block_state(position);
+                let held_item = self.held_item();
                 let ready = self.breaking.is_some_and(|(started, at)| {
                     started == position
-                        && survival::break_time(state).is_some_and(|time| at.elapsed() >= time)
+                        && survival::break_time(state, held_item)
+                            .is_some_and(|time| at.elapsed() >= time)
                 });
                 self.breaking = None;
                 if ready {
@@ -1088,14 +1133,27 @@ where
         Ok(())
     }
 
-    fn handle_place(&mut self, position: BlockCoord, direction: i32) -> Result<(), SessionError> {
+    fn handle_place(
+        &mut self,
+        position: BlockCoord,
+        direction: i32,
+        hit_y: f32,
+    ) -> Result<(), SessionError> {
         if self.dead {
             return Ok(());
         }
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
-        let Some(state) = self.held_state() else {
+        let held = self.inventory.held();
+        let placement = if held.is_empty() {
+            None
+        } else {
+            crate::domain::block_placement::placeable(held.item_id)
+                .map(|placeable| placeable.state_for(direction, hit_y, self.sent_yaw))
+                .or_else(|| block_items::state_for_item(held.item_id))
+        };
+        let Some(state) = placement else {
             // El objeto de la mano no coloca bloques: si es comida, empezamos a comer.
             return self.start_eating(inventory::HOTBAR_MENU_START + self.inventory.selected());
         };
@@ -1114,11 +1172,12 @@ where
 
     fn break_block(&mut self, position: BlockCoord) -> Result<(), SessionError> {
         let state = self.block_state(position);
-        if !self.creative && survival::break_time(state).is_none() {
+        let held_item = self.held_item();
+        if !self.creative && survival::break_time(state, held_item).is_none() {
             return self.resend_block(position);
         }
         if self.change_block(position, BLOCK_STATE_AIR)? && !self.creative {
-            if let Some(item_id) = survival::dropped_item(state) {
+            if let Some(item_id) = survival::dropped_item(state, held_item) {
                 self.spawn_drop(position, ItemStack::one(item_id))?;
                 self.note_exhaustion(0.005)?;
             }
@@ -1598,23 +1657,8 @@ where
         self.chat_rx = None;
         if self.joined {
             self.joined = false;
-            if let Some(player) = self
-                .entities
-                .snapshot()
-                .into_iter()
-                .find(|player| player.entity_id == self.entity_id)
-            {
-                self.player_store.save(
-                    &self.player_name,
-                    StoredPosition {
-                        x: player.x,
-                        y: player.y,
-                        z: player.z,
-                        yaw: player.yaw,
-                        pitch: player.pitch,
-                    },
-                );
-            }
+            self.player_store
+                .save(&self.player_name, self.stored_player());
             self.entities.remove(self.entity_id);
             if let Ok(payload) = packet::encode_clientbound(
                 &ClientboundPacket::PlayerInfoRemove {
@@ -1657,6 +1701,28 @@ where
             event: GAME_EVENT_LOAD_CHUNKS,
             param: 0.0,
         })?;
+        // Restaura el estado guardado antes de anunciar habilidades, inventario y
+        // salud. Sin jugador guardado se quedan los valores por defecto.
+        let stored = self.player_store.load(&self.player_name);
+        if let Some(player) = &stored {
+            self.creative = player.mode == 1;
+            self.vitals = Vitals {
+                health: player.health,
+                food: player.food,
+                saturation: player.saturation,
+                exhaustion: player.exhaustion,
+                timer: 0,
+            };
+            for (slot, item_id, count) in &player.items {
+                self.inventory.set_slot(
+                    *slot,
+                    ItemStack {
+                        count: *count,
+                        item_id: *item_id,
+                    },
+                );
+            }
+        }
         self.send_abilities()?;
         self.send_inventory()?;
         self.send_health()?;
@@ -1666,7 +1732,8 @@ where
             .unwrap_or_else(PoisonError::into_inner)
             .time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
-        let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) = self.spawn_position();
+        let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
+            Self::spawn_position(stored.as_ref());
         self.ensure_chunks(spawn_x, spawn_z)?;
         self.send_existing_drops()?;
         self.teleport_id = PLAYER_ENTITY_ID;

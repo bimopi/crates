@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use super::block_breaking::{self, ToolKind};
 use super::block_items;
 use super::flat_world::MIN_Y;
 
@@ -31,26 +32,59 @@ impl Vitals {
     };
 }
 
-/// Segundos aproximados para romper con la mano. La roca madre no se rompe.
-/// El resto de los bloques que no están en la paleta tarda un segundo y medio.
-pub fn break_time(state: i32) -> Option<Duration> {
-    if state == 0 || state == 88 {
-        return None;
-    }
-    let millis = match state {
-        9 | 10 | 121 => 750,
-        661 | 8686 => 450,
-        15 | 140 | 2409 => 3_000,
-        3830 | 6865 => 5_000,
-        1 | 14 | 677 | 3832 | 8667 | 14760 => 7_500,
-        4925 => 15_000,
-        _ => 1_500,
+/// Indica si la herramienta permite soltar el objeto del bloque. Sin herramienta
+/// obligatoria cualquier cosa vale; si el bloque la exige, hay que llevar una del
+/// tipo correcto y con nivel suficiente.
+pub fn can_harvest(state: i32, held_item: Option<i32>) -> bool {
+    let Some(block) = block_breaking::block_breaking(state) else {
+        return false;
     };
-    Some(Duration::from_millis(millis))
+    if !block.requires_tool {
+        return true;
+    }
+    let Some(tool) = held_item.and_then(block_breaking::tool_for_item) else {
+        return false;
+    };
+    block.kind != ToolKind::None && tool.kind == block.kind && tool.tier >= block.min_tier
 }
 
-pub fn dropped_item(state: i32) -> Option<i32> {
-    if break_time(state).is_none() {
+/// Velocidad de minado: la herramienta acelera solo si es del tipo del bloque.
+fn mining_speed(block: &block_breaking::BlockBreaking, held_item: Option<i32>) -> f32 {
+    if block.kind == ToolKind::None {
+        return 1.0;
+    }
+    match held_item.and_then(block_breaking::tool_for_item) {
+        Some(tool) if tool.kind == block.kind => tool.speed,
+        _ => 1.0,
+    }
+}
+
+/// Tiempo para romper el bloque. La mano tarda `dureza * 100` ticks y una
+/// herramienta correcta `dureza * 30 / velocidad`, a 50 ms por tick. Los bloques
+/// con dureza cero son instantáneos y los de dureza negativa son irrompibles.
+pub fn break_time(state: i32, held_item: Option<i32>) -> Option<Duration> {
+    let block = block_breaking::block_breaking(state)?;
+    if block.hardness < 0.0 {
+        return None;
+    }
+    if block.hardness == 0.0 {
+        return Some(Duration::ZERO);
+    }
+    let speed = mining_speed(block, held_item);
+    let factor = if can_harvest(state, held_item) {
+        30.0
+    } else {
+        100.0
+    };
+    let ticks = (block.hardness * factor / speed).ceil();
+    Some(Duration::from_millis((ticks as u64) * 50))
+}
+
+/// Objeto que suelta el bloque al romperse. Los bloques irrompibles no sueltan
+/// nada y el resto solo si la herramienta permite cosecharlos.
+pub fn dropped_item(state: i32, held_item: Option<i32>) -> Option<i32> {
+    let block = block_breaking::block_breaking(state)?;
+    if block.hardness < 0.0 || !can_harvest(state, held_item) {
         return None;
     }
     block_items::item_for_state(state)
@@ -200,12 +234,47 @@ mod tests {
     }
 
     #[test]
-    fn bedrock_does_not_break_and_stone_drops_its_item() {
-        assert_eq!(break_time(88), None);
-        assert_eq!(break_time(0), None);
-        assert_eq!(break_time(10), Some(Duration::from_millis(750)));
-        assert_eq!(dropped_item(1), Some(2));
-        assert_eq!(dropped_item(88), None);
+    fn bedrock_does_not_break_and_stone_needs_a_pickaxe() {
+        assert_eq!(break_time(88, None), None);
+        assert_eq!(break_time(0, None), None);
+        assert_eq!(break_time(10, None), Some(Duration::from_millis(750)));
+        assert_eq!(dropped_item(1, None), None);
+        assert_eq!(dropped_item(1, Some(1028)), Some(2));
+        assert_eq!(dropped_item(88, None), None);
+    }
+
+    #[test]
+    fn tool_speed_and_tier_change_the_break_time() {
+        // Piedra: dureza 1.5 y pico obligatorio de nivel 1.
+        assert_eq!(break_time(1, None), Some(Duration::from_millis(7_500)));
+        assert_eq!(break_time(1, Some(1028)), Some(Duration::from_millis(1_150)));
+        assert_eq!(break_time(1, Some(1053)), Some(Duration::from_millis(300)));
+        // Tierra: dureza 0.5 y no exige herramienta.
+        assert_eq!(break_time(10, None), Some(Duration::from_millis(750)));
+    }
+
+    #[test]
+    fn obsidian_needs_a_high_tier_pickaxe() {
+        // Obsidiana: dureza 50 y pico de nivel 4.
+        assert_eq!(break_time(4925, Some(1053)), Some(Duration::from_millis(9_400)));
+        assert_eq!(break_time(4925, Some(1048)), Some(Duration::from_millis(41_700)));
+    }
+
+    #[test]
+    fn drops_depend_on_the_tool() {
+        assert_eq!(dropped_item(1, None), None);
+        assert_eq!(dropped_item(1, Some(1028)), Some(2));
+        assert_eq!(dropped_item(10, None), Some(56));
+        assert_eq!(dropped_item(4925, Some(1053)), Some(395));
+        assert_eq!(dropped_item(4925, Some(1048)), None);
+    }
+
+    #[test]
+    fn can_harvest_checks_the_tool_kind_and_tier() {
+        assert!(can_harvest(10, None));
+        assert!(!can_harvest(1, None));
+        assert!(can_harvest(1, Some(1028)));
+        assert!(!can_harvest(1, Some(1029)));
     }
 
     #[test]

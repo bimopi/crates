@@ -4,6 +4,11 @@ use std::path::Path;
 
 use crate::domain::{BlockCoord, WorldState};
 
+/// Ajustes del mundo por defecto, usados cuando el archivo no los trae.
+const DEFAULT_TIME: i64 = 0;
+const DEFAULT_DIFFICULTY: i32 = 2;
+const DEFAULT_WEATHER: i32 = 0;
+
 pub fn load(path: &Path) -> io::Result<WorldState> {
     let mut world = WorldState::default();
     let text = match fs::read_to_string(path) {
@@ -11,7 +16,15 @@ pub fn load(path: &Path) -> io::Result<WorldState> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(world),
         Err(error) => return Err(error),
     };
+    let mut time = None;
+    let mut difficulty = None;
+    let mut weather = None;
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix('@') {
+            parse_setting(rest, path, &mut time, &mut difficulty, &mut weather)?;
+            continue;
+        }
         let values: Vec<i32> = line
             .split_whitespace()
             .map(str::parse)
@@ -30,16 +43,130 @@ pub fn load(path: &Path) -> io::Result<WorldState> {
         };
         world.restore_block_state(BlockCoord::new(x, y, z), state);
     }
+    world.restore_settings(
+        time.unwrap_or(DEFAULT_TIME),
+        difficulty.unwrap_or(DEFAULT_DIFFICULTY),
+        weather.unwrap_or(DEFAULT_WEATHER),
+    );
     Ok(world)
 }
 
-pub fn save(path: &Path, overrides: impl Iterator<Item = (BlockCoord, i32)>) -> io::Result<()> {
+/// Parsea una línea de ajuste `clave valor`. Las claves desconocidas se ignoran.
+fn parse_setting(
+    rest: &str,
+    path: &Path,
+    time: &mut Option<i64>,
+    difficulty: &mut Option<i32>,
+    weather: &mut Option<i32>,
+) -> io::Result<()> {
+    let mut parts = rest.split_whitespace();
+    let Some(key) = parts.next() else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("ajuste vacío en {}", path.display()),
+        ));
+    };
+    let value = parts.next().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("ajuste sin valor en {}: @{rest}", path.display()),
+        )
+    })?;
+    match key {
+        "time" => {
+            *time = Some(value.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?)
+        }
+        "difficulty" => {
+            *difficulty = Some(value.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?)
+        }
+        "weather" => {
+            *weather = Some(value.parse().map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{}: {error}", path.display()),
+                )
+            })?)
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+pub fn save(path: &Path, world: &WorldState) -> io::Result<()> {
     let mut text = String::new();
-    for (position, state) in overrides {
+    text.push_str(&format!("@time {}\n", world.time()));
+    text.push_str(&format!("@difficulty {}\n", world.difficulty()));
+    text.push_str(&format!("@weather {}\n", world.weather()));
+    for (position, state) in world.overrides() {
         text.push_str(&format!(
             "{} {} {} {}\n",
             position.x, position.y, position.z, state
         ));
     }
     fs::write(path, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ruta única bajo el directorio temporal para no chocar entre pruebas.
+    fn temp_path(name: &str) -> std::path::PathBuf {
+        let mut path = std::env::temp_dir();
+        path.push(format!(
+            "mc-world-file-{}-{}.txt",
+            name,
+            std::process::id()
+        ));
+        path
+    }
+
+    #[test]
+    fn guarda_y_carga_bloques_hora_dificultad_y_clima() {
+        let path = temp_path("round-trip");
+        let mut world = WorldState::default();
+        world.restore_block_state(BlockCoord::new(1, 2, 3), 4);
+        world.restore_block_state(BlockCoord::new(-5, 64, 7), 9);
+        world.set_time(6000);
+        world.set_difficulty(3);
+        world.set_weather(1);
+
+        save(&path, &world).expect("guardar");
+
+        let mut loaded = load(&path).expect("cargar");
+        assert_eq!(loaded.time(), 6000);
+        assert_eq!(loaded.difficulty(), 3);
+        assert_eq!(loaded.weather(), 1);
+        assert_eq!(loaded.block_state(BlockCoord::new(1, 2, 3)), 4);
+        assert_eq!(loaded.block_state(BlockCoord::new(-5, 64, 7)), 9);
+        assert!(!loaded.take_dirty());
+
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn un_archivo_de_solo_bloques_sigue_cargando() {
+        let path = temp_path("solo-bloques");
+        std::fs::write(&path, "1 2 3 4\n5 64 7 9\n").expect("escribir");
+
+        let mut loaded = load(&path).expect("cargar");
+        assert_eq!(loaded.time(), DEFAULT_TIME);
+        assert_eq!(loaded.difficulty(), DEFAULT_DIFFICULTY);
+        assert_eq!(loaded.weather(), DEFAULT_WEATHER);
+        assert_eq!(loaded.block_state(BlockCoord::new(1, 2, 3)), 4);
+        assert_eq!(loaded.block_state(BlockCoord::new(5, 64, 7)), 9);
+        assert!(!loaded.take_dirty());
+
+        std::fs::remove_file(&path).ok();
+    }
 }

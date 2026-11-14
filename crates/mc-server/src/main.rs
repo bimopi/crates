@@ -79,7 +79,7 @@ fn main() -> std::io::Result<()> {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if guard.take_dirty() {
-                if let Err(error) = world_file::save(world_path, guard.overrides()) {
+                if let Err(error) = world_file::save(world_path, &guard) {
                     eprintln!("no se pudo guardar el mundo: {error}");
                 }
             }

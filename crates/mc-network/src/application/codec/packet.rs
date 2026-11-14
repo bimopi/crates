@@ -86,11 +86,16 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
             let _hand = reader.read_varint()?;
             let position = position::unpack(reader.read_i64()?);
             let direction = reader.read_varint()?;
-            reader.skip(14)?;
+            let _click_x = reader.read_f32()?;
+            let hit_y = reader.read_f32()?;
+            let _click_z = reader.read_f32()?;
+            let _inside = reader.read_u8()?;
+            let _world_border = reader.read_u8()?;
             let sequence = reader.read_varint()?;
             ServerboundPacket::UseItemOn {
                 position,
                 direction,
+                hit_y,
                 sequence,
             }
         }
@@ -631,7 +636,9 @@ pub fn encode_clientbound<E: JsonEncoder>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{ClientboundPacket, ItemStack, ProtocolState, ServerboundPacket};
+    use crate::domain::{
+        BlockCoord, ClientboundPacket, ItemStack, ProtocolState, ServerboundPacket,
+    };
     use crate::ports::JsonEncoder;
 
     struct UnusedEncoder;
@@ -788,6 +795,30 @@ mod tests {
         assert_eq!(
             decoded,
             Decoded::Packet(ServerboundPacket::UseItem { hand: 0 })
+        );
+    }
+
+    #[test]
+    fn use_item_on_decodes_the_clicked_face_and_height() {
+        let position = BlockCoord::new(1, 64, -2);
+        let mut payload = vec![0x42, 0x00];
+        payload.extend_from_slice(&position::pack(position).to_be_bytes());
+        payload.push(0x01); // dirección: arriba
+        payload.extend_from_slice(&0.25f32.to_be_bytes()); // clickX
+        payload.extend_from_slice(&0.75f32.to_be_bytes()); // clickY -> hit_y
+        payload.extend_from_slice(&0.5f32.to_be_bytes()); // clickZ
+        payload.push(0x01); // inside
+        payload.push(0x00); // world border
+        payload.push(0x07); // secuencia
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::UseItemOn {
+                position,
+                direction: 1,
+                hit_y: 0.75,
+                sequence: 7,
+            })
         );
     }
 

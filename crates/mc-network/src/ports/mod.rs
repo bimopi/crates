@@ -9,7 +9,7 @@ pub mod transport;
 pub use broadcaster::Broadcaster;
 pub use json_encoder::JsonEncoder;
 pub use player_registry::PlayerRegistry;
-pub use player_store::{PlayerStore, StoredPosition};
+pub use player_store::{PlayerStore, StoredPlayer, StoredPosition};
 pub use profile_resolver::ProfileResolver;
 pub use status_source::StatusSource;
 pub use transport::{Received, Transport};

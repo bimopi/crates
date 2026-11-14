@@ -1,6 +1,8 @@
+pub mod block_breaking;
 pub mod block_coord;
 pub mod block_items;
 pub mod block_palette;
+pub mod block_placement;
 pub mod client_intent;
 pub mod command;
 pub mod configuration_stage;

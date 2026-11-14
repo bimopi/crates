@@ -94,6 +94,8 @@ pub struct WorldState {
     dirty: bool,
     time: i64,
     difficulty: i32,
+    /// Clima del mundo: 0 despejado, 1 lluvia, 2 tormenta.
+    weather: i32,
     drops: Vec<GroundDrop>,
     simulated_at: Option<Instant>,
 }
@@ -105,6 +107,7 @@ impl Default for WorldState {
             dirty: false,
             time: 0,
             difficulty: 2,
+            weather: 0,
             drops: Vec::new(),
             simulated_at: None,
         }
@@ -117,7 +120,10 @@ impl WorldState {
     }
 
     pub fn set_time(&mut self, ticks: i64) {
-        self.time = ticks;
+        if self.time != ticks {
+            self.time = ticks;
+            self.dirty = true;
+        }
     }
 
     pub fn difficulty(&self) -> i32 {
@@ -125,7 +131,30 @@ impl WorldState {
     }
 
     pub fn set_difficulty(&mut self, level: i32) {
-        self.difficulty = level.clamp(0, 3);
+        let level = level.clamp(0, 3);
+        if self.difficulty != level {
+            self.difficulty = level;
+            self.dirty = true;
+        }
+    }
+
+    pub fn weather(&self) -> i32 {
+        self.weather
+    }
+
+    pub fn set_weather(&mut self, weather: i32) {
+        let weather = weather.clamp(0, 2);
+        if self.weather != weather {
+            self.weather = weather;
+            self.dirty = true;
+        }
+    }
+
+    /// Aplica los ajustes leídos del archivo sin marcar el mundo como sucio.
+    pub fn restore_settings(&mut self, time: i64, difficulty: i32, weather: i32) {
+        self.time = time;
+        self.difficulty = difficulty.clamp(0, 3);
+        self.weather = weather.clamp(0, 2);
     }
 
     pub fn spawn_drop(&mut self, drop: GroundDrop) {
