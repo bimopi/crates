@@ -148,6 +148,8 @@ fn generate_terrain((chunk_x, chunk_z): (i32, i32)) -> ChunkTerrain {
 impl WorldState {
     /// Mundo sin relieve, como el suelo plano de antes: piedra hasta 63 y aire encima.
     pub fn flat() -> Self {
+        use super::flat_world::FLOOR_TOP_Y;
+
         let mut world = Self::default();
         for chunk_x in -4..=4 {
             for chunk_z in -4..=4 {

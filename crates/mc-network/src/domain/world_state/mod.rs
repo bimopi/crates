@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::block_items;
 use super::falling_states::is_falling;
 use super::flat_world::{
-    chunk_coord, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y,
+    chunk_coord, BLOCK_STATE_AIR, BLOCK_STATE_STONE, MIN_Y,
     SECTION_COUNT, WORLD_HEIGHT,
 };
 use super::fluid;
