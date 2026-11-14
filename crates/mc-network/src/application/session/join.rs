@@ -1,0 +1,268 @@
+impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
+where
+    T: Transport,
+    P: StatusSource,
+    E: JsonEncoder,
+    R: ProfileResolver,
+    B: Broadcaster,
+    D: PlayerRegistry,
+    S: PlayerStore,
+{
+    /// Posición de aparición del jugador guardado, o el punto por defecto. Recibe
+    /// el jugador ya cargado para no volver a leer el almacén.
+    fn spawn_position(player: Option<&StoredPlayer>) -> (f64, f64, f64, f32, f32) {
+        player
+            .map(|player| player.position)
+            .map(|position| (position.x, position.y, position.z, position.yaw, position.pitch))
+            .unwrap_or((0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0))
+    }
+
+    /// Estado actual del jugador para guardarlo: posición, modo, vida y hambre
+    /// e inventario (solo las casillas del menú con objeto).
+    /// Guarda al jugador cada `PLAYER_SAVE_INTERVAL` para que un cierre no pierda
+    /// lo último. El archivo se escribe de forma atómica.
+    fn autosave_player(&mut self) {
+        if self.last_player_save.elapsed() < PLAYER_SAVE_INTERVAL {
+            return;
+        }
+        self.last_player_save = Instant::now();
+        self.player_store.save(&self.player_name, self.stored_player());
+    }
+
+    fn stored_player(&self) -> StoredPlayer {
+        let position = self
+            .entities
+            .snapshot()
+            .into_iter()
+            .find(|player| player.entity_id == self.entity_id)
+            .map(|player| StoredPosition {
+                x: player.x,
+                y: player.y,
+                z: player.z,
+                yaw: player.yaw,
+                pitch: player.pitch,
+            })
+            .unwrap_or(StoredPosition {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+                yaw: 0.0,
+                pitch: 0.0,
+            });
+        let items = self
+            .inventory
+            .menu_slots()
+            .into_iter()
+            .enumerate()
+            .filter(|(_, stack)| !stack.is_empty())
+            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
+            .collect();
+        StoredPlayer {
+            position,
+            mode: if self.creative { 1 } else { 0 },
+            health: self.vitals.health,
+            food: self.vitals.food,
+            saturation: self.vitals.saturation,
+            exhaustion: self.vitals.exhaustion,
+            items,
+        }
+    }
+
+    fn info_entry(&self) -> PlayerInfoEntry {
+        PlayerInfoEntry {
+            uuid: self.uuid,
+            name: self.player_name.clone(),
+            game_mode: if self.creative { 1 } else { 0 },
+        }
+    }
+
+    fn leave(&mut self) {
+        if let Some(id) = self.subscription.take() {
+            self.broadcaster.unregister(id);
+        }
+        self.chat_rx = None;
+        if self.joined {
+            self.joined = false;
+            self.player_store
+                .save(&self.player_name, self.stored_player());
+            self.entities.remove(self.entity_id);
+            if let Ok(payload) = packet::encode_clientbound(
+                &ClientboundPacket::PlayerInfoRemove {
+                    uuids: vec![self.uuid],
+                },
+                self.encoder,
+            ) {
+                self.broadcaster.broadcast(frame::encode(&payload));
+            }
+            if let Ok(payload) = packet::encode_clientbound(
+                &ClientboundPacket::RemoveEntities {
+                    ids: vec![self.entity_id],
+                },
+                self.encoder,
+            ) {
+                self.broadcaster.broadcast(frame::encode(&payload));
+            }
+        }
+        if !self.player_name.is_empty() {
+            let text = format!("{} salió del juego", self.player_name);
+            let _ = self.broadcast_system(text);
+        }
+    }
+
+    fn send_join_world(&mut self) -> Result<(), SessionError> {
+        println!("[jugador] {} entra al mundo", self.player_name);
+        let (id, receiver) = self.broadcaster.register();
+        self.subscription = Some(id);
+        self.chat_rx = Some(receiver);
+        self.entity_id = self.entities.allocate_entity_id();
+        self.joined = true;
+        let dimension_type_id =
+            self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
+        self.send(&ClientboundPacket::PlayLogin {
+            entity_id: self.entity_id,
+            dimension_type_id,
+            view_radius: MAX_VIEW_DISTANCE,
+        })?;
+        self.send(&ClientboundPacket::GameEvent {
+            event: GAME_EVENT_LOAD_CHUNKS,
+            param: 0.0,
+        })?;
+        // Restaura el estado guardado antes de anunciar habilidades, inventario y
+        // salud. Sin jugador guardado se quedan los valores por defecto.
+        let stored = self.player_store.load(&self.player_name);
+        if let Some(player) = &stored {
+            self.creative = player.mode == 1;
+            self.vitals = Vitals {
+                health: player.health,
+                food: player.food,
+                saturation: player.saturation,
+                exhaustion: player.exhaustion,
+                timer: 0,
+            };
+            for (slot, item_id, count) in &player.items {
+                self.inventory.set_slot(
+                    *slot,
+                    ItemStack {
+                        count: *count,
+                        item_id: *item_id,
+                    },
+                );
+            }
+        }
+        self.send_abilities()?;
+        self.send_inventory()?;
+        self.send_health()?;
+        let time = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .time();
+        self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
+        let weather = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .weather();
+        for packet in world_tick::weather_packets(weather) {
+            self.send(&packet)?;
+        }
+        let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
+            Self::spawn_position(stored.as_ref());
+        self.view_distance = self.wanted_view_distance();
+        self.send(&ClientboundPacket::SetChunkCacheRadius {
+            radius: self.view_distance,
+        })?;
+        self.ensure_chunks(spawn_x, spawn_z)?;
+        self.send_existing_drops()?;
+        self.send_position(spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch)?;
+        let others = self.entities.snapshot();
+        self.entities.register(PlayerSnapshot {
+            entity_id: self.entity_id,
+            uuid: self.uuid,
+            name: self.player_name.clone(),
+            x: spawn_x,
+            y: spawn_y,
+            z: spawn_z,
+            yaw: spawn_yaw,
+            pitch: spawn_pitch,
+            held: self.inventory.held(),
+            offhand: self.inventory.offhand(),
+            armor: [
+                self.inventory.armor(0),
+                self.inventory.armor(1),
+                self.inventory.armor(2),
+                self.inventory.armor(3),
+            ],
+        });
+        self.send(&ClientboundPacket::PlayerInfoAdd {
+            entries: vec![self.info_entry()],
+        })?;
+        if !others.is_empty() {
+            let entries = others
+                .iter()
+                .map(|player| PlayerInfoEntry {
+                    uuid: player.uuid,
+                    name: player.name.clone(),
+                    game_mode: 1,
+                })
+                .collect();
+            self.send(&ClientboundPacket::PlayerInfoAdd { entries })?;
+            for player in &others {
+                self.send(&ClientboundPacket::AddPlayerEntity {
+                    entity_id: player.entity_id,
+                    uuid: player.uuid,
+                    x: player.x,
+                    y: player.y,
+                    z: player.z,
+                    yaw: player.yaw,
+                    pitch: player.pitch,
+                })?;
+                self.send(&ClientboundPacket::SetEquipment {
+                    entity_id: player.entity_id,
+                    slots: vec![
+                        (0, player.held),
+                        (1, player.offhand),
+                        (2, player.armor[0]),
+                        (3, player.armor[1]),
+                        (4, player.armor[2]),
+                        (5, player.armor[3]),
+                    ],
+                })?;
+            }
+        }
+        let subscription = self.subscription.unwrap_or(u64::MAX);
+        let info = packet::encode_clientbound(
+            &ClientboundPacket::PlayerInfoAdd {
+                entries: vec![self.info_entry()],
+            },
+            self.encoder,
+        )?;
+        self.broadcaster
+            .broadcast_except(subscription, frame::encode(&info));
+        let entity = packet::encode_clientbound(
+            &ClientboundPacket::AddPlayerEntity {
+                entity_id: self.entity_id,
+                uuid: self.uuid,
+                x: spawn_x,
+                y: spawn_y,
+                z: spawn_z,
+                yaw: spawn_yaw,
+                pitch: spawn_pitch,
+            },
+            self.encoder,
+        )?;
+        self.broadcaster
+            .broadcast_except(subscription, frame::encode(&entity));
+        self.sent_x = spawn_x;
+        self.sent_y = spawn_y;
+        self.sent_z = spawn_z;
+        self.sent_yaw = spawn_yaw;
+        self.sent_pitch = spawn_pitch;
+        self.sent_on_ground = true;
+        self.sent_ready = true;
+        self.sync_equipment()?;
+        let text = format!("{} se unió al juego", self.player_name);
+        self.broadcast_system(text)?;
+        Ok(())
+    }
+}

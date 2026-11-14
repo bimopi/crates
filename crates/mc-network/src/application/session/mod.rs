@@ -1,0 +1,538 @@
+use std::collections::HashSet;
+use std::io;
+use std::sync::mpsc::Receiver;
+use std::sync::{Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use crate::domain::block_interaction::{self, Interaction};
+use crate::domain::block_items;
+use crate::domain::block_palette;
+use crate::domain::command::{self, Command};
+use crate::domain::direction::offset_for;
+use crate::domain::flat_world::{
+    chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
+    FLOOR_TOP_Y, MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
+};
+use crate::domain::food_items;
+use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use crate::domain::inventory::{self, ContainerInput, Inventory};
+use crate::domain::light::{self, ChunkLight};
+use crate::domain::redstone;
+use crate::domain::survival::{self, Vitals};
+use crate::domain::tnt;
+use crate::domain::{
+    falling_entity_uuid, is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket,
+    ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
+    PlayerSnapshot, ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState,
+    FALLING_ENTITY_TYPE,
+};
+use crate::ports::transport::Received;
+use crate::ports::{
+    Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource,
+    StoredPlayer, StoredPosition, Transport,
+};
+
+use super::codec::packet::Decoded;
+use super::codec::{entity, error::CodecError, frame, packet};
+use crate::application::world_tick;
+
+const VANILLA_FEATURE: &str = "minecraft:vanilla";
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// Cada cuánto se guarda al jugador, para que un cierre no pierda lo último.
+const PLAYER_SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Cada cuánto se reenvía una corrección que el cliente aún no ha confirmado.
+const TELEPORT_RESEND_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Posición enviada al cliente que espera su confirmación `AcceptTeleportation`.
+#[derive(Debug, Clone, Copy)]
+struct PendingTeleport {
+    id: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    pitch: f32,
+    sent_at: Instant,
+}
+const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
+const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
+// Ordinales de `ServerboundPlayerActionPacket.Action` en 26.3 (protocolo 777).
+const PLAYER_ACTION_DROP_ALL_ITEMS: i32 = 4;
+const PLAYER_ACTION_DROP_ITEM: i32 = 5;
+const PLAYER_ACTION_RELEASE_USE_ITEM: i32 = 6;
+const PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND: i32 = 7;
+
+fn difficulty_name(level: i32) -> &'static str {
+    match level {
+        0 => "pacífico",
+        1 => "fácil",
+        2 => "normal",
+        _ => "difícil",
+    }
+}
+
+#[derive(Debug)]
+pub enum SessionError {
+    Io(io::Error),
+    Codec(CodecError),
+    MissingRegistryEntry { registry: String, entry: String },
+}
+
+impl From<io::Error> for SessionError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<CodecError> for SessionError {
+    fn from(error: CodecError) -> Self {
+        Self::Codec(error)
+    }
+}
+
+pub struct Session<'a, T, P, E, R, B, D, S> {
+    transport: T,
+    status_source: &'a P,
+    encoder: &'a E,
+    profiles: &'a R,
+    catalog: &'a RegistryCatalog,
+    world: &'a Mutex<WorldState>,
+    broadcaster: &'a B,
+    entities: &'a D,
+    player_store: &'a S,
+    entity_id: i32,
+    uuid: Uuid,
+    joined: bool,
+    state: ProtocolState,
+    status_requested: bool,
+    login_stage: LoginStage,
+    configuration_stage: ConfigurationStage,
+    last_keep_alive: Instant,
+    keep_alive_id: i64,
+    teleport_id: i32,
+    awaiting_teleport: Option<PendingTeleport>,
+    /// Radio de chunks efectivo: el de la distancia de vista del cliente, sin pasar del máximo.
+    view_distance: i32,
+    client_view_distance: Option<i32>,
+    creative: bool,
+    flying: bool,
+    inventory: Inventory,
+    inventory_state: i32,
+    player_name: String,
+    chat_rx: Option<Receiver<Vec<u8>>>,
+    subscription: Option<u64>,
+    loaded_chunks: HashSet<(i32, i32)>,
+    chunk_center: Option<(i32, i32)>,
+    sent_x: f64,
+    sent_y: f64,
+    sent_z: f64,
+    sent_yaw: f32,
+    sent_pitch: f32,
+    sent_on_ground: bool,
+    sent_ready: bool,
+    vitals: Vitals,
+    vitals_at: Instant,
+    last_player_save: Instant,
+    fall_distance: f32,
+    dead: bool,
+    breaking: Option<(BlockCoord, Instant)>,
+    /// Casilla de menú y momento en que empezó a comerse, si se está comiendo.
+    using_item: Option<(Instant, i16)>,
+}
+
+impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
+where
+    T: Transport,
+    P: StatusSource,
+    E: JsonEncoder,
+    R: ProfileResolver,
+    B: Broadcaster,
+    D: PlayerRegistry,
+    S: PlayerStore,
+{
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(
+        transport: T,
+        status_source: &'a P,
+        encoder: &'a E,
+        profiles: &'a R,
+        catalog: &'a RegistryCatalog,
+        world: &'a Mutex<WorldState>,
+        broadcaster: &'a B,
+        entities: &'a D,
+        player_store: &'a S,
+    ) -> Self {
+        Self {
+            transport,
+            status_source,
+            encoder,
+            profiles,
+            catalog,
+            world,
+            broadcaster,
+            entities,
+            player_store,
+            entity_id: 0,
+            uuid: Uuid::from_be_bytes([0; 16]),
+            joined: false,
+            state: ProtocolState::Handshake,
+            status_requested: false,
+            login_stage: LoginStage::Hello,
+            configuration_stage: ConfigurationStage::AwaitingKnownPacks,
+            last_keep_alive: Instant::now(),
+            keep_alive_id: 0,
+            teleport_id: 0,
+            awaiting_teleport: None,
+            view_distance: MAX_VIEW_DISTANCE,
+            client_view_distance: None,
+            creative: true,
+            flying: false,
+            inventory: Inventory::starting(),
+            inventory_state: 0,
+            player_name: String::new(),
+            chat_rx: None,
+            subscription: None,
+            loaded_chunks: HashSet::new(),
+            chunk_center: None,
+            sent_x: 0.0,
+            sent_y: 0.0,
+            sent_z: 0.0,
+            sent_yaw: 0.0,
+            sent_pitch: 0.0,
+            sent_on_ground: true,
+            sent_ready: false,
+            vitals: Vitals::FULL,
+            vitals_at: Instant::now(),
+            last_player_save: Instant::now(),
+            fall_distance: 0.0,
+            dead: false,
+            breaking: None,
+            using_item: None,
+        }
+    }
+
+    pub fn run(&mut self) -> Result<(), SessionError> {
+        let result = self.run_inner();
+        self.leave();
+        result
+    }
+
+    fn run_inner(&mut self) -> Result<(), SessionError> {
+        let mut buffer = Vec::new();
+        let mut chunk = [0u8; 1024];
+        loop {
+            match self.transport.read(&mut chunk)? {
+                Received::Closed => return Ok(()),
+                Received::Idle => {
+                    self.flush_outgoing()?;
+                    self.tick_survival()?;
+                    self.tick_eating()?;
+                    self.resend_pending_teleport()?;
+                    self.keep_alive_if_due()?;
+                }
+                Received::Bytes(read) => {
+                    buffer.extend_from_slice(&chunk[..read]);
+                    while let Some((payload, consumed)) = frame::decode(&buffer)? {
+                        buffer.drain(..consumed);
+                        match packet::decode_serverbound(self.state, &payload)? {
+                            Decoded::Packet(received) => {
+                                if !self.handle(received)? {
+                                    return Ok(());
+                                }
+                            }
+                            Decoded::Unknown { .. } => {}
+                        }
+                    }
+                    self.flush_outgoing()?;
+                    self.tick_survival()?;
+                    self.tick_eating()?;
+                    self.resend_pending_teleport()?;
+                    self.keep_alive_if_due()?;
+                }
+            }
+        }
+    }
+
+    fn flush_outgoing(&mut self) -> Result<(), SessionError> {
+        let mut pending = Vec::new();
+        if let Some(receiver) = &self.chat_rx {
+            while let Ok(bytes) = receiver.try_recv() {
+                pending.push(bytes);
+            }
+        }
+        for bytes in pending {
+            self.transport.write_all(&bytes)?;
+        }
+        Ok(())
+    }
+
+    fn handle(&mut self, packet: ServerboundPacket) -> Result<bool, SessionError> {
+        match packet {
+            ServerboundPacket::Intention {
+                intent: ClientIntent::Status,
+                ..
+            } => {
+                self.state = ProtocolState::Status;
+                Ok(true)
+            }
+            ServerboundPacket::Intention {
+                protocol_version,
+                intent: ClientIntent::Login,
+                ..
+            } => {
+                if protocol_version != PROTOCOL_VERSION {
+                    let reason =
+                        format!("Versión incompatible: el servidor usa {GAME_VERSION_NAME}");
+                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Login;
+                self.login_stage = LoginStage::Hello;
+                Ok(true)
+            }
+            ServerboundPacket::Intention {
+                intent: ClientIntent::Transfer,
+                ..
+            } => {
+                let reason = "Las transferencias no están soportadas".to_owned();
+                self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                Ok(false)
+            }
+            ServerboundPacket::StatusRequest => {
+                if self.status_requested {
+                    return Ok(false);
+                }
+                self.status_requested = true;
+                let status = self.status_source.current_status();
+                self.send(&ClientboundPacket::StatusResponse(status))?;
+                Ok(true)
+            }
+            ServerboundPacket::PingRequest { time } => {
+                self.send(&ClientboundPacket::PongResponse { time })?;
+                Ok(false)
+            }
+            ServerboundPacket::LoginHello { name, .. } => {
+                if self.login_stage != LoginStage::Hello {
+                    return Ok(false);
+                }
+                if !is_valid_player_name(&name) {
+                    let reason = "Nombre de jugador no válido".to_owned();
+                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                    return Ok(false);
+                }
+                let profile = self.profiles.offline_profile(&name);
+                let session_id = self.profiles.new_session_id();
+                self.uuid = profile.id;
+                self.player_name = name;
+                self.send(&ClientboundPacket::LoginFinished {
+                    profile,
+                    session_id,
+                })?;
+                self.login_stage = LoginStage::AwaitingAcknowledgement;
+                Ok(true)
+            }
+            ServerboundPacket::LoginAcknowledged => {
+                if self.login_stage != LoginStage::AwaitingAcknowledgement {
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Configuration;
+                self.configuration_stage = ConfigurationStage::AwaitingKnownPacks;
+                self.send(&ClientboundPacket::EnabledFeatures {
+                    features: vec![VANILLA_FEATURE.to_owned()],
+                })?;
+                self.send(&ClientboundPacket::SelectKnownPacks {
+                    packs: vec![KnownPack::vanilla_core()],
+                })?;
+                Ok(true)
+            }
+            ServerboundPacket::ConfigSelectKnownPacks { packs } => {
+                if self.configuration_stage != ConfigurationStage::AwaitingKnownPacks {
+                    return Ok(false);
+                }
+                if packs != vec![KnownPack::vanilla_core()] {
+                    let reason =
+                        format!("Tu cliente necesita el paquete vanilla {GAME_VERSION_NAME}");
+                    self.send(&ClientboundPacket::ConfigurationDisconnect { reason })?;
+                    return Ok(false);
+                }
+                let catalog = self.catalog;
+                for registry in &catalog.registries {
+                    self.send(&ClientboundPacket::RegistryData {
+                        registry: registry.key.clone(),
+                        entry_ids: registry.entry_ids.clone(),
+                    })?;
+                }
+                self.send(&ClientboundPacket::UpdateTags {
+                    registries: catalog.tags.clone(),
+                })?;
+                self.send(&ClientboundPacket::FinishConfiguration)?;
+                self.configuration_stage = ConfigurationStage::AwaitingFinish;
+                Ok(true)
+            }
+            ServerboundPacket::ConfigFinish => {
+                if self.configuration_stage != ConfigurationStage::AwaitingFinish {
+                    return Ok(false);
+                }
+                self.state = ProtocolState::Play;
+                self.last_keep_alive = Instant::now();
+                self.send_join_world()?;
+                Ok(true)
+            }
+            ServerboundPacket::PlayerAction {
+                action,
+                position,
+                sequence,
+            } => {
+                self.handle_dig(action, position)?;
+                self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+            ServerboundPacket::UseItemOn {
+                position,
+                direction,
+                hit_y,
+                sequence,
+            } => {
+                self.handle_place(position, direction, hit_y)?;
+                self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+            ServerboundPacket::ClientInformation { view_distance } => {
+                self.client_view_distance = Some(view_distance);
+                self.apply_view_distance()?;
+                Ok(true)
+            }
+            ServerboundPacket::AcceptTeleportation { id } => {
+                match self.awaiting_teleport {
+                    Some(pending) if pending.id == id => {
+                        println!("[teletransporte] {} confirmó id {id}", self.player_name);
+                        self.awaiting_teleport = None;
+                    }
+                    Some(pending) => println!(
+                        "[teletransporte] {} confirmó id {id}, se esperaba {}",
+                        self.player_name, pending.id
+                    ),
+                    None => {}
+                }
+                Ok(true)
+            }
+            ServerboundPacket::UseItem { hand } => {
+                self.use_item(hand)?;
+                Ok(true)
+            }
+            ServerboundPacket::ClientCommand { action } => {
+                if action == 0 && self.dead {
+                    self.dead = false;
+                    self.vitals = Vitals::FULL;
+                    self.fall_distance = 0.0;
+                    self.send_health()?;
+                    self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5)?;
+                }
+                Ok(true)
+            }
+            ServerboundPacket::SetCarriedItem { slot } => {
+                if let Ok(index) = usize::try_from(slot) {
+                    if self.inventory.set_selected(index) {
+                        self.using_item = None;
+                        self.sync_equipment()?;
+                    }
+                }
+                Ok(true)
+            }
+            ServerboundPacket::SetCreativeSlot { slot, item } => {
+                if self.creative {
+                    self.handle_creative_slot(slot, item)?;
+                }
+                Ok(true)
+            }
+            ServerboundPacket::ContainerClick {
+                container_id,
+                state_id,
+                slot,
+                button,
+                click_type,
+            } => {
+                self.handle_container_click(container_id, state_id, slot, button, click_type)?;
+                Ok(true)
+            }
+            ServerboundPacket::ContainerButtonClick { .. } => Ok(true),
+            ServerboundPacket::ContainerClose { .. } => Ok(true),
+            ServerboundPacket::Chat { message } => {
+                let text = format!("<{}> {}", self.player_name, message);
+                println!("[chat] {text}");
+                self.broadcast_system(text)?;
+                Ok(true)
+            }
+            ServerboundPacket::ChatCommand { command } => {
+                println!("[comando] {}: /{}", self.player_name, command);
+                self.run_command(&command)?;
+                Ok(true)
+            }
+            ServerboundPacket::PlayerAbilities { flying } => {
+                self.flying = flying;
+                if flying {
+                    self.fall_distance = 0.0;
+                }
+                self.send_abilities()?;
+                Ok(true)
+            }
+            ServerboundPacket::MovePlayer {
+                position,
+                rotation,
+                on_ground,
+            } => {
+                if self.dead {
+                    return Ok(true);
+                }
+                if self.awaiting_teleport.is_some() {
+                    // Como vanilla: hasta que el cliente confirme la corrección, solo cuenta la rotación.
+                    if let Some((yaw, pitch)) = rotation {
+                        self.entities.update_rotation(self.entity_id, yaw, pitch);
+                    }
+                    self.broadcast_motion(None, rotation, on_ground)?;
+                    return Ok(true);
+                }
+                let previous = self.feet();
+                if let Some((x, y, z)) = position {
+                    if let Some(previous) = previous {
+                        if !self.accept_position(previous, (x, y, z)) {
+                            if let Some((yaw, pitch)) = rotation {
+                                self.entities.update_rotation(self.entity_id, yaw, pitch);
+                            }
+                            let (yaw, pitch) = self.look_angles();
+                            self.correct_position(previous.0, previous.1, previous.2, yaw, pitch)?;
+                            self.broadcast_motion(None, rotation, on_ground)?;
+                            return Ok(true);
+                        }
+                    }
+                    self.entities.update_position(self.entity_id, x, y, z);
+                    self.ensure_chunks(x, z)?;
+                    if let Some(previous) = previous {
+                        self.exhaust_from_move(previous, (x, y, z))?;
+                        self.note_fall(previous, (x, y, z))?;
+                    }
+                    if !self.dead {
+                        self.collect_drops(x, y, z)?;
+                    }
+                }
+                if let Some((yaw, pitch)) = rotation {
+                    self.entities.update_rotation(self.entity_id, yaw, pitch);
+                }
+                self.broadcast_motion(position, rotation, on_ground)?;
+                Ok(true)
+            }
+        }
+    }
+}
+
+// La sesión se parte por tema. Cada archivo es otro `impl` del mismo módulo,
+// así los campos siguen siendo privados y el protocolo no cambia.
+include!("join.rs");
+include!("chunks.rs");
+include!("inventory.rs");
+include!("commands.rs");
+include!("motion.rs");
+include!("blocks.rs");
+include!("drops.rs");
+include!("survival.rs");
+include!("net.rs");

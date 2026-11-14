@@ -39,6 +39,7 @@ pub use block_coord::BlockCoord;
 pub use client_intent::ClientIntent;
 pub use command::Command;
 pub use configuration_stage::ConfigurationStage;
+pub use falling_states::{is_falling, FALLING_ENTITY_TYPE};
 pub use inventory::{ContainerInput, Inventory};
 pub use item_stack::ItemStack;
 pub use known_pack::KnownPack;
@@ -53,4 +54,7 @@ pub use registry_catalog::RegistryCatalog;
 pub use server_status::{Players, ServerStatus, Version};
 pub use synchronized_registry::SynchronizedRegistry;
 pub use uuid::Uuid;
-pub use world_state::{AbsoluteDrop, DropEvents, GroundDrop, PrimedTnt, RelativeDrop, WorldState};
+pub use world_state::{
+    falling_entity_uuid, AbsoluteDrop, DropEvents, FallingBlock, FallingEvents, GroundDrop,
+    PrimedTnt, RelativeDrop, WorldState,
+};

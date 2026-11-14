@@ -295,6 +295,8 @@ pub enum ClientboundPacket {
         x: f64,
         y: f64,
         z: f64,
+        /// Datos del tipo de entidad: el estado del bloque para un bloque que cae, 0 si no.
+        data: i32,
     },
     SetItemEntity {
         entity_id: i32,

@@ -1,0 +1,456 @@
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
+use super::block_items;
+use super::falling_states::is_falling;
+use super::flat_world::{default_block_state, BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
+use super::tnt::{self, PrimedBody};
+use super::{weather, BlockCoord, ItemStack, Uuid};
+
+const DROP_LIFETIME_TICKS: u32 = 6_000;
+const PICKUP_DELAY_TICKS: u32 = 10;
+const PICKUP_DISTANCE_SQUARED: f64 = 4.0;
+const MERGE_DISTANCE_SQUARED: f64 = 0.25;
+const MAX_STACK: i32 = 64;
+const MAX_CATCH_UP_TICKS: u32 = 20;
+const GRAVITY: f64 = 0.04;
+const AIR_DRAG: f64 = 0.98;
+const GROUND_FRICTION: f64 = 0.6;
+const POP_VELOCITY: f64 = 0.2;
+const PLAYER_HALF_WIDTH: f64 = 0.3;
+const PLAYER_HEIGHT: f64 = 1.8;
+const ITEM_HALF_WIDTH: f64 = 0.125;
+const ITEM_HEIGHT: f64 = 0.25;
+/// Evita que apoyar los pies justo en la cara del bloque cuente como intersección.
+const BOX_INSET: f64 = 0.001;
+
+#[derive(Debug, Clone, Copy)]
+pub struct GroundDrop {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub stack: ItemStack,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    age: u32,
+    pickup_delay: u32,
+    sent_x: f64,
+    sent_y: f64,
+    sent_z: f64,
+    on_ground: bool,
+    visible: bool,
+}
+
+impl GroundDrop {
+    pub fn new(entity_id: i32, uuid: Uuid, x: f64, y: f64, z: f64, stack: ItemStack) -> Self {
+        Self {
+            entity_id,
+            uuid,
+            x,
+            y,
+            z,
+            stack,
+            vx: 0.0,
+            vy: POP_VELOCITY,
+            vz: 0.0,
+            age: 0,
+            pickup_delay: PICKUP_DELAY_TICKS,
+            sent_x: x,
+            sent_y: y,
+            sent_z: z,
+            on_ground: false,
+            visible: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct RelativeDrop {
+    pub entity_id: i32,
+    pub delta: (i16, i16, i16),
+    pub on_ground: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct AbsoluteDrop {
+    pub entity_id: i32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub on_ground: bool,
+}
+
+#[derive(Debug, Default, Clone)]
+pub struct DropEvents {
+    pub removed: Vec<i32>,
+    pub stacks: Vec<(i32, ItemStack)>,
+    pub relative: Vec<RelativeDrop>,
+    pub absolute: Vec<AbsoluteDrop>,
+}
+
+/// Un bloque que cae (arena, grava, yunque...): su estado, el cuerpo que lo mueve
+/// y la última `y` que se anunció.
+#[derive(Debug, Clone, Copy)]
+pub struct FallingBlock {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub state: i32,
+    pub body: PrimedBody,
+    pub sent_y: f64,
+}
+
+/// Lo que hizo un tick de bloques que caen, para anunciarlo a los clientes.
+#[derive(Debug, Default, Clone)]
+pub struct FallingEvents {
+    /// `(id de entidad, estado del bloque, x, y, z)` de los que empiezan a caer.
+    pub added: Vec<(i32, i32, f64, f64, f64)>,
+    pub removed: Vec<i32>,
+    /// `(id de entidad, y)` de los que se movieron en el tick.
+    pub moved: Vec<(i32, f64)>,
+    pub placed: Vec<(BlockCoord, i32)>,
+    /// Casillas a revisar por si encadenan otra caída (encima de las que aterrizaron).
+    pub pending: Vec<BlockCoord>,
+}
+
+/// UUID de la entidad de un bloque que cae, con el prefijo `0xFA00`, como el TNT.
+pub fn falling_entity_uuid(entity_id: i32) -> Uuid {
+    Uuid::from_u128(0xFA00_0000_0000_0000 | u128::from(entity_id as u32))
+}
+
+/// TNT encendido: su cuerpo se mueve y explota cuando `fuse` llega a cero, en tics.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrimedTnt {
+    pub entity_id: i32,
+    pub body: PrimedBody,
+    pub fuse: i32,
+}
+
+#[derive(Debug)]
+pub struct WorldState {
+    overrides: HashMap<BlockCoord, i32>,
+    dirty: bool,
+    time: i64,
+    difficulty: i32,
+    /// Clima del mundo: 0 despejado, 1 lluvia, 2 tormenta.
+    weather: i32,
+    /// Tics que le quedan al clima actual antes de cambiar solo.
+    weather_remaining: i32,
+    drops: Vec<GroundDrop>,
+    simulated_at: Option<Instant>,
+    primed: Vec<PrimedTnt>,
+    falling: Vec<FallingBlock>,
+}
+
+impl Default for WorldState {
+    fn default() -> Self {
+        Self {
+            overrides: HashMap::new(),
+            dirty: false,
+            time: 0,
+            difficulty: 2,
+            weather: weather::CLEAR,
+            weather_remaining: weather::duration(weather::CLEAR, 0),
+            drops: Vec::new(),
+            simulated_at: None,
+            primed: Vec::new(),
+            falling: Vec::new(),
+        }
+    }
+}
+
+// El mundo se parte por tema. Cada archivo es otro `impl` del mismo módulo,
+// así los campos siguen siendo privados.
+include!("settings.rs");
+include!("drops.rs");
+include!("falling.rs");
+include!("blocks.rs");
+include!("collision.rs");
+include!("physics.rs");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn uuid(n: u32) -> Uuid {
+        Uuid::from_u128(u128::from(n))
+    }
+
+    fn revealed(world: &mut WorldState, entity_id: i32, x: f64, y: f64, z: f64, stack: ItemStack) {
+        world.spawn_drop(GroundDrop::new(
+            entity_id,
+            uuid(entity_id as u32),
+            x,
+            y,
+            z,
+            stack,
+        ));
+        world.reveal_drop(entity_id);
+    }
+
+    #[test]
+    fn the_clock_advances_and_is_saved() {
+        let mut world = WorldState::default();
+        assert!(!world.take_dirty());
+        world.advance_time(20);
+        assert_eq!(world.time(), 20);
+        assert!(world.take_dirty());
+        world.advance_time(0);
+        assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn the_weather_advances_when_its_timer_runs_out() {
+        let mut world = WorldState::default();
+        let before = world.weather();
+        let remaining = world.weather_remaining();
+        assert!(remaining > 0);
+        for _ in 0..remaining - 1 {
+            assert_eq!(world.tick_weather(), None);
+        }
+        assert!(!world.take_dirty());
+        let next = world.tick_weather().expect("el clima cambia al agotarse");
+        assert_ne!(next, before);
+        assert!(world.take_dirty());
+        assert!(world.weather_remaining() > 0);
+    }
+
+    #[test]
+    fn repeating_a_block_does_not_mark_the_world_dirty() {
+        let mut world = WorldState::default();
+        assert!(!world.set_block_state(BlockCoord::new(0, 64, 0), 0));
+        assert!(world.set_block_state(BlockCoord::new(0, 63, 0), 0));
+        assert!(world.take_dirty());
+        assert!(!world.set_block_state(BlockCoord::new(0, 63, 0), 0));
+        assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn feet_on_the_floor_are_clear_and_a_body_inside_stone_is_not() {
+        let world = WorldState::default();
+        assert!(!world.blocks_body(0.5, 64.0, 0.5));
+        assert!(world.supports_body(0.5, 64.0, 0.5));
+        assert!(!world.supports_body(0.5, 64.2, 0.5));
+        assert!(!world.supports_body(0.5, 70.0, 0.5));
+        assert!(world.blocks_body(0.5, 63.5, 0.5));
+        assert!(world.passage_clear((0.5, 64.0, 0.5), (0.5, 70.0, 0.5)));
+        assert!(!world.passage_clear((0.5, 64.0, 0.5), (0.5, 50.0, 0.5)));
+        assert!(world.placement_hits_body(0.5, 64.0, 0.5, BlockCoord::new(0, 64, 0)));
+        assert!(world.placement_hits_body(0.5, 64.0, 0.5, BlockCoord::new(0, 65, 0)));
+        assert!(!world.placement_hits_body(0.5, 64.0, 0.5, BlockCoord::new(1, 64, 0)));
+        assert!(!world.placement_hits_body(0.5, 64.0, 0.5, BlockCoord::new(0, 66, 0)));
+    }
+
+    #[test]
+    fn a_wall_blocks_the_segment_even_if_both_ends_are_clear() {
+        let mut world = WorldState::default();
+        assert!(world.set_block_state(BlockCoord::new(1, 64, 0), BLOCK_STATE_AIR + 1));
+        assert!(world.set_block_state(BlockCoord::new(1, 65, 0), BLOCK_STATE_AIR + 1));
+        assert!(!world.blocks_body(0.5, 64.0, 0.5));
+        assert!(!world.blocks_body(2.5, 64.0, 0.5));
+        assert!(!world.passage_clear((0.5, 64.0, 0.5), (2.5, 64.0, 0.5)));
+    }
+
+    #[test]
+    fn the_clock_steps_once_and_caps_a_long_pause() {
+        let mut world = WorldState::default();
+        let start = Instant::now();
+        assert!(world.step_drops(start).relative.is_empty());
+        revealed(&mut world, 7, 0.5, 200.0, 0.5, ItemStack::one(2));
+        let jumped = world.step_drops(start + Duration::from_secs(10));
+        assert!(jumped.relative.len() + jumped.absolute.len() <= 20);
+        let y = world.drops()[0].y;
+        assert!(y > 170.0, "y={y}");
+        let again = world.step_drops(start + Duration::from_secs(10));
+        assert!(again.relative.is_empty() && again.absolute.is_empty());
+        assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn a_drop_falls_onto_the_floor_then_rests() {
+        let mut world = WorldState::default();
+        let mut now = Instant::now();
+        world.step_drops(now);
+        revealed(&mut world, 8, 0.5, 70.0, 0.5, ItemStack::one(2));
+        let mut rested = false;
+        for _ in 0..40 {
+            now += Duration::from_millis(1_000);
+            let events = world.step_drops(now);
+            let y = world.drops()[0].y;
+            if (y - 64.0).abs() < 0.02 && events.relative.is_empty() && events.absolute.is_empty() {
+                rested = true;
+                break;
+            }
+        }
+        assert!(rested, "y={}", world.drops()[0].y);
+        now += Duration::from_millis(1_000);
+        let events = world.step_drops(now);
+        assert!(events.relative.is_empty() && events.absolute.is_empty());
+        assert!((world.drops()[0].y - 64.0).abs() < 0.02);
+        assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn pickup_waits_ten_ticks_and_matching_stacks_merge() {
+        let mut world = WorldState::default();
+        let mut now = Instant::now();
+        world.step_drops(now);
+        revealed(&mut world, 4, 0.5, 64.0, 0.5, ItemStack::one(2));
+        revealed(&mut world, 5, 0.5, 64.0, 0.5, ItemStack::one(2));
+        revealed(&mut world, 6, 0.5, 64.0, 0.5, ItemStack::one(3));
+        assert!(world.drops_near(0.5, 64.0, 0.5).is_empty());
+        now += Duration::from_millis(50);
+        let events = world.step_drops(now);
+        assert_eq!(world.drops().len(), 2);
+        assert!(events.removed.contains(&5));
+        assert_eq!(
+            world
+                .drops()
+                .iter()
+                .find(|drop| drop.entity_id == 4)
+                .unwrap()
+                .stack
+                .count,
+            2
+        );
+        for _ in 0..8 {
+            now += Duration::from_millis(50);
+            world.step_drops(now);
+        }
+        assert!(world.drops_near(0.5, 64.0, 0.5).is_empty());
+        now += Duration::from_millis(50);
+        world.step_drops(now);
+        let near = world.drops_near(0.5, 64.0, 0.5);
+        assert_eq!(near.len(), 2);
+    }
+
+    #[test]
+    fn a_full_stack_does_not_absorb_another() {
+        let mut world = WorldState::default();
+        let mut now = Instant::now();
+        world.step_drops(now);
+        let mut full = ItemStack::one(2);
+        full.count = 64;
+        revealed(&mut world, 1, 2.5, 80.0, 2.5, full);
+        revealed(&mut world, 2, 2.5, 80.0, 2.5, ItemStack::one(2));
+        now += Duration::from_millis(50);
+        world.step_drops(now);
+        assert_eq!(world.drops().len(), 2);
+    }
+
+    #[test]
+    fn priming_puts_the_body_at_the_centre_of_the_block() {
+        let mut world = WorldState::default();
+        world.prime(3, BlockCoord::new(2, 64, -1), 80);
+        assert_eq!(world.primed().len(), 1);
+        let primed = world.primed()[0];
+        assert_eq!(primed.entity_id, 3);
+        assert_eq!(primed.fuse, 80);
+        assert_eq!(
+            primed.body,
+            PrimedBody {
+                x: 2.5,
+                y: 64.0,
+                z: -0.5,
+                vx: 0.0,
+                vy: 0.0,
+                vz: 0.0,
+                on_ground: false,
+            }
+        );
+    }
+
+    #[test]
+    fn the_fuse_is_counted_down_by_the_caller() {
+        let mut world = WorldState::default();
+        world.prime(1, BlockCoord::new(0, 64, 0), 2);
+        world.prime(2, BlockCoord::new(5, 64, 5), 1);
+        for primed in world.primed_mut().iter_mut() {
+            primed.fuse -= 1;
+        }
+        assert_eq!(world.primed()[0].fuse, 1);
+        assert_eq!(world.primed()[1].fuse, 0);
+    }
+
+    #[test]
+    fn drops_despawn_after_five_minutes() {
+        let mut world = WorldState::default();
+        let mut now = Instant::now();
+        world.step_drops(now);
+        revealed(&mut world, 9, 0.5, 64.0, 0.5, ItemStack::one(2));
+        for _ in 0..300 {
+            now += Duration::from_millis(1_000);
+            world.step_drops(now);
+        }
+        assert!(world.drops().is_empty());
+    }
+
+    fn sand() -> i32 {
+        crate::domain::falling_states::FALLING_STATES[0]
+    }
+
+    #[test]
+    fn a_falling_block_with_air_below_starts_and_one_on_stone_does_not() {
+        let mut world = WorldState::default();
+        world.set_block_state(BlockCoord::new(0, 70, 0), sand());
+        let started = world.check_falling(7, BlockCoord::new(0, 70, 0));
+        assert_eq!(started, Some((7, sand(), 0.5, 70.0, 0.5)));
+        assert_eq!(world.block_state(BlockCoord::new(0, 70, 0)), BLOCK_STATE_AIR);
+        assert_eq!(world.falling().len(), 1);
+        // Apoyada en la piedra del suelo no cae.
+        world.set_block_state(BlockCoord::new(1, 64, 0), sand());
+        assert_eq!(world.check_falling(8, BlockCoord::new(1, 64, 0)), None);
+        assert_eq!(world.block_state(BlockCoord::new(1, 64, 0)), sand());
+        assert_eq!(world.falling().len(), 1);
+    }
+
+    #[test]
+    fn a_falling_block_falls_and_lands_placing_itself() {
+        let mut world = WorldState::default();
+        world.set_block_state(BlockCoord::new(2, 70, 2), sand());
+        world
+            .check_falling(9, BlockCoord::new(2, 70, 2))
+            .expect("empieza a caer");
+        let mut landed = None;
+        for _ in 0..40 {
+            let events = world.step_falling(1);
+            if let Some(placed) = events.placed.first() {
+                landed = Some((*placed, events.removed.clone()));
+                break;
+            }
+        }
+        let ((cell, state), removed) = landed.expect("aterriza");
+        assert_eq!(cell, BlockCoord::new(2, 64, 2));
+        assert_eq!(state, sand());
+        assert_eq!(world.block_state(cell), sand());
+        assert!(removed.contains(&9));
+        assert!(world.falling().is_empty());
+    }
+
+    #[test]
+    fn a_falling_block_that_lands_on_a_filled_cell_drops_an_item() {
+        let mut world = WorldState::default();
+        world.set_block_state(BlockCoord::new(4, 70, 4), sand());
+        world
+            .check_falling(12, BlockCoord::new(4, 70, 4))
+            .expect("empieza a caer");
+        // Se rellena la casilla de destino y la de debajo: no cabe, así que suelta
+        // el objeto de arena en vez de colocarse.
+        world.set_block_state(BlockCoord::new(4, 70, 4), BLOCK_STATE_AIR + 1);
+        world.set_block_state(BlockCoord::new(4, 69, 4), BLOCK_STATE_AIR + 1);
+        let events = world.step_falling(1);
+        assert!(events.removed.contains(&12));
+        assert!(events.placed.is_empty());
+        assert_eq!(
+            world.block_state(BlockCoord::new(4, 70, 4)),
+            BLOCK_STATE_AIR + 1
+        );
+        assert!(world.falling().is_empty());
+        world.reveal_drop(12);
+        let drops = world.drops();
+        assert_eq!(drops.len(), 1);
+        assert_eq!(drops[0].stack, ItemStack::one(88));
+    }
+}

@@ -78,6 +78,7 @@ pub fn add_entity_packet(entity_id: i32, position: BlockCoord) -> ClientboundPac
         x: f64::from(position.x) + 0.5,
         y: f64::from(position.y),
         z: f64::from(position.z) + 0.5,
+        data: 0,
     }
 }
 

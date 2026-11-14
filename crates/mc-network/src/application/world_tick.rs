@@ -6,7 +6,10 @@ use crate::domain::light;
 use crate::domain::redstone;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
-use crate::domain::{BlockCoord, ClientboundPacket, DropEvents, WorldState};
+use crate::domain::{
+    falling_entity_uuid, BlockCoord, ClientboundPacket, DropEvents, WorldState,
+    FALLING_ENTITY_TYPE,
+};
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
 
 /// Avanza un tic los TNT encendidos: caen y se mueven, y los que acaban su mecha
@@ -144,6 +147,101 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             encoder,
             &tnt::add_entity_packet(entity_id, position),
         );
+    }
+}
+
+/// Avanza un tic los bloques que caen (arena, grava, yunque...) y anuncia lo que
+/// hicieron: los que empiezan, los que se mueven, los que aterrizan colocándose y
+/// los que se retiran. Después revisa las casillas encadenadas por si cae otra.
+pub fn tick_falling<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let events = {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.step_falling(1)
+    };
+    for (entity_id, state, x, y, z) in &events.added {
+        send(
+            broadcaster,
+            encoder,
+            &falling_add_packet(*entity_id, *state, *x, *y, *z),
+        );
+    }
+    if !events.moved.is_empty() {
+        let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        for (entity_id, y) in &events.moved {
+            if let Some(block) = guard
+                .falling()
+                .iter()
+                .find(|block| block.entity_id == *entity_id)
+            {
+                send(
+                    broadcaster,
+                    encoder,
+                    &ClientboundPacket::SyncEntityPosition {
+                        entity_id: *entity_id,
+                        x: block.body.x,
+                        y: *y,
+                        z: block.body.z,
+                        yaw: 0.0,
+                        pitch: 0.0,
+                        on_ground: false,
+                    },
+                );
+            }
+        }
+    }
+    if !events.removed.is_empty() {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.removed.clone(),
+            },
+        );
+    }
+    for (position, state) in &events.placed {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate {
+                position: *position,
+                state: *state,
+            },
+        );
+    }
+    let mut chained = Vec::new();
+    if !events.pending.is_empty() {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        for cell in &events.pending {
+            let entity_id = players.allocate_entity_id();
+            if let Some(added) = guard.check_falling(entity_id, *cell) {
+                chained.push(added);
+            }
+        }
+    }
+    for (entity_id, state, x, y, z) in chained {
+        send(
+            broadcaster,
+            encoder,
+            &falling_add_packet(entity_id, state, x, y, z),
+        );
+    }
+}
+
+/// Paquete que muestra un bloque que cae: el estado del bloque viaja en `data`.
+fn falling_add_packet(entity_id: i32, state: i32, x: f64, y: f64, z: f64) -> ClientboundPacket {
+    ClientboundPacket::AddEntity {
+        entity_id,
+        uuid: falling_entity_uuid(entity_id),
+        entity_type: FALLING_ENTITY_TYPE,
+        x,
+        y,
+        z,
+        data: state,
     }
 }
 
