@@ -9,6 +9,21 @@ pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
 pub const SAFE_FALL_DISTANCE: f32 = 3.0;
 pub const VOID_DAMAGE_PER_TICK: f32 = 4.0;
+/// Reserva de aire, en tics. 300 son 15 segundos.
+pub const MAX_AIR: i32 = 300;
+/// Aire que se recupera cada tic con la cabeza fuera del agua.
+pub const AIR_REGEN: i32 = 4;
+/// Dos puntos de vida al agotar el aire, como el ahogo de vanilla.
+pub const DROWN_DAMAGE: f32 = 2.0;
+/// Cuatro puntos cada medio segundo dentro de la lava.
+pub const LAVA_DAMAGE: f32 = 4.0;
+/// Un punto por segundo mientras quedan tics de fuego.
+pub const FIRE_DAMAGE: f32 = 1.0;
+/// Hueco entre golpes de lava: 10 tics, el tramo en que vanilla deja pegar otra vez.
+pub const LAVA_INTERVAL: i32 = 10;
+pub const FIRE_INTERVAL: i32 = 20;
+/// Quince segundos ardiendo al entrar en lava.
+pub const LAVA_FIRE_TICKS: i32 = 15 * 20;
 /// Tiempo que se tarda en comer, como el uso de comida de vanilla.
 pub const EAT_DURATION: Duration = Duration::from_millis(1600);
 
@@ -117,6 +132,77 @@ pub fn step_fall(distance: f32, descended: f32, supported: bool) -> (f32, f32) {
 /// Por debajo del mundo, 64 bloques más abajo del mínimo, como el vacío de vanilla.
 pub fn in_void(y: f64) -> bool {
     y < f64::from(MIN_Y) - 64.0
+}
+
+/// Qué ha hecho daño este tic. Si coinciden, gana la lava, luego el ahogo y al final el fuego.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hazard {
+    Drown,
+    Lava,
+    Fire,
+}
+
+/// Aire y fuego del jugador. No se guardan: al entrar se empieza fresco.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Breath {
+    pub air: i32,
+    pub fire_ticks: i32,
+    pub lava_cooldown: i32,
+}
+
+impl Breath {
+    pub const FRESH: Self = Self {
+        air: MAX_AIR,
+        fire_ticks: 0,
+        lava_cooldown: 0,
+    };
+}
+
+/// Un tic con la cabeza en el agua, el cuerpo mojado o dentro de la lava.
+/// Devuelve el daño de ese tic y la causa que debe salir en el mensaje.
+pub fn step_breath(
+    breath: &mut Breath,
+    eyes_in_water: bool,
+    body_in_water: bool,
+    in_lava: bool,
+) -> Option<(f32, Hazard)> {
+    let mut damage = 0.0;
+    let mut cause = None;
+
+    if eyes_in_water {
+        breath.air -= 1;
+        if breath.air == -20 {
+            breath.air = 0;
+            damage += DROWN_DAMAGE;
+            cause = Some(Hazard::Drown);
+        }
+    } else if breath.air < MAX_AIR {
+        breath.air = (breath.air + AIR_REGEN).min(MAX_AIR);
+    }
+
+    if in_lava && breath.lava_cooldown == 0 {
+        breath.lava_cooldown = LAVA_INTERVAL;
+        breath.fire_ticks = LAVA_FIRE_TICKS;
+        damage += LAVA_DAMAGE;
+        cause = Some(Hazard::Lava);
+    }
+    if breath.lava_cooldown > 0 {
+        breath.lava_cooldown -= 1;
+    }
+
+    if body_in_water {
+        breath.fire_ticks = 0;
+    } else if breath.fire_ticks > 0 {
+        if breath.fire_ticks % FIRE_INTERVAL == 0 {
+            damage += FIRE_DAMAGE;
+            if cause.is_none() {
+                cause = Some(Hazard::Fire);
+            }
+        }
+        breath.fire_ticks -= 1;
+    }
+
+    cause.map(|cause| (damage, cause))
 }
 
 pub fn add_exhaustion(vitals: &mut Vitals, amount: f32, difficulty: i32) {
@@ -289,6 +375,55 @@ mod tests {
         assert!(!in_void(-128.0));
         assert!(in_void(-128.1));
         assert!(!in_void(64.0));
+    }
+
+    #[test]
+    fn air_lasts_fifteen_seconds_then_drowning_hits_every_second() {
+        let mut breath = Breath::FRESH;
+        for _ in 0..MAX_AIR {
+            assert_eq!(step_breath(&mut breath, true, true, false), None);
+        }
+        assert_eq!(breath.air, 0);
+        for _ in 0..19 {
+            assert_eq!(step_breath(&mut breath, true, true, false), None);
+        }
+        assert_eq!(
+            step_breath(&mut breath, true, true, false),
+            Some((DROWN_DAMAGE, Hazard::Drown))
+        );
+        assert_eq!(breath.air, 0);
+    }
+
+    #[test]
+    fn air_comes_back_four_points_a_tick_with_the_head_out() {
+        let mut breath = Breath::FRESH;
+        breath.air = 1;
+        assert_eq!(step_breath(&mut breath, false, true, false), None);
+        assert_eq!(breath.air, 5);
+        breath.air = MAX_AIR - 1;
+        step_breath(&mut breath, false, false, false);
+        assert_eq!(breath.air, MAX_AIR);
+    }
+
+    #[test]
+    fn lava_burns_for_fifteen_seconds_and_water_puts_it_out() {
+        let mut breath = Breath::FRESH;
+        assert_eq!(
+            step_breath(&mut breath, false, false, true),
+            Some((LAVA_DAMAGE + FIRE_DAMAGE, Hazard::Lava))
+        );
+        assert_eq!(breath.fire_ticks, LAVA_FIRE_TICKS - 1);
+        for _ in 0..9 {
+            let hit = step_breath(&mut breath, false, false, true);
+            assert!(hit.is_none() || hit == Some((FIRE_DAMAGE, Hazard::Fire)));
+        }
+        assert_eq!(
+            step_breath(&mut breath, false, false, true).map(|hit| hit.0),
+            Some(LAVA_DAMAGE + FIRE_DAMAGE)
+        );
+        step_breath(&mut breath, false, true, true);
+        assert_eq!(breath.fire_ticks, 0);
+        assert_eq!(step_breath(&mut breath, false, false, false), None);
     }
 
     #[test]

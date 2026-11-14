@@ -38,11 +38,14 @@ where
             self.fall_distance = 0.0;
             return Ok(());
         }
-        let supported = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .supports_body(to.0, to.1, to.2);
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        if world.body_in_water(to.0, to.1, to.2) || world.body_in_lava(to.0, to.1, to.2) {
+            drop(world);
+            self.fall_distance = 0.0;
+            return Ok(());
+        }
+        let supported = world.supports_body(to.0, to.1, to.2);
+        drop(world);
         let descended = (from.1 - to.1) as f32;
         let (distance, damage) = survival::step_fall(self.fall_distance, descended, supported);
         self.fall_distance = distance;
@@ -112,6 +115,7 @@ where
             } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
                 self.send_health()?;
             }
+            self.apply_hazards(ticks)?;
         }
         if ticks > 0 && !self.dead {
             self.apply_void(ticks)?;
@@ -137,6 +141,7 @@ where
         self.dead = true;
         self.using_item = None;
         self.vitals.health = 0.0;
+        self.breath.fire_ticks = 0;
         self.fall_distance = 0.0;
         self.send_health()?;
         self.broadcast_system(text)
@@ -180,5 +185,44 @@ where
             food,
             saturation,
         })
+    }
+
+    /// Ahogo con la cabeza bajo el agua y quemadura dentro de la lava.
+    /// El creativo no cuenta. El agua apaga el fuego y anula la caída.
+    fn apply_hazards(&mut self, ticks: i32) -> Result<(), SessionError> {
+        if self.dead {
+            return Ok(());
+        }
+        let Some((x, y, z)) = self.feet() else {
+            return Ok(());
+        };
+        let (eyes, wet, lava) = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                world.eyes_in_water(x, y, z),
+                world.body_in_water(x, y, z),
+                world.body_in_lava(x, y, z),
+            )
+        };
+        if wet || lava {
+            self.fall_distance = 0.0;
+        }
+        for _ in 0..ticks {
+            let Some((amount, hazard)) =
+                survival::step_breath(&mut self.breath, eyes, wet, lava)
+            else {
+                continue;
+            };
+            let message = match hazard {
+                Hazard::Drown => format!("{} se ahogó", self.player_name),
+                Hazard::Lava => format!("{} intentó nadar en lava", self.player_name),
+                Hazard::Fire => format!("{} se quemó", self.player_name),
+            };
+            self.apply_damage(amount, message)?;
+            if self.dead {
+                return Ok(());
+            }
+        }
+        Ok(())
     }
 }

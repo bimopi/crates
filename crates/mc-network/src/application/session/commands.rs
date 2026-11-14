@@ -83,6 +83,7 @@ where
                 if creative {
                     self.dead = false;
                     self.vitals = Vitals::FULL;
+                    self.breath = Breath::FRESH;
                 }
                 self.send(&ClientboundPacket::GameEvent {
                     event: 3,

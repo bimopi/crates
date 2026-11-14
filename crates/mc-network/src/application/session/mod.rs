@@ -21,7 +21,7 @@ use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::redstone;
-use crate::domain::survival::{self, Vitals};
+use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
 use crate::domain::{
     falling_entity_uuid, is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket,
@@ -134,6 +134,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     sent_on_ground: bool,
     sent_ready: bool,
     vitals: Vitals,
+    breath: Breath,
     vitals_at: Instant,
     last_player_save: Instant,
     fall_distance: f32,
@@ -207,6 +208,7 @@ where
             sent_on_ground: true,
             sent_ready: false,
             vitals: Vitals::FULL,
+            breath: Breath::FRESH,
             vitals_at: Instant::now(),
             last_player_save: Instant::now(),
             fall_distance: 0.0,
@@ -442,6 +444,7 @@ where
                 if action == 0 && self.dead {
                     self.dead = false;
                     self.vitals = Vitals::FULL;
+                    self.breath = Breath::FRESH;
                     self.fall_distance = 0.0;
                     self.send_health()?;
                     self.teleport(0.5, f64::from(terrain::spawn_height()), 0.5)?;

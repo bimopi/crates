@@ -26,6 +26,8 @@ const GROUND_FRICTION: f64 = 0.6;
 const POP_VELOCITY: f64 = 0.2;
 const PLAYER_HALF_WIDTH: f64 = 0.3;
 const PLAYER_HEIGHT: f64 = 1.8;
+/// Altura de los ojos sobre los pies, como el jugador de vanilla.
+const PLAYER_EYE_HEIGHT: f64 = 1.62;
 const ITEM_HALF_WIDTH: f64 = 0.125;
 const ITEM_HEIGHT: f64 = 0.25;
 /// Evita que apoyar los pies justo en la cara del bloque cuente como intersección.
@@ -621,5 +623,20 @@ mod tests {
             world.step_fluids();
         }
         assert_eq!(world.block_state(source.offset((0, 0, 1))), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn water_lets_the_body_through_and_covers_the_eyes_one_block_up() {
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::WATER);
+        assert!(!world.blocks_body(0.5, 80.0, 0.5));
+        assert!(world.body_in_water(0.5, 80.0, 0.5));
+        assert!(!world.eyes_in_water(0.5, 80.0, 0.5));
+        world.set_block_state(BlockCoord::new(0, 81, 0), fluid::WATER);
+        assert!(world.eyes_in_water(0.5, 80.0, 0.5));
+        world.set_block_state(BlockCoord::new(0, 81, 0), BLOCK_STATE_AIR);
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::LAVA);
+        assert!(world.body_in_lava(0.5, 80.0, 0.5));
+        assert!(!world.body_in_water(0.5, 80.0, 0.5));
     }
 }
