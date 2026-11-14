@@ -100,8 +100,15 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     let mut feed = 8;
     let mut falling = false;
     if is_fluid(above) && base(above) == fluid {
-        feed = 0;
         falling = true;
+        // Solo una fuente, o la columna que cae desde ella, reinicia el nivel.
+        // El agua que ya fluyó y luego baja conserva el nivel: si no, cada
+        // escalón vuelve a empezar un charco de siete bloques.
+        feed = if is_source(above) || (is_falling(above) && level(above) == 0) {
+            0
+        } else {
+            level(above)
+        };
     }
     for side in sides {
         if is_fluid(side) && base(side) == fluid {
@@ -141,8 +148,9 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
             return out;
         }
     } else if below == BLOCK_STATE_AIR {
-        // Cualquier nivel cae hacia abajo.
-        out.push((0, with_level(state, 0, true)));
+        // Cae con el nivel que ya tiene. Ponerlo a 0 haría que, al aterrizar,
+        // se derramara como si acabara de salir de una fuente.
+        out.push((0, with_level(state, level(state), true)));
         // Lo que cae en el aire no se derrama a los lados: solo al aterrizar
         // sobre algo. Si no, cada columna de agua generaría más columnas sin fin.
         return out;
@@ -207,8 +215,9 @@ mod tests {
     fn a_flowing_block_next_to_a_source_settles_to_level_one() {
         assert_eq!(settle(WATER + 3, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(WATER + 1));
         assert_eq!(settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]), Some(LAVA + 2));
-        // Con el mismo fluido encima, cae con nivel 0.
+        // Bajo una fuente cae con nivel 0. Bajo agua que ya fluye, conserva el nivel.
         assert_eq!(settle(WATER + 3, WATER, [0, 0, 0, 0]), Some(WATER + 8));
+        assert_eq!(settle(WATER + 3, WATER + 4, [0, 0, 0, 0]), Some(WATER + 8 + 4));
     }
 
     #[test]
@@ -224,6 +233,9 @@ mod tests {
         let in_air = spread(falling, BLOCK_STATE_AIR, [0, 0, 0, 0]);
         assert_eq!(in_air.len(), 1);
         assert_eq!(in_air[0].0, 0);
+        // El nivel 4 no se borra al bajar.
+        let kept = spread(WATER + 4, BLOCK_STATE_AIR, [0, 0, 0, 0]);
+        assert_eq!(kept, vec![(0, WATER + 8 + 4)]);
         let landed = spread(falling, 1, [0, 0, 0, 0]);
         assert_eq!(landed.len(), 4);
         assert!(landed.iter().all(|(index, _)| *index != 0));

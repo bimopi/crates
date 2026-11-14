@@ -581,6 +581,29 @@ mod tests {
     }
 
     #[test]
+    fn water_going_down_a_slope_does_not_flood_the_bottom() {
+        let mut world = WorldState::flat();
+        // Dieciséis peldaños hacia +x. La fuente está en el más alto.
+        for step in 0..16 {
+            let y = 90 - step;
+            for z in -8..=8 {
+                world.set_block_state(BlockCoord::new(step, y, z), BLOCK_STATE_STONE);
+            }
+        }
+        let source = BlockCoord::new(0, 91, 0);
+        world.set_block_state(source, fluid::WATER);
+        world.wake_fluid(source);
+        for _ in 0..400 {
+            world.step_fluids();
+        }
+        // El primer descenso sigue mojado, pero no reinicia un charco de radio 7
+        // ni llega al último peldaño.
+        assert!(fluid::is_water(world.block_state(BlockCoord::new(1, 90, 0))));
+        assert_eq!(world.block_state(BlockCoord::new(1, 90, 8)), BLOCK_STATE_AIR);
+        assert_eq!(world.block_state(BlockCoord::new(15, 76, 0)), BLOCK_STATE_AIR);
+    }
+
+    #[test]
     fn water_on_a_floor_never_flows_past_seven_blocks() {
         // Regresión: el agua no puede extenderse sin límite (antes llenaba el mundo).
         let mut world = WorldState::flat();

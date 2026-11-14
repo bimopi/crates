@@ -689,8 +689,17 @@ fn grow_cover(
         if roll % 11 == 0 && cane_spot(x, z, column) {
             let height = 2 + (roll % 2) as i32;
             for dy in 0..height {
-                if block_in_column(column, y + dy) == BLOCK_STATE_AIR {
-                    plant(index, y + dy, SUGAR_CANE, blocks, sky);
+                let cell_y = y + dy;
+                // Una hoja o un tronco ya puestos no se sustituyen. El pasto sí:
+                // la caña crece en la misma celda.
+                if blocks
+                    .get(&(index as u8, cell_y))
+                    .is_some_and(|state| !is_plant(*state))
+                {
+                    break;
+                }
+                if block_in_column(column, cell_y) == BLOCK_STATE_AIR {
+                    plant(index, cell_y, SUGAR_CANE, blocks, sky);
                 }
             }
         }

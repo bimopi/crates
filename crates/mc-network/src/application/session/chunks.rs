@@ -128,10 +128,13 @@ where
         let around: Vec<(i32, i32)> = (-1..=1)
             .flat_map(|dx| (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz)))
             .collect();
-        self.world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .prefill_light(&around);
+        {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            // Un chunk aún no cargado no tiene árboles en la caché. Si se calcula
+            // su luz antes de generarlo, esa luz se queda guardada sin las copas.
+            world.prepare_terrain(&around);
+            world.prefill_light(&around);
+        }
         for (x, z) in around {
             self.broadcast_light(x, z)?;
         }

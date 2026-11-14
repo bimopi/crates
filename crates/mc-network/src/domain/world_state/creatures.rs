@@ -32,6 +32,7 @@ impl WorldState {
             let distance = mobs::SPAWN_MIN_DISTANCE + self.random_unit() * span;
             let x = (px + angle.cos() * distance).floor() as i32;
             let z = (pz + angle.sin() * distance).floor() as i32;
+            self.prepare_terrain(&[(x.div_euclid(16), z.div_euclid(16))]);
             if let Some(y) = self.walkable_ground(x, z) {
                 let kind = MobKind::ALL[self.random_index(MobKind::ALL.len())];
                 let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, y, f64::from(z) + 0.5);
@@ -56,7 +57,8 @@ impl WorldState {
     /// apoyarse en el primer bloque sólido de debajo, como un spawn en vanilla.
     pub fn summon_mob(&mut self, kind: MobKind, position: BlockCoord, entity_id: i32) -> Mob {
         let mut y = position.y;
-        while y > MIN_Y && self.block_state(BlockCoord::new(position.x, y - 1, position.z)) == BLOCK_STATE_AIR {
+        // El pasto y el agua no sostienen: se baja hasta un bloque que sí frena.
+        while y > MIN_Y && !self.blocks_movement(BlockCoord::new(position.x, y - 1, position.z)) {
             y -= 1;
         }
         let mut mob = Mob::new(
@@ -120,7 +122,9 @@ impl WorldState {
         } else {
             (mob.x, mob.z)
         };
-        match self.walkable_ground(next_x.floor() as i32, next_z.floor() as i32) {
+        let (step_x, step_z) = (next_x.floor() as i32, next_z.floor() as i32);
+        self.prepare_terrain(&[(step_x.div_euclid(16), step_z.div_euclid(16))]);
+        match self.walkable_ground(step_x, step_z) {
             Some(next_y) if (next_y - mob.y).abs() <= 1.0 => {
                 if distance > 0.0 {
                     mob.yaw = (-dx).atan2(dz).to_degrees() as f32;

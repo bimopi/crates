@@ -398,8 +398,10 @@ pub fn block_in_column(column: Column, y: i32) -> i32 {
     if !(MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y) {
         return BLOCK_STATE_AIR;
     }
-    // El mundo plano de los tests: piedra hasta su altura y aire encima.
-    if !column.biome.submerged() && column.height <= FLOOR_TOP_Y {
+    // El mundo plano de los tests es llanura a la altura del mar. Una playa real
+    // a esa altura es arena: si el atajo cogiera todo lo que no está sumergido,
+    // el anillo que levanta el océano junto al spawn saldría de piedra.
+    if column.biome == Biome::Plains && column.height <= FLOOR_TOP_Y {
         return if y <= column.height {
             BLOCK_STATE_STONE
         } else {
@@ -844,6 +846,15 @@ mod tests {
         let flat = Column::new(FLOOR_TOP_Y, Biome::Plains);
         assert_eq!(block_in_column(flat, FLOOR_TOP_Y), BLOCK_STATE_STONE);
         assert_eq!(block_in_column(flat, FLOOR_TOP_Y + 1), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn a_beach_at_sea_level_is_sand() {
+        let beach = Column::new(SEA_LEVEL - 1, Biome::Beach);
+        assert_eq!(block_in_column(beach, SEA_LEVEL - 1), SAND);
+        assert_eq!(block_in_column(beach, SEA_LEVEL), BLOCK_STATE_AIR);
+        let snowy = Column::new(SEA_LEVEL, Biome::SnowyBeach);
+        assert_eq!(block_in_column(snowy, SEA_LEVEL), SAND);
     }
 
     #[test]

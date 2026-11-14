@@ -45,15 +45,18 @@ impl WorldState {
         state != BLOCK_STATE_AIR && !fluid::is_fluid(state) && !super::foliage::passes_through(state)
     }
 
-    /// Hay un bloque sólido justo bajo los pies. Pararse en y=64 cuenta; un salto, no.
+    /// Hay un bloque que se puede pisar justo bajo los pies. Pararse en y=64 cuenta;
+    /// un salto, no. Las hojas y el pasto no cuentan: el cuerpo los atraviesa, y si
+    /// contaran, una caída entre árboles se reiniciaría a media copa.
     pub fn supports_body(&self, x: f64, y: f64, z: f64) -> bool {
-        self.box_hits_solid(
+        self.box_hits(
             x - PLAYER_HALF_WIDTH + BOX_INSET,
             y - 0.05,
             z - PLAYER_HALF_WIDTH + BOX_INSET,
             x + PLAYER_HALF_WIDTH - BOX_INSET,
             y,
             z + PLAYER_HALF_WIDTH - BOX_INSET,
+            |position| self.blocks_movement(position),
         )
     }
 
@@ -92,20 +95,6 @@ impl WorldState {
 
     fn is_solid(&self, position: BlockCoord) -> bool {
         is_in_world(position.y) && self.block_state(position) != BLOCK_STATE_AIR
-    }
-
-    fn box_hits_solid(
-        &self,
-        min_x: f64,
-        min_y: f64,
-        min_z: f64,
-        max_x: f64,
-        max_y: f64,
-        max_z: f64,
-    ) -> bool {
-        self.box_hits(min_x, min_y, min_z, max_x, max_y, max_z, |position| {
-            self.is_solid(position)
-        })
     }
 
     fn box_hits(

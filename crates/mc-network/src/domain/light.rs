@@ -87,7 +87,9 @@ pub fn shaded_columns(
         for column in 0..256 {
             let x = chunk_x * 16 + (column % 16) as i32;
             let z = chunk_z * 16 + (column / 16) as i32;
-            let damp = super::foliage::opacity(state_at(BlockCoord::new(x, y, z)));
+            // La misma opacidad que el cálculo completo: el hielo deja pasar el cielo
+            // y el cactus no tapa. `foliage::opacity` trata ambos como opacos.
+            let damp = state_light(state_at(BlockCoord::new(x, y, z))).1;
             level[column] = level[column].saturating_sub(damp);
             lit[row + column] = level[column];
         }
@@ -405,6 +407,34 @@ mod tests {
         let light = light_of(&map);
         assert_eq!(block_at(&light, 4, 64, 4), 15);
         assert_eq!(block_at(&light, 5, 64, 4), 14);
+    }
+
+    #[test]
+    fn ice_does_not_black_out_the_water_under_it() {
+        const ICE: i32 = 8597;
+        const WATER: i32 = 89;
+        let mut tops = [55; 256];
+        tops[8 * 16 + 8] = 63;
+        let light = shaded_columns(0, 0, &tops, |position| {
+            if position.x == 8 && position.z == 8 {
+                if position.y == 63 {
+                    return ICE;
+                }
+                if (56..63).contains(&position.y) {
+                    return WATER;
+                }
+                if position.y <= 55 {
+                    return STONE;
+                }
+            }
+            if position.y <= 55 {
+                STONE
+            } else {
+                0
+            }
+        });
+        let under = sky_at(&light, 8, 62, 8);
+        assert!(under >= 10, "bajo el hielo quedó a oscuras: {under}");
     }
 
     #[test]

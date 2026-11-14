@@ -221,6 +221,14 @@ mod generation_tests {
     }
 
     #[test]
+    fn leaves_do_not_reset_a_fall() {
+        let mut world = WorldState::flat();
+        assert!(world.set_block_state(BlockCoord::new(0, 64, 0), 294));
+        assert!(!world.supports_body(0.5, 65.0, 0.5));
+        assert!(world.supports_body(0.5, 64.0, 0.5));
+    }
+
+    #[test]
     fn forests_grow_trees_and_grass_and_oceans_hold_water() {
         use super::super::foliage;
         use super::fluid;
