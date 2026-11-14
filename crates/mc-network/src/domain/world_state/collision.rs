@@ -26,12 +26,8 @@ impl WorldState {
 
     fn body_hits(&self, x: f64, y: f64, z: f64, hit: impl Fn(BlockCoord) -> bool) -> bool {
         self.box_hits(
-            x - PLAYER_HALF_WIDTH + BOX_INSET,
-            y + BOX_INSET,
-            z - PLAYER_HALF_WIDTH + BOX_INSET,
-            x + PLAYER_HALF_WIDTH - BOX_INSET,
-            y + PLAYER_HEIGHT - BOX_INSET,
-            z + PLAYER_HALF_WIDTH - BOX_INSET,
+            (x - PLAYER_HALF_WIDTH + BOX_INSET, y + BOX_INSET, z - PLAYER_HALF_WIDTH + BOX_INSET),
+            (x + PLAYER_HALF_WIDTH - BOX_INSET, y + PLAYER_HEIGHT - BOX_INSET, z + PLAYER_HALF_WIDTH - BOX_INSET),
             hit,
         )
     }
@@ -50,12 +46,8 @@ impl WorldState {
     /// contaran, una caída entre árboles se reiniciaría a media copa.
     pub fn supports_body(&self, x: f64, y: f64, z: f64) -> bool {
         self.box_hits(
-            x - PLAYER_HALF_WIDTH + BOX_INSET,
-            y - 0.05,
-            z - PLAYER_HALF_WIDTH + BOX_INSET,
-            x + PLAYER_HALF_WIDTH - BOX_INSET,
-            y,
-            z + PLAYER_HALF_WIDTH - BOX_INSET,
+            (x - PLAYER_HALF_WIDTH + BOX_INSET, y - 0.05, z - PLAYER_HALF_WIDTH + BOX_INSET),
+            (x + PLAYER_HALF_WIDTH - BOX_INSET, y, z + PLAYER_HALF_WIDTH - BOX_INSET),
             |position| self.blocks_movement(position),
         )
     }
@@ -97,16 +89,9 @@ impl WorldState {
         is_in_world(position.y) && self.block_state(position) != BLOCK_STATE_AIR
     }
 
-    fn box_hits(
-        &self,
-        min_x: f64,
-        min_y: f64,
-        min_z: f64,
-        max_x: f64,
-        max_y: f64,
-        max_z: f64,
-        hit: impl Fn(BlockCoord) -> bool,
-    ) -> bool {
+    fn box_hits(&self, min: (f64, f64, f64), max: (f64, f64, f64), hit: impl Fn(BlockCoord) -> bool) -> bool {
+        let (min_x, min_y, min_z) = min;
+        let (max_x, max_y, max_z) = max;
         if max_x <= min_x || max_y <= min_y || max_z <= min_z {
             return false;
         }

@@ -30,6 +30,14 @@ pub const OVERWORLD_DIMENSION_TYPE: &str = "minecraft:overworld";
 pub const BIOME_REGISTRY: &str = "minecraft:worldgen/biome";
 pub const PLAINS_BIOME: &str = "minecraft:plains";
 
+pub fn default_block_state(y: i32) -> i32 {
+    if (MIN_Y..=FLOOR_TOP_Y).contains(&y) {
+        BLOCK_STATE_STONE
+    } else {
+        BLOCK_STATE_AIR
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,13 +60,5 @@ mod tests {
         assert!(chunks.contains(&(1, -3)));
         assert!(chunks.contains(&(5, 1)));
         assert!(!chunks.contains(&(6, -1)));
-    }
-}
-
-pub fn default_block_state(y: i32) -> i32 {
-    if y >= MIN_Y && y <= FLOOR_TOP_Y {
-        BLOCK_STATE_STONE
-    } else {
-        BLOCK_STATE_AIR
     }
 }

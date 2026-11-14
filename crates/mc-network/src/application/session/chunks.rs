@@ -1,3 +1,6 @@
+/// Chunks que se calculan a la vez antes de mandarlos.
+const CHUNK_BATCH: usize = 32;
+
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
     T: Transport,
@@ -72,26 +75,26 @@ where
                     })
                     .collect();
                 world.prepare_terrain(&ring);
-                world.prefill_light(&entered);
             }
-            for (chunk_x, chunk_z) in entered {
-                let (biomes, block_states, light) = {
+            // Por lotes: cada lote se calcula en paralelo y se manda en orden. Así no se
+            // acumulan cientos de chunks en memoria a la vez.
+            for batch in entered.chunks(CHUNK_BATCH) {
+                let payloads = {
                     let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                    (
-                        world.chunk_biomes(chunk_x, chunk_z),
-                        world.chunk_block_states(chunk_x, chunk_z),
-                        world.light_for_chunk(chunk_x, chunk_z),
-                    )
+                    world.prefill_light(batch);
+                    world.chunk_payloads(batch)
                 };
-                let biomes = self.biome_ids(&biomes)?;
-                self.send(&ClientboundPacket::LevelChunkWithLight {
-                    x: chunk_x,
-                    z: chunk_z,
-                    biomes,
-                    block_states,
-                    light,
-                })?;
-                self.loaded_chunks.insert((chunk_x, chunk_z));
+                for (&(chunk_x, chunk_z), payload) in batch.iter().zip(payloads) {
+                    let biomes = self.biome_ids(&payload.biomes)?;
+                    self.send(&ClientboundPacket::LevelChunkWithLight {
+                        x: chunk_x,
+                        z: chunk_z,
+                        biomes,
+                        block_states: payload.block_states,
+                        light: payload.light,
+                    })?;
+                    self.loaded_chunks.insert((chunk_x, chunk_z));
+                }
             }
             self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
         }

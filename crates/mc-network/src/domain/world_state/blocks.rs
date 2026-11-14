@@ -1,3 +1,16 @@
+/// Lo que se manda de un chunk al cliente: biomas, bloques y luz.
+pub struct ChunkPayload {
+    pub biomes: [Biome; 16],
+    pub block_states: Vec<i32>,
+    pub light: ChunkLight,
+}
+/// Índice de un bloque dentro de `chunk_block_states`: sección, fila y columna. Como
+/// cada sección tiene 16 alturas de 256 celdas, el índice es la altura relativa por 256.
+fn chunk_local_index(position: BlockCoord) -> usize {
+    let local_y = (position.y - MIN_Y) as usize;
+    local_y * 256 + position.z.rem_euclid(16) as usize * 16 + position.x.rem_euclid(16) as usize
+}
+
 impl WorldState {
     pub fn block_state(&self, position: BlockCoord) -> i32 {
         self.overrides
@@ -69,18 +82,75 @@ impl WorldState {
     /// Luz de un chunk. Los chunks sin ediciones bajan la luz del cielo por la columna
     /// (las hojas la frenan); los editados, de la caché si sigue válida, o la calculan.
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
+        if self.chunk_needs_light(chunk_x, chunk_z) && !self.light_cache.contains_key(&(chunk_x, chunk_z)) {
+            let computed = self.light_readonly(chunk_x, chunk_z);
+            self.light_cache.insert((chunk_x, chunk_z), computed.clone());
+            return computed;
+        }
+        self.light_readonly(chunk_x, chunk_z)
+    }
+
+    /// Luz de un chunk sin cambiar la caché: la de los chunks sin cambios sale del terreno,
+    /// y la de los que tienen cambios, de la caché o del cálculo completo.
+    fn light_readonly(&self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
         if !self.chunk_needs_light(chunk_x, chunk_z) {
-            let sky_tops = self.chunk_columns(chunk_x, chunk_z).map(|column| column.sky_top);
-            return light::shaded_columns(chunk_x, chunk_z, &sky_tops, |position| self.block_state(position));
+            let states = self.chunk_block_states(chunk_x, chunk_z);
+            return self.shaded_light(chunk_x, chunk_z, &states);
         }
         if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
             return cached.clone();
         }
-        let computed = light::compute(chunk_x, chunk_z, |p| self.block_state(p));
-        self.light_cache.insert((chunk_x, chunk_z), computed.clone());
-        computed
+        light::compute(chunk_x, chunk_z, |p| self.block_state(p))
     }
 
+    /// Luz de un chunk sin ediciones a partir de sus bloques ya calculados.
+    fn shaded_light(&self, chunk_x: i32, chunk_z: i32, states: &[i32]) -> ChunkLight {
+        let sky_tops = self.chunk_columns(chunk_x, chunk_z).map(|column| column.sky_top);
+        light::shaded_columns(chunk_x, chunk_z, &sky_tops, |position| {
+            states[chunk_local_index(position)]
+        })
+    }
+
+    /// Bioma, bloques y luz de varios chunks, calculados en paralelo y sin tocar la caché.    /// Los chunks con cambios deben tener su luz ya en la caché (`prefill_light`).
+    pub fn chunk_payloads(&self, chunks: &[(i32, i32)]) -> Vec<ChunkPayload> {
+        if chunks.is_empty() {
+            return Vec::new();
+        }
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .min(chunks.len());
+        let per_thread = chunks.len().div_ceil(threads);
+        std::thread::scope(|scope| {
+            let handles: Vec<_> = chunks
+                .chunks(per_thread)
+                .map(|part| {
+                    scope.spawn(move || {
+                        part.iter()
+                            .map(|&(chunk_x, chunk_z)| {
+                                // Los bloques se calculan una vez: el paquete y la luz los usan.
+                                let block_states = self.chunk_block_states(chunk_x, chunk_z);
+                                let light = if self.chunk_needs_light(chunk_x, chunk_z) {
+                                    self.light_readonly(chunk_x, chunk_z)
+                                } else {
+                                    self.shaded_light(chunk_x, chunk_z, &block_states)
+                                };
+                                ChunkPayload {
+                                    biomes: self.chunk_biomes(chunk_x, chunk_z),
+                                    block_states,
+                                    light,
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        })
+    }
     /// Calcula en paralelo la luz de los chunks editados que aún no están en la caché.
     /// Así una entrada que ve muchos chunks cambiados reparte el trabajo entre los núcleos.
     pub fn prefill_light(&mut self, chunks: &[(i32, i32)]) {

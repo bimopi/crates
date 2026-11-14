@@ -102,6 +102,8 @@ const FLOWERS: [i32; 12] = [
 
 /// Radio, en bloques, que una copa puede invadir el chunk vecino.
 const MARGIN: i32 = 10;
+/// Radio de suelo que tiene que ser del mismo bioma y casi plano bajo un árbol.
+const GROUND_RADIUS: i32 = 3;
 /// Sin troncos junto al origen: el jugador no aparece dentro de un árbol.
 const CLEARING: i64 = 12 * 12;
 
@@ -223,40 +225,50 @@ enum Shape {
     IceSpike,
 }
 
-/// Decoración de un chunk: bloques sueltos (índice local z·16+x, y) y la altura
-/// máxima de cada columna, para no tratar el bosque como cielo abierto.
+/// Lo que se decora de un chunk: los bloques sueltos, la altura de la copa de cada columna
+/// y de dónde salen las columnas del terreno (las del lote ya calculadas, o al vuelo).
+struct Canvas<'a> {
+    chunk_x: i32,
+    chunk_z: i32,
+    columns: &'a dyn Fn(i32, i32) -> Column,
+    blocks: HashMap<(u8, i32), i32>,
+    sky: [i32; 256],
+}
+
+/// Decoración de un chunk: bloques sueltos (índice local z·16+x, y) y la altura máxima
+/// de cada columna, para no tratar el bosque como cielo abierto.
 pub fn decorate(
     chunk_x: i32,
     chunk_z: i32,
     columns: &[Column; 256],
+    column_at: &dyn Fn(i32, i32) -> Column,
 ) -> (HashMap<(u8, i32), i32>, [i32; 256]) {
-    let mut blocks: HashMap<(u8, i32), i32> = HashMap::new();
-    let mut sky = columns.map(|column| column.sky_top);
-    grow_features(chunk_x, chunk_z, &mut blocks, &mut sky);
-    grow_cover(chunk_x, chunk_z, columns, &mut blocks, &mut sky);
-    (blocks, sky)
+    let mut canvas = Canvas {
+        chunk_x,
+        chunk_z,
+        columns: column_at,
+        blocks: HashMap::new(),
+        sky: columns.map(|column| column.sky_top),
+    };
+    grow_features(&mut canvas);
+    grow_cover(&mut canvas, columns);
+    (canvas.blocks, canvas.sky)
 }
-
-fn grow_features(
-    chunk_x: i32,
-    chunk_z: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
-) {
-    let min_x = chunk_x * 16 - MARGIN;
-    let max_x = chunk_x * 16 + 16 + MARGIN;
-    let min_z = chunk_z * 16 - MARGIN;
-    let max_z = chunk_z * 16 + 16 + MARGIN;
+fn grow_features(canvas: &mut Canvas) {
+    let min_x = canvas.chunk_x * 16 - MARGIN;
+    let max_x = canvas.chunk_x * 16 + 16 + MARGIN;
+    let min_z = canvas.chunk_z * 16 - MARGIN;
+    let max_z = canvas.chunk_z * 16 + 16 + MARGIN;
     for x in min_x..max_x {
         for z in min_z..max_z {
             if clearing(x, z) {
                 continue;
             }
-            let column = terrain::column(x, z);
+            let column = (canvas.columns)(x, z);
             let roll = terrain::mix(x, z, 40);
             for feature in features(column.biome).into_iter().flatten() {
-                if is_origin(x, z, feature.spacing, feature.salt) {
-                    stamp(chunk_x, chunk_z, x, z, column, feature.shape, roll, blocks, sky);
+                if is_origin(x, z, feature.spacing, feature.salt) && grounded(canvas, x, z, column) {
+                    stamp(canvas, x, z, column, feature.shape, roll);
                 }
             }
         }
@@ -316,6 +328,20 @@ fn features(biome: Biome) -> [Option<Feature>; 2] {
     }
 }
 
+/// Un árbol solo nace si su copa cae sobre el mismo bioma y a la misma altura, sin agua
+/// encima. Si no, sale flotando, enterrado o copiado en el bioma de al lado.
+fn grounded(canvas: &Canvas, x: i32, z: i32, column: Column) -> bool {
+    if column.sky_top != column.height {
+        return false;
+    }
+    (-GROUND_RADIUS..=GROUND_RADIUS).all(|dx| {
+        (-GROUND_RADIUS..=GROUND_RADIUS).all(|dz| {
+            let near = (canvas.columns)(x + dx, z + dz);
+            near.biome == column.biome && (near.height - column.height).abs() <= 1
+        })
+    })
+}
+
 fn is_origin(x: i32, z: i32, spacing: i32, salt: u64) -> bool {
     if spacing <= 1 {
         return false;
@@ -333,77 +359,71 @@ fn clearing(x: i32, z: i32) -> bool {
 }
 
 fn stamp(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     column: Column,
     shape: Shape,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let floor = column.height;
     match shape {
         Shape::Blob { log, leaves, min, extra } => {
             let height = min + (roll % (extra as u64 + 1)) as i32;
-            trunk(chunk_x, chunk_z, x, z, floor, height, log, blocks, sky);
-            blob(chunk_x, chunk_z, x, z, floor + height, 2, leaves, blocks, sky);
+            trunk(canvas, x, z, floor, height, log);
+            blob(canvas, x, z, floor + height, 2, leaves);
         }
         Shape::Cone { log, leaves, min, extra } => {
             let height = min + (roll % (extra as u64 + 1)) as i32;
-            trunk(chunk_x, chunk_z, x, z, floor, height, log, blocks, sky);
-            cone(chunk_x, chunk_z, x, z, floor, height, leaves, blocks, sky);
+            trunk(canvas, x, z, floor, height, log);
+            cone(canvas, x, z, floor, height, leaves);
         }
-        Shape::Acacia => acacia(chunk_x, chunk_z, x, z, floor, roll, blocks, sky),
+        Shape::Acacia => acacia(canvas, x, z, floor, roll),
         Shape::Jungle => {
             let height = 9 + (roll % 5) as i32;
-            trunk(chunk_x, chunk_z, x, z, floor, height, JUNGLE_LOG, blocks, sky);
-            canopy(chunk_x, chunk_z, x, z, floor + height, 3, 3, JUNGLE_LEAVES, blocks, sky);
+            trunk(canvas, x, z, floor, height, JUNGLE_LOG);
+            canopy(canvas, x, z, floor + height, 3, 3, JUNGLE_LEAVES);
         }
-        Shape::DarkOak => dark_oak(chunk_x, chunk_z, x, z, floor, blocks, sky),
-        Shape::Mangrove => mangrove(chunk_x, chunk_z, x, z, floor, roll, blocks, sky),
+        Shape::DarkOak => dark_oak(canvas, x, z, floor),
+        Shape::Mangrove => mangrove(canvas, x, z, floor, roll),
         Shape::Pale => {
             let height = 5 + (roll % 3) as i32;
-            trunk(chunk_x, chunk_z, x, z, floor, height, PALE_OAK_LOG, blocks, sky);
-            blob(chunk_x, chunk_z, x, z, floor + height, 2, PALE_OAK_LEAVES, blocks, sky);
+            trunk(canvas, x, z, floor, height, PALE_OAK_LOG);
+            blob(canvas, x, z, floor + height, 2, PALE_OAK_LEAVES);
         }
-        Shape::Mushroom { cap } => mushroom(chunk_x, chunk_z, x, z, floor, cap, roll, blocks, sky),
-        Shape::Cactus => cactus(chunk_x, chunk_z, x, z, column, roll, blocks, sky),
+        Shape::Mushroom { cap } => mushroom(canvas, x, z, floor, cap, roll),
+        Shape::Cactus => cactus(canvas, x, z, column, roll),
         Shape::Bamboo => {
             let height = 6 + (roll % 8) as i32;
-            trunk(chunk_x, chunk_z, x, z, floor, height, BAMBOO, blocks, sky);
+            trunk(canvas, x, z, floor, height, BAMBOO);
         }
-        Shape::IceSpike => ice_spike(chunk_x, chunk_z, x, z, floor, roll, blocks, sky),
+        Shape::IceSpike => ice_spike(canvas, x, z, floor, roll),
     }
 }
 
 fn trunk(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     height: i32,
     state: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     for dy in 1..=height {
-        put(chunk_x, chunk_z, x, floor + dy, z, state, true, blocks, sky);
+        put(canvas, x, floor + dy, z, state, true);
     }
 }
 
 fn blob(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     top: i32,
     radius: i32,
     leaves: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     for dy in -2..=1 {
         let reach = if dy >= 1 { 1 } else { radius };
@@ -415,22 +435,20 @@ fn blob(
                 if dx.abs() + dz.abs() > reach + 1 {
                     continue;
                 }
-                put(chunk_x, chunk_z, x + dx, top + dy, z + dz, leaves, false, blocks, sky);
+                put(canvas, x + dx, top + dy, z + dz, leaves, false);
             }
         }
     }
 }
 
 fn cone(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     height: i32,
     leaves: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let mut radius: i32 = 0;
     for dy in (1..=height).rev() {
@@ -442,27 +460,25 @@ fn cone(
                 if dx.abs() + dz.abs() > radius + 1 {
                     continue;
                 }
-                put(chunk_x, chunk_z, x + dx, floor + dy, z + dz, leaves, false, blocks, sky);
+                put(canvas, x + dx, floor + dy, z + dz, leaves, false);
             }
         }
         if dy % 2 == 0 {
             radius = (radius + 1).min(3);
         }
     }
-    put(chunk_x, chunk_z, x, floor + height + 1, z, leaves, false, blocks, sky);
+    put(canvas, x, floor + height + 1, z, leaves, false);
 }
 
 fn canopy(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     top: i32,
     radius: i32,
     depth: i32,
     leaves: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     for dy in 0..depth {
         let reach = if dy == 0 { radius - 1 } else { radius };
@@ -474,242 +490,222 @@ fn canopy(
                 if dx * dx + dz * dz > reach * reach + 1 {
                     continue;
                 }
-                put(chunk_x, chunk_z, x + dx, top - dy, z + dz, leaves, false, blocks, sky);
+                put(canvas, x + dx, top - dy, z + dz, leaves, false);
             }
         }
     }
 }
 
 fn acacia(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let dx: i32 = if roll & 1 == 0 { 2 } else { -2 };
     let dz: i32 = if roll & 2 == 0 { 1 } else { -1 };
-    trunk(chunk_x, chunk_z, x, z, floor, 4, ACACIA_LOG, blocks, sky);
-    put(chunk_x, chunk_z, x + dx.signum(), floor + 4, z, ACACIA_LOG, true, blocks, sky);
-    put(chunk_x, chunk_z, x + dx, floor + 5, z + dz.signum(), ACACIA_LOG, true, blocks, sky);
-    canopy(chunk_x, chunk_z, x + dx, z + dz, floor + 6, 3, 2, ACACIA_LEAVES, blocks, sky);
+    trunk(canvas, x, z, floor, 4, ACACIA_LOG);
+    put(canvas, x + dx.signum(), floor + 4, z, ACACIA_LOG, true);
+    put(canvas, x + dx, floor + 5, z + dz.signum(), ACACIA_LOG, true);
+    canopy(canvas, x + dx, z + dz, floor + 6, 3, 2, ACACIA_LEAVES);
 }
 
 fn dark_oak(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     for dx in 0..2 {
         for dz in 0..2 {
-            trunk(chunk_x, chunk_z, x + dx, z + dz, floor, 6, DARK_OAK_LOG, blocks, sky);
+            trunk(canvas, x + dx, z + dz, floor, 6, DARK_OAK_LOG);
         }
     }
-    canopy(chunk_x, chunk_z, x, z, floor + 7, 3, 4, DARK_OAK_LEAVES, blocks, sky);
-    canopy(chunk_x, chunk_z, x + 1, z + 1, floor + 7, 3, 3, DARK_OAK_LEAVES, blocks, sky);
+    canopy(canvas, x, z, floor + 7, 3, 4, DARK_OAK_LEAVES);
+    canopy(canvas, x + 1, z + 1, floor + 7, 3, 3, DARK_OAK_LEAVES);
 }
 
 fn mangrove(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let height = 4 + (roll % 3) as i32;
-    trunk(chunk_x, chunk_z, x, z, floor, height, MANGROVE_LOG, blocks, sky);
+    trunk(canvas, x, z, floor, height, MANGROVE_LOG);
     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
-        put(chunk_x, chunk_z, x + dx, floor + 1, z + dz, MANGROVE_LOG, true, blocks, sky);
+        put(canvas, x + dx, floor + 1, z + dz, MANGROVE_LOG, true);
     }
-    blob(chunk_x, chunk_z, x, z, floor + height, 2, MANGROVE_LEAVES, blocks, sky);
+    blob(canvas, x, z, floor + height, 2, MANGROVE_LEAVES);
 }
 
 fn mushroom(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     cap: i32,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let height = 4 + (roll % 3) as i32;
-    trunk(chunk_x, chunk_z, x, z, floor, height, MUSHROOM_STEM, blocks, sky);
+    trunk(canvas, x, z, floor, height, MUSHROOM_STEM);
     for dx in -2i32..=2 {
         for dz in -2i32..=2 {
             if dx.abs() == 2 && dz.abs() == 2 {
                 continue;
             }
-            put(chunk_x, chunk_z, x + dx, floor + height, z + dz, cap, true, blocks, sky);
+            put(canvas, x + dx, floor + height, z + dz, cap, true);
             if dx.abs() <= 1 && dz.abs() <= 1 {
-                put(chunk_x, chunk_z, x + dx, floor + height + 1, z + dz, cap, true, blocks, sky);
+                put(canvas, x + dx, floor + height + 1, z + dz, cap, true);
             }
         }
     }
 }
 
 fn cactus(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     column: Column,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     if column.biome != Biome::Desert {
         return;
     }
     let height = 1 + (roll % 3) as i32;
-    trunk(chunk_x, chunk_z, x, z, column.height, height, CACTUS, blocks, sky);
-    if roll % 2 == 0 {
+    trunk(canvas, x, z, column.height, height, CACTUS);
+    if roll.is_multiple_of(2) {
         put(
-            chunk_x,
-            chunk_z,
+            canvas,
             x,
             column.height + height + 1,
             z,
             CACTUS_FLOWER,
             false,
-            blocks,
-            sky,
         );
     }
 }
 
 fn ice_spike(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     z: i32,
     floor: i32,
     roll: u64,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     let height = 8 + (roll % 10) as i32;
     for dy in 1..=height {
         let state = if dy > height - 3 { PACKED_ICE } else { BLUE_ICE };
-        put(chunk_x, chunk_z, x, floor + dy, z, state, true, blocks, sky);
+        put(canvas, x, floor + dy, z, state, true);
         if dy < height / 2 {
-            put(chunk_x, chunk_z, x + 1, floor + dy, z, PACKED_ICE, true, blocks, sky);
-            put(chunk_x, chunk_z, x, floor + dy, z + 1, PACKED_ICE, true, blocks, sky);
+            put(canvas, x + 1, floor + dy, z, PACKED_ICE, true);
+            put(canvas, x, floor + dy, z + 1, PACKED_ICE, true);
         }
     }
 }
 
 /// `solid` sustituye agua (raíces, tronco). Las hojas solo ocupan aire y no tapan un tronco.
 fn put(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     x: i32,
     y: i32,
     z: i32,
     state: i32,
     solid: bool,
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
     if !(MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y) {
         return;
     }
-    let lx = x - chunk_x * 16;
-    let lz = z - chunk_z * 16;
+    let lx = x - canvas.chunk_x * 16;
+    let lz = z - canvas.chunk_z * 16;
     if !(0..16).contains(&lx) || !(0..16).contains(&lz) {
         return;
     }
     let local = (lz * 16 + lx) as u8;
     let key = (local, y);
-    if blocks.contains_key(&key) && !solid {
+    if canvas.blocks.contains_key(&key) && !solid {
         return;
     }
-    let ground = block_in_column(terrain::column(x, z), y);
+    let ground = block_in_column((canvas.columns)(x, z), y);
     let free = ground == BLOCK_STATE_AIR || (solid && fluid::is_water(ground));
     if !free {
         return;
     }
-    if !solid && blocks.contains_key(&key) {
+    if !solid && canvas.blocks.contains_key(&key) {
         return;
     }
-    blocks.insert(key, state);
+    canvas.blocks.insert(key, state);
     let cell = local as usize;
-    if y > sky[cell] {
-        sky[cell] = y;
+    if y > canvas.sky[cell] {
+        canvas.sky[cell] = y;
     }
 }
 
 fn grow_cover(
-    chunk_x: i32,
-    chunk_z: i32,
+    canvas: &mut Canvas,
     columns: &[Column; 256],
-    blocks: &mut HashMap<(u8, i32), i32>,
-    sky: &mut [i32; 256],
+    
 ) {
-    for index in 0..256 {
-        let x = chunk_x * 16 + (index % 16) as i32;
-        let z = chunk_z * 16 + (index / 16) as i32;
-        let column = columns[index];
+    for (index, &column) in columns.iter().enumerate() {
+        let x = canvas.chunk_x * 16 + (index % 16) as i32;
+        let z = canvas.chunk_z * 16 + (index / 16) as i32;
         let y = column.height + 1;
-        if blocks.contains_key(&(index as u8, y)) {
+        if canvas.blocks.contains_key(&(index as u8, y)) {
             continue;
         }
         if block_in_column(column, y) != BLOCK_STATE_AIR {
             continue;
         }
         if column.biome.snowy() {
-            plant(index, y, SNOW_LAYER, blocks, sky);
+            plant(canvas, index, y, SNOW_LAYER);
             continue;
         }
         let roll = terrain::mix(x, z, 80);
         if let Some(state) = cover_plant(column.biome, roll) {
             if is_double(state) {
                 if block_in_column(column, y + 1) == BLOCK_STATE_AIR
-                    && !blocks.contains_key(&(index as u8, y + 1))
+                    && !canvas.blocks.contains_key(&(index as u8, y + 1))
                 {
-                    plant(index, y, state, blocks, sky);
-                    plant(index, y + 1, state - 1, blocks, sky);
+                    plant(canvas, index, y, state);
+                    plant(canvas, index, y + 1, state - 1);
                 }
             } else {
-                plant(index, y, state, blocks, sky);
+                plant(canvas, index, y, state);
             }
         }
-        if roll % 11 == 0 && cane_spot(x, z, column) {
+        if roll.is_multiple_of(11) && cane_spot(canvas, x, z, column) {
             let height = 2 + (roll % 2) as i32;
             for dy in 0..height {
                 let cell_y = y + dy;
                 // Una hoja o un tronco ya puestos no se sustituyen. El pasto sí:
                 // la caña crece en la misma celda.
-                if blocks
+                if canvas.blocks
                     .get(&(index as u8, cell_y))
                     .is_some_and(|state| !is_plant(*state))
                 {
                     break;
                 }
                 if block_in_column(column, cell_y) == BLOCK_STATE_AIR {
-                    plant(index, cell_y, SUGAR_CANE, blocks, sky);
+                    plant(canvas, index, cell_y, SUGAR_CANE);
                 }
             }
         }
     }
 }
 
-fn plant(index: usize, y: i32, state: i32, blocks: &mut HashMap<(u8, i32), i32>, sky: &mut [i32; 256]) {
-    blocks.insert((index as u8, y), state);
-    if y > sky[index] {
-        sky[index] = y;
+fn plant(canvas: &mut Canvas, index: usize, y: i32, state: i32) {
+    canvas.blocks.insert((index as u8, y), state);
+    if y > canvas.sky[index] {
+        canvas.sky[index] = y;
     }
 }
 
@@ -815,12 +811,12 @@ fn cover_plant(biome: Biome, roll: u64) -> Option<i32> {
     }
 }
 
-fn cane_spot(x: i32, z: i32, column: Column) -> bool {
+fn cane_spot(canvas: &Canvas, x: i32, z: i32, column: Column) -> bool {
     if column.height < SEA_LEVEL - 2 || column.biome.submerged() {
         return false;
     }
     [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dz)| {
-        let beside = terrain::column(x + dx, z + dz);
+        let beside = (canvas.columns)(x + dx, z + dz);
         beside.biome.submerged() && beside.height < SEA_LEVEL
     })
 }

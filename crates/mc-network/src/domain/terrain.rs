@@ -18,6 +18,8 @@ const SPAWN_RADIUS: i64 = 64;
 /// Hasta esta distancia el mar se levanta hacia la orilla para no abrir un acantilado.
 const SHELF_RADIUS: f64 = 220.0;
 const RELIEF_SCALE: f64 = 48.0;
+/// Escala del clima (temperatura y humedad): zonas de cientos de bloques, no parches.
+const CLIMATE_SCALE: f64 = 420.0;
 /// Bloques de tierra bajo la superficie antes de la piedra.
 const TOPSOIL_DEPTH: i32 = 3;
 
@@ -474,9 +476,9 @@ fn sample(x: i32, z: i32, scale: f64, salt: u64) -> f64 {
 
 fn pick_biome(x: i32, z: i32) -> Biome {
     let continental = sample(x, z, 280.0, 3);
-    let temperature = sample(x, z, 240.0, 4);
-    let humidity = sample(x, z, 240.0, 5);
-    let weird = sample(x, z, 170.0, 6);
+    let temperature = sample(x, z, CLIMATE_SCALE, 4);
+    let humidity = sample(x, z, CLIMATE_SCALE, 5);
+    let mountain = sample(x, z, MOUNTAIN_SCALE, 8);
     let river = sample(x, z, 130.0, 7).abs();
 
     if continental < -0.42 {
@@ -486,18 +488,24 @@ fn pick_biome(x: i32, z: i32) -> Biome {
         return ocean(temperature);
     }
     if continental < -0.06 {
-        return coast(temperature, weird);
+        return coast(temperature, sample(x, z, 170.0, 6));
     }
-    if river < 0.05 && weird < 0.62 && continental < 0.62 {
+    if river < 0.05 && continental < 0.62 {
         return if temperature < -0.35 {
             Biome::FrozenRiver
         } else {
             Biome::River
         };
     }
-    land(temperature, humidity, weird, continental)
+    if mountain > MOUNTAIN_FROM {
+        return if temperature < -0.1 {
+            Biome::SnowySlopes
+        } else {
+            Biome::StonyPeaks
+        };
+    }
+    land(temperature, humidity)
 }
-
 fn deep_ocean(temperature: f64) -> Biome {
     if temperature < -0.35 {
         Biome::DeepFrozenOcean
@@ -534,127 +542,49 @@ fn coast(temperature: f64, weird: f64) -> Biome {
     }
 }
 
-fn land(temperature: f64, humidity: f64, weird: f64, continental: f64) -> Biome {
-    if weird > 0.58 && continental > 0.12 {
-        if temperature < -0.15 {
-            return if weird > 0.78 {
-                Biome::JaggedPeaks
-            } else if humidity > 0.15 {
-                Biome::Grove
-            } else {
-                Biome::SnowySlopes
-            };
-        }
-        if temperature < 0.45 && humidity > 0.05 && weird < 0.74 {
-            return if humidity > 0.35 && temperature > 0.05 {
-                Biome::CherryGrove
-            } else if temperature > -0.05 {
-                Biome::Meadow
-            } else {
-                Biome::WindsweptHills
-            };
-        }
-        if temperature >= 0.45 && humidity < 0.2 {
-            return Biome::SavannaPlateau;
-        }
-        if weird > 0.74 && temperature > 0.05 {
-            return Biome::StonyPeaks;
-        }
+/// Bioma de tierra según clima y humedad, en zonas grandes y continuas: frío al norte
+/// (nieve y taiga), templado en medio (llanura y bosque, abedules en lo húmedo), y calor
+/// al sur (desierto, sabana y jungla). Las montañas se deciden antes, en `pick_biome`.
+fn land(temperature: f64, humidity: f64) -> Biome {
+    if temperature < -0.35 {
         return if humidity < 0.0 {
-            Biome::WindsweptGravellyHills
-        } else if temperature > 0.15 {
-            Biome::WindsweptSavanna
-        } else {
-            Biome::WindsweptForest
-        };
-    }
-
-    if temperature > 0.28 && humidity < -0.18 {
-        return if weird > 0.72 {
-            Biome::ErodedBadlands
-        } else if humidity > -0.38 && weird > 0.15 {
-            Biome::WoodedBadlands
-        } else if weird > 0.35 {
-            Biome::Badlands
-        } else {
-            Biome::Desert
-        };
-    }
-    if temperature > 0.42 && humidity < 0.15 {
-        return Biome::Desert;
-    }
-    if temperature > 0.32 && humidity < 0.55 {
-        return if weird > 0.35 {
-            Biome::WindsweptSavanna
-        } else {
-            Biome::Savanna
-        };
-    }
-    if temperature > 0.18 && humidity > 0.28 {
-        if humidity > 0.62 && continental < 0.18 {
-            return Biome::MangroveSwamp;
-        }
-        return if humidity > 0.7 {
-            Biome::BambooJungle
-        } else if humidity < 0.45 {
-            Biome::SparseJungle
-        } else {
-            Biome::Jungle
-        };
-    }
-    if temperature < -0.32 {
-        return if weird > 0.66 {
-            Biome::IceSpikes
-        } else {
             Biome::SnowyPlains
-        };
-    }
-    if temperature < -0.08 {
-        return if temperature < -0.22 {
+        } else if temperature < -0.55 {
             Biome::SnowyTaiga
-        } else if weird > 0.45 {
-            if humidity > 0.2 {
-                Biome::OldGrowthSpruceTaiga
-            } else {
-                Biome::OldGrowthPineTaiga
-            }
         } else {
             Biome::Taiga
         };
     }
-    if weird < -0.62 && humidity > 0.15 && temperature < 0.25 {
-        return Biome::MushroomFields;
+    if temperature < 0.3 {
+        return if humidity < 0.2 {
+            Biome::Plains
+        } else if humidity < 0.5 || temperature < -0.05 {
+            Biome::Forest
+        } else {
+            Biome::BirchForest
+        };
     }
-    if weird < -0.48 && humidity > 0.05 && temperature > -0.05 && temperature < 0.22 {
-        return Biome::PaleGarden;
+    if humidity < -0.2 {
+        return Biome::Desert;
     }
-    if humidity > 0.5 && temperature < 0.28 && continental < 0.22 {
-        return Biome::Swamp;
+    if humidity < 0.2 {
+        return Biome::Savanna;
     }
-    if humidity > 0.22 {
-        if weird < -0.25 {
-            return Biome::FlowerForest;
-        }
-        if weird > 0.32 && humidity > 0.4 {
-            return Biome::DarkForest;
-        }
-        if humidity > 0.38 && temperature > 0.05 {
-            return if weird > 0.05 {
-                Biome::OldGrowthBirchForest
-            } else {
-                Biome::BirchForest
-            };
-        }
-        return Biome::Forest;
+    if temperature > 0.5 && humidity > 0.45 {
+        return Biome::Jungle;
     }
-    if weird < -0.4 && temperature > -0.08 && temperature < 0.22 {
-        return Biome::SunflowerPlains;
-    }
-    Biome::Plains
+    Biome::Forest
 }
+
+/// Escala y altura de las montañas. Suben de forma continua desde su borde, sin escalón.
+const MOUNTAIN_SCALE: f64 = 400.0;
+const MOUNTAIN_FROM: f64 = 0.52;
+const MOUNTAIN_FULL: f64 = 0.85;
+const MOUNTAIN_HEIGHT: f64 = 30.0;
 
 fn raw_height(biome: Biome, x: i32, z: i32) -> i32 {
     let relief = (sample(x, z, RELIEF_SCALE, 2) + 1.0) * 0.5;
+    let uplift = smoothstep(MOUNTAIN_FROM, MOUNTAIN_FULL, sample(x, z, MOUNTAIN_SCALE, 8));
     let mut height = match biome {
         Biome::DeepOcean | Biome::DeepColdOcean | Biome::DeepLukewarmOcean | Biome::DeepFrozenOcean => {
             51 + (relief * 3.0) as i32
@@ -667,34 +597,34 @@ fn raw_height(biome: Biome, x: i32, z: i32) -> i32 {
         Biome::River | Biome::FrozenRiver => 58,
         Biome::Beach | Biome::SnowyBeach | Biome::StonyShore => BASE_HEIGHT + (relief * 2.0) as i32,
         Biome::Swamp | Biome::MangroveSwamp => 61 + (relief * 2.0) as i32,
-        Biome::JaggedPeaks | Biome::StonyPeaks => BASE_HEIGHT + 14 + (relief * 26.0) as i32,
-        Biome::WindsweptHills
-        | Biome::WindsweptForest
-        | Biome::WindsweptGravellyHills
-        | Biome::WindsweptSavanna
-        | Biome::SavannaPlateau
-        | Biome::Grove
-        | Biome::SnowySlopes
-        | Biome::Meadow
-        | Biome::CherryGrove => BASE_HEIGHT + (relief * 16.0) as i32,
-        Biome::Badlands | Biome::WoodedBadlands => BASE_HEIGHT + 2 + (relief * 10.0) as i32,
-        Biome::ErodedBadlands => BASE_HEIGHT + 4 + (relief * 8.0) as i32,
-        Biome::Desert => BASE_HEIGHT + (relief * 3.0) as i32,
-        Biome::IceSpikes | Biome::SnowyPlains | Biome::MushroomFields => {
-            BASE_HEIGHT + (relief * 4.0) as i32
+        _ => {
+            BASE_HEIGHT
+                + (relief * land_amplitude(biome)) as i32
+                + (uplift * MOUNTAIN_HEIGHT) as i32
         }
-        _ => BASE_HEIGHT + (relief * 6.0) as i32,
     };
-    if biome == Biome::ErodedBadlands {
-        let spike = sample(x, z, 12.0, 9);
-        if spike > 0.25 {
-            height += 8 + (spike * 16.0) as i32;
-        }
-    }
     if biome.deep() {
         height = height.min(56);
     }
     height.clamp(51, 150)
+}
+
+/// Cuánto ondula el terreno de cada bioma de tierra, en bloques.
+fn land_amplitude(biome: Biome) -> f64 {
+    match biome {
+        Biome::SnowyPlains => 2.0,
+        Biome::Plains | Biome::Desert => 3.0,
+        Biome::Savanna => 4.0,
+        Biome::Forest | Biome::BirchForest => 5.0,
+        Biome::SnowySlopes | Biome::StonyPeaks => 22.0,
+        _ => 6.0,
+    }
+}
+
+/// Interpolación suave de 0 a 1 entre `edge0` y `edge1`.
+fn smoothstep(edge0: f64, edge1: f64, value: f64) -> f64 {
+    let t = ((value - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// Acerca el fondo del mar a la orilla según nos acercamos a la llanura de aparición.
@@ -861,5 +791,23 @@ mod tests {
     fn the_spawn_point_is_above_the_ground() {
         assert!(spawn_height() > FLOOR_TOP_Y);
         assert_eq!(spawn_height(), column(0, 0).height + 1);
+    }
+    #[test]
+    #[ignore]
+    fn probe_biome_coherence() {
+        let mut changes = 0;
+        let mut worst_step = 0;
+        let mut previous = column(300, 500);
+        let mut biomes = std::collections::HashSet::new();
+        for x in 301..1300 {
+            let current = column(x, 500);
+            biomes.insert(current.biome);
+            if current.biome != previous.biome {
+                changes += 1;
+            }
+            worst_step = worst_step.max((current.height - previous.height).abs());
+            previous = current;
+        }
+        println!("PROBE biome_changes={changes} worst_height_step={worst_step} biomes={biomes:?}");
     }
 }

@@ -33,13 +33,29 @@ impl WorldState {
             .unwrap_or(1)
             .min(missing.len());
         let per_thread = missing.len().div_ceil(threads);
+        let min_chunk = (
+            missing.iter().map(|chunk| chunk.0).min().unwrap_or(0),
+            missing.iter().map(|chunk| chunk.1).min().unwrap_or(0),
+        );
+        let max_chunk = (
+            missing.iter().map(|chunk| chunk.0).max().unwrap_or(0),
+            missing.iter().map(|chunk| chunk.1).max().unwrap_or(0),
+        );
+        // Un lote disperso no comparte una zona enorme: cada chunk calcula la suya.
+        let wide = (max_chunk.0 - min_chunk.0).max(max_chunk.1 - min_chunk.1) > 48;
+        let shared = (!wide).then(|| ColumnGrid::build(min_chunk, max_chunk));
+        let shared = shared.as_ref();
         let computed: Vec<((i32, i32), ChunkTerrain)> = std::thread::scope(|scope| {
             let handles: Vec<_> = missing
                 .chunks(per_thread)
                 .map(|part| {
                     scope.spawn(move || {
                         part.iter()
-                            .map(|&chunk| (chunk, generate_terrain(chunk)))
+                            .map(|&chunk| {
+                                let own = wide.then(|| ColumnGrid::build(chunk, chunk));
+                                let grid = own.as_ref().or(shared).expect("zona de columnas");
+                                (chunk, generate_terrain(chunk, grid))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
@@ -130,14 +146,76 @@ fn cap_biome_palette(biomes: &mut [Biome; 16]) {
     }
 }
 
-fn generate_terrain((chunk_x, chunk_z): (i32, i32)) -> ChunkTerrain {
+/// Columnas de una zona rectangular, calculadas una vez para todo un lote de chunks.
+/// La decoración de cada chunk mira hasta un chunk más allá de sus bordes, así que la
+/// zona del lote incluye ese margen. Fuera de ella se calcula al vuelo.
+struct ColumnGrid {
+    min_x: i32,
+    min_z: i32,
+    width_z: i32,
+    width_x: i32,
+    columns: Vec<Column>,
+}
+
+impl ColumnGrid {
+    fn build(min_chunk: (i32, i32), max_chunk: (i32, i32)) -> Self {
+        let min_x = (min_chunk.0 - 1) * 16;
+        let min_z = (min_chunk.1 - 1) * 16;
+        let width_x = (max_chunk.0 - min_chunk.0 + 3) * 16;
+        let width_z = (max_chunk.1 - min_chunk.1 + 3) * 16;
+        let total = (width_x * width_z) as usize;
+        let threads = std::thread::available_parallelism()
+            .map(|count| count.get())
+            .unwrap_or(1)
+            .min(total);
+        let per_thread = total.div_ceil(threads);
+        let columns = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..threads)
+                .map(|part| {
+                    scope.spawn(move || {
+                        let start = part * per_thread;
+                        let end = (start + per_thread).min(total);
+                        (start..end)
+                            .map(|index| {
+                                let index = index as i32;
+                                terrain::column(min_x + index / width_z, min_z + index % width_z)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .flat_map(|handle| handle.join().unwrap_or_default())
+                .collect()
+        });
+        Self {
+            min_x,
+            min_z,
+            width_z,
+            width_x,
+            columns,
+        }
+    }
+
+    fn column(&self, x: i32, z: i32) -> Column {
+        let (dx, dz) = (x - self.min_x, z - self.min_z);
+        if (0..self.width_x).contains(&dx) && (0..self.width_z).contains(&dz) {
+            self.columns[(dx * self.width_z + dz) as usize]
+        } else {
+            terrain::column(x, z)
+        }
+    }
+}
+
+fn generate_terrain((chunk_x, chunk_z): (i32, i32), grid: &ColumnGrid) -> ChunkTerrain {
     let mut columns = Box::new(std::array::from_fn(|index| {
-        terrain::column(
+        grid.column(
             chunk_x * 16 + (index % 16) as i32,
             chunk_z * 16 + (index / 16) as i32,
         )
     }));
-    let (decor, sky) = super::foliage::decorate(chunk_x, chunk_z, &columns);
+    let (decor, sky) = super::foliage::decorate(chunk_x, chunk_z, &columns, &|x, z| grid.column(x, z));
     for (column, top) in columns.iter_mut().zip(sky) {
         column.sky_top = top;
     }
@@ -279,5 +357,27 @@ mod generation_tests {
             + z.rem_euclid(16) as usize * 16
             + x.rem_euclid(16) as usize;
         assert_eq!(states[index], world.block_state(BlockCoord::new(x, height, z)));
+    }
+    #[test]
+    #[ignore]
+    fn probe_join_costs() {
+        use std::time::Instant;
+        let chunks: Vec<(i32, i32)> = (-10..=10).flat_map(|x| (-10..=10).map(move |z| (x, z))).collect();
+        let mut world = WorldState::default();
+        let started = Instant::now();
+        world.prepare_terrain(&chunks);
+        let terrain_ms = started.elapsed().as_secs_f64() * 1e3;
+        let started = Instant::now();
+        let mut states = 0;
+        for &(x, z) in &chunks {
+            states += world.chunk_block_states(x, z).len();
+        }
+        let states_ms = started.elapsed().as_secs_f64() * 1e3;
+        let started = Instant::now();
+        for &(x, z) in &chunks {
+            let _ = world.light_for_chunk(x, z);
+        }
+        let light_ms = started.elapsed().as_secs_f64() * 1e3;
+        println!("PROBE_JOIN terreno_ms={terrain_ms:.0} bloques_ms={states_ms:.0} luz_ms={light_ms:.0} celdas={states}");
     }
 }
