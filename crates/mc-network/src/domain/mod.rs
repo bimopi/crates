@@ -29,6 +29,7 @@ pub mod survival;
 pub mod synchronized_registry;
 pub mod tnt;
 pub mod uuid;
+pub mod weather;
 pub mod world_state;
 
 pub use block_coord::BlockCoord;

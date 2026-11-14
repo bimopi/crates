@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use super::flat_world::{default_block_state, BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
 use super::tnt::PrimedBody;
-use super::{BlockCoord, ItemStack, Uuid};
+use super::{weather, BlockCoord, ItemStack, Uuid};
 
 const DROP_LIFETIME_TICKS: u32 = 6_000;
 const PICKUP_DELAY_TICKS: u32 = 10;
@@ -105,6 +105,8 @@ pub struct WorldState {
     difficulty: i32,
     /// Clima del mundo: 0 despejado, 1 lluvia, 2 tormenta.
     weather: i32,
+    /// Tics que le quedan al clima actual antes de cambiar solo.
+    weather_remaining: i32,
     drops: Vec<GroundDrop>,
     simulated_at: Option<Instant>,
     primed: Vec<PrimedTnt>,
@@ -117,7 +119,8 @@ impl Default for WorldState {
             dirty: false,
             time: 0,
             difficulty: 2,
-            weather: 0,
+            weather: weather::CLEAR,
+            weather_remaining: weather::duration(weather::CLEAR, 0),
             drops: Vec::new(),
             simulated_at: None,
             primed: Vec::new(),
@@ -161,12 +164,31 @@ impl WorldState {
         self.weather
     }
 
+    pub fn weather_remaining(&self) -> i32 {
+        self.weather_remaining
+    }
+
     pub fn set_weather(&mut self, weather: i32) {
         let weather = weather.clamp(0, 2);
+        self.weather_remaining = weather::duration(weather, self.time as u64);
         if self.weather != weather {
             self.weather = weather;
             self.dirty = true;
         }
+    }
+
+    /// Avanza un tic el temporizador del clima. Cuando se agota elige el siguiente
+    /// clima de la ronda y devuelve `Some`, marcando el mundo como sucio.
+    pub fn tick_weather(&mut self) -> Option<i32> {
+        self.weather_remaining -= 1;
+        if self.weather_remaining > 0 {
+            return None;
+        }
+        let next = weather::next(self.weather, self.time as u64);
+        self.weather = next;
+        self.weather_remaining = weather::duration(next, self.time as u64);
+        self.dirty = true;
+        Some(next)
     }
 
     /// Aplica los ajustes leídos del archivo sin marcar el mundo como sucio.
@@ -174,6 +196,7 @@ impl WorldState {
         self.time = time;
         self.difficulty = difficulty.clamp(0, 3);
         self.weather = weather.clamp(0, 2);
+        self.weather_remaining = weather::duration(self.weather, time as u64);
     }
 
     pub fn spawn_drop(&mut self, drop: GroundDrop) {
@@ -749,6 +772,22 @@ mod tests {
         assert!(world.take_dirty());
         world.advance_time(0);
         assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn the_weather_advances_when_its_timer_runs_out() {
+        let mut world = WorldState::default();
+        let before = world.weather();
+        let remaining = world.weather_remaining();
+        assert!(remaining > 0);
+        for _ in 0..remaining - 1 {
+            assert_eq!(world.tick_weather(), None);
+        }
+        assert!(!world.take_dirty());
+        let next = world.tick_weather().expect("el clima cambia al agotarse");
+        assert_ne!(next, before);
+        assert!(world.take_dirty());
+        assert!(world.weather_remaining() > 0);
     }
 
     #[test]

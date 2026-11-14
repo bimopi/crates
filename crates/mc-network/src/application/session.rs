@@ -32,6 +32,7 @@ use crate::ports::{
 
 use super::codec::packet::Decoded;
 use super::codec::{entity, error::CodecError, frame, packet};
+use crate::application::world_tick;
 
 const VANILLA_FEATURE: &str = "minecraft:vanilla";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
@@ -865,33 +866,14 @@ where
                 self.broadcast_system(text)
             }
             Command::Weather { rain, thunder } => {
+                let weather = if thunder { 2 } else if rain { 1 } else { 0 };
                 self.world
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .set_weather(if thunder { 2 } else if rain { 1 } else { 0 });
-                if rain {
-                    self.send(&ClientboundPacket::GameEvent {
-                        event: 1,
-                        param: 0.0,
-                    })?;
-                    self.send(&ClientboundPacket::GameEvent {
-                        event: 7,
-                        param: 1.0,
-                    })?;
-                } else {
-                    self.send(&ClientboundPacket::GameEvent {
-                        event: 2,
-                        param: 0.0,
-                    })?;
-                    self.send(&ClientboundPacket::GameEvent {
-                        event: 7,
-                        param: 0.0,
-                    })?;
+                    .set_weather(weather);
+                for packet in world_tick::weather_packets(weather) {
+                    self.broadcast_packet(&packet)?;
                 }
-                self.send(&ClientboundPacket::GameEvent {
-                    event: 8,
-                    param: if thunder { 1.0 } else { 0.0 },
-                })?;
                 self.broadcast_system(format!(
                     "Clima: {}",
                     if thunder {
@@ -1952,6 +1934,14 @@ where
             .unwrap_or_else(PoisonError::into_inner)
             .time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
+        let weather = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .weather();
+        for packet in world_tick::weather_packets(weather) {
+            self.send(&packet)?;
+        }
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
             Self::spawn_position(stored.as_ref());
         self.view_distance = self.wanted_view_distance();

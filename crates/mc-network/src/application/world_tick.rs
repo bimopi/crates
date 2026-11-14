@@ -4,6 +4,7 @@ use crate::application::codec::{frame, packet};
 use crate::domain::flat_world::BLOCK_STATE_AIR;
 use crate::domain::redstone;
 use crate::domain::tnt::{self, PrimedBody};
+use crate::domain::weather;
 use crate::domain::{BlockCoord, ClientboundPacket, DropEvents, WorldState};
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
 
@@ -208,6 +209,44 @@ pub fn tick_clock<B: Broadcaster, E: JsonEncoder>(
     }
 }
 
+/// Los tres eventos de juego que anuncian un clima: empezar o parar la lluvia,
+/// su nivel (1.0 si llueve) y el nivel de tormenta (1.0 solo con rayos).
+pub fn weather_packets(weather: i32) -> [ClientboundPacket; 3] {
+    let raining = weather != weather::CLEAR;
+    let storm = weather == weather::THUNDER;
+    [
+        ClientboundPacket::GameEvent {
+            event: if raining { 1 } else { 2 },
+            param: 0.0,
+        },
+        ClientboundPacket::GameEvent {
+            event: 7,
+            param: if raining { 1.0 } else { 0.0 },
+        },
+        ClientboundPacket::GameEvent {
+            event: 8,
+            param: if storm { 1.0 } else { 0.0 },
+        },
+    ]
+}
+
+/// Avanza el temporizador del clima un tic y, si cambia solo, lo anuncia a todos.
+pub fn tick_weather<B: Broadcaster, E: JsonEncoder>(
+    world: &Mutex<WorldState>,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let changed = {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.tick_weather()
+    };
+    if let Some(weather) = changed {
+        for packet in weather_packets(weather) {
+            send(broadcaster, encoder, &packet);
+        }
+    }
+}
+
 fn send<B: Broadcaster, E: JsonEncoder>(
     broadcaster: &B,
     encoder: &E,
@@ -215,5 +254,65 @@ fn send<B: Broadcaster, E: JsonEncoder>(
 ) {
     if let Ok(payload) = packet::encode_clientbound(packet_value, encoder) {
         broadcaster.broadcast(frame::encode(&payload));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_weather_packets_match_the_rain_and_thunder_levels() {
+        assert_eq!(
+            weather_packets(weather::CLEAR),
+            [
+                ClientboundPacket::GameEvent {
+                    event: 2,
+                    param: 0.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 7,
+                    param: 0.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 8,
+                    param: 0.0
+                },
+            ]
+        );
+        assert_eq!(
+            weather_packets(weather::RAIN),
+            [
+                ClientboundPacket::GameEvent {
+                    event: 1,
+                    param: 0.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 7,
+                    param: 1.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 8,
+                    param: 0.0
+                },
+            ]
+        );
+        assert_eq!(
+            weather_packets(weather::THUNDER),
+            [
+                ClientboundPacket::GameEvent {
+                    event: 1,
+                    param: 0.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 7,
+                    param: 1.0
+                },
+                ClientboundPacket::GameEvent {
+                    event: 8,
+                    param: 1.0
+                },
+            ]
+        );
     }
 }
