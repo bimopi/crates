@@ -1,10 +1,11 @@
-use crate::domain::PlayerSnapshot;
+use crate::domain::{ItemStack, PlayerSnapshot};
 
 pub trait PlayerRegistry {
     fn allocate_entity_id(&self) -> i32;
     fn register(&self, player: PlayerSnapshot);
     fn update_position(&self, entity_id: i32, x: f64, y: f64, z: f64);
     fn update_rotation(&self, entity_id: i32, yaw: f32, pitch: f32);
+    fn update_held(&self, entity_id: i32, held: ItemStack);
     fn snapshot(&self) -> Vec<PlayerSnapshot>;
     fn remove(&self, entity_id: i32) -> Option<PlayerSnapshot>;
 }

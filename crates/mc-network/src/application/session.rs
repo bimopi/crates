@@ -21,7 +21,7 @@ use crate::ports::transport::Received;
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource, StoredPosition, Transport};
 
 use super::codec::packet::Decoded;
-use super::codec::{error::CodecError, frame, packet};
+use super::codec::{entity, error::CodecError, frame, packet};
 
 const VANILLA_FEATURE: &str = "minecraft:vanilla";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
@@ -109,6 +109,13 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     subscription: Option<u64>,
     loaded_chunks: HashSet<(i32, i32)>,
     chunk_center: Option<(i32, i32)>,
+    sent_x: f64,
+    sent_y: f64,
+    sent_z: f64,
+    sent_yaw: f32,
+    sent_pitch: f32,
+    sent_on_ground: bool,
+    sent_ready: bool,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -164,6 +171,13 @@ where
             subscription: None,
             loaded_chunks: HashSet::new(),
             chunk_center: None,
+            sent_x: 0.0,
+            sent_y: 0.0,
+            sent_z: 0.0,
+            sent_yaw: 0.0,
+            sent_pitch: 0.0,
+            sent_on_ground: true,
+            sent_ready: false,
         }
     }
 
@@ -348,12 +362,13 @@ where
             ServerboundPacket::SetCarriedItem { slot } => {
                 if (0..HOTBAR_SIZE as i16).contains(&slot) {
                     self.selected_slot = slot as usize;
+                    self.sync_held()?;
                 }
                 Ok(true)
             }
             ServerboundPacket::SetCreativeSlot { slot, item } => {
-                if self.creative {
-                    self.apply_creative_slot(slot, item);
+                if self.creative && self.apply_creative_slot(slot, item) {
+                    self.sync_held()?;
                 }
                 Ok(true)
             }
@@ -373,7 +388,11 @@ where
                 self.send_abilities()?;
                 Ok(true)
             }
-            ServerboundPacket::MovePlayer { position, rotation } => {
+            ServerboundPacket::MovePlayer {
+                position,
+                rotation,
+                on_ground,
+            } => {
                 if let Some((x, y, z)) = position {
                     self.entities.update_position(self.entity_id, x, y, z);
                     self.ensure_chunks(x, z)?;
@@ -381,28 +400,7 @@ where
                 if let Some((yaw, pitch)) = rotation {
                     self.entities.update_rotation(self.entity_id, yaw, pitch);
                 }
-                if position.is_some() {
-                    if let Some(snapshot) = self
-                        .entities
-                        .snapshot()
-                        .into_iter()
-                        .find(|player| player.entity_id == self.entity_id)
-                    {
-                        let payload = packet::encode_clientbound(
-                            &ClientboundPacket::TeleportEntity {
-                                entity_id: snapshot.entity_id,
-                                x: snapshot.x,
-                                y: snapshot.y,
-                                z: snapshot.z,
-                                yaw: snapshot.yaw,
-                                pitch: snapshot.pitch,
-                            },
-                            self.encoder,
-                        )?;
-                        self.broadcaster
-                            .broadcast_except(self.subscription.unwrap_or(u64::MAX), frame::encode(&payload));
-                    }
-                }
+                self.broadcast_motion(position, rotation, on_ground)?;
                 Ok(true)
             }
         }
@@ -482,21 +480,22 @@ where
         })
     }
 
-    fn apply_creative_slot(&mut self, slot: i16, item: ItemStack) {
+    fn apply_creative_slot(&mut self, slot: i16, item: ItemStack) -> bool {
         let Ok(slot) = usize::try_from(slot) else {
-            return;
+            return false;
         };
         if !(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot) || item.count > 99 {
-            return;
+            return false;
         }
         let index = slot - HOTBAR_MENU_START;
         if item.is_empty() {
             self.hotbar[index] = ItemStack::empty();
             self.hotbar_state[index] = None;
-            return;
+        } else {
+            self.hotbar_state[index] = block_items::state_for_item(item.item_id);
+            self.hotbar[index] = item;
         }
-        self.hotbar_state[index] = block_items::state_for_item(item.item_id);
-        self.hotbar[index] = item;
+        index == self.selected_slot
     }
 
     fn select_block(&mut self, block: &block_palette::PaletteBlock) -> Result<(), SessionError> {
@@ -515,6 +514,7 @@ where
             self.hotbar_state[self.selected_slot] = Some(block.state);
             self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item: stack })?;
         }
+        self.sync_held()?;
         self.message_local(&format!("Ahora colocas: {}", block.name))
     }
 
@@ -600,6 +600,122 @@ where
         }
     }
 
+    fn sync_held(&mut self) -> Result<(), SessionError> {
+        let item = self.hotbar[self.selected_slot];
+        self.entities.update_held(self.entity_id, item);
+        if self.sent_ready {
+            self.broadcast_except(&ClientboundPacket::SetEquipment {
+                entity_id: self.entity_id,
+                item,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn broadcast_except(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(packet, self.encoder)?;
+        self.broadcaster
+            .broadcast_except(self.subscription.unwrap_or(u64::MAX), frame::encode(&payload));
+        Ok(())
+    }
+
+    fn broadcast_motion(&mut self, position: Option<(f64, f64, f64)>, rotation: Option<(f32, f32)>, on_ground: bool) -> Result<(), SessionError> {
+        if !self.sent_ready {
+            return Ok(());
+        }
+        let entity_id = self.entity_id;
+        let mut yaw = self.sent_yaw;
+        let mut pitch = self.sent_pitch;
+        let mut yaw_changed = false;
+        let mut rot_changed = false;
+        if let Some((next_yaw, next_pitch)) = rotation {
+            yaw_changed = entity::pack_degrees(next_yaw) != entity::pack_degrees(yaw);
+            rot_changed = yaw_changed || entity::pack_degrees(next_pitch) != entity::pack_degrees(pitch);
+            if rot_changed {
+                yaw = next_yaw;
+                pitch = next_pitch;
+            }
+        }
+        let ground_changed = on_ground != self.sent_on_ground;
+
+        if let Some((x, y, z)) = position {
+            match entity::try_linear_delta((self.sent_x, self.sent_y, self.sent_z), (x, y, z)) {
+                Some((0, 0, 0)) => {
+                    if rot_changed || ground_changed {
+                        self.send_look(entity_id, yaw, pitch, on_ground, yaw_changed)?;
+                    }
+                }
+                Some(delta) => {
+                    if rot_changed {
+                        self.broadcast_except(&ClientboundPacket::MoveEntityPosRot {
+                            entity_id,
+                            delta,
+                            yaw,
+                            pitch,
+                            on_ground,
+                        })?;
+                        if yaw_changed {
+                            self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
+                        }
+                    } else {
+                        self.broadcast_except(&ClientboundPacket::MoveEntityPos {
+                            entity_id,
+                            delta,
+                            on_ground,
+                        })?;
+                    }
+                    self.sent_x = x;
+                    self.sent_y = y;
+                    self.sent_z = z;
+                    self.remember_look(yaw, pitch, on_ground, rot_changed);
+                }
+                None => {
+                    self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
+                        entity_id,
+                        x,
+                        y,
+                        z,
+                        yaw,
+                        pitch,
+                        on_ground,
+                    })?;
+                    if yaw_changed {
+                        self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
+                    }
+                    self.sent_x = x;
+                    self.sent_y = y;
+                    self.sent_z = z;
+                    self.remember_look(yaw, pitch, on_ground, true);
+                }
+            }
+        } else if rot_changed || ground_changed {
+            self.send_look(entity_id, yaw, pitch, on_ground, yaw_changed)?;
+        }
+        Ok(())
+    }
+
+    fn send_look(&mut self, entity_id: i32, yaw: f32, pitch: f32, on_ground: bool, yaw_changed: bool) -> Result<(), SessionError> {
+        self.broadcast_except(&ClientboundPacket::MoveEntityRot {
+            entity_id,
+            yaw,
+            pitch,
+            on_ground,
+        })?;
+        if yaw_changed {
+            self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
+        }
+        self.remember_look(yaw, pitch, on_ground, true);
+        Ok(())
+    }
+
+    fn remember_look(&mut self, yaw: f32, pitch: f32, on_ground: bool, rotation_sent: bool) {
+        if rotation_sent {
+            self.sent_yaw = yaw;
+            self.sent_pitch = pitch;
+        }
+        self.sent_on_ground = on_ground;
+    }
+
     fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
         self.ensure_chunks(x, z)?;
         self.teleport_id += 1;
@@ -609,6 +725,21 @@ where
             y,
             z,
         })?;
+        self.entities.update_position(self.entity_id, x, y, z);
+        self.sent_x = x;
+        self.sent_y = y;
+        self.sent_z = z;
+        if self.sent_ready {
+            self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
+                entity_id: self.entity_id,
+                x,
+                y,
+                z,
+                yaw: self.sent_yaw,
+                pitch: self.sent_pitch,
+                on_ground: self.sent_on_ground,
+            })?;
+        }
         self.message_local(&format!("Teletransportado a {x:.1} {y:.1} {z:.1}"))
     }
 
@@ -720,6 +851,7 @@ where
             z: spawn_z,
             yaw: spawn_yaw,
             pitch: spawn_pitch,
+            held: self.hotbar[self.selected_slot],
         });
         self.send(&ClientboundPacket::PlayerInfoAdd {
             entries: vec![self.info_entry()],
@@ -744,6 +876,10 @@ where
                     yaw: player.yaw,
                     pitch: player.pitch,
                 })?;
+                self.send(&ClientboundPacket::SetEquipment {
+                    entity_id: player.entity_id,
+                    item: player.held,
+                })?;
             }
         }
         let subscription = self.subscription.unwrap_or(u64::MAX);
@@ -767,6 +903,14 @@ where
             self.encoder,
         )?;
         self.broadcaster.broadcast_except(subscription, frame::encode(&entity));
+        self.sent_x = spawn_x;
+        self.sent_y = spawn_y;
+        self.sent_z = spawn_z;
+        self.sent_yaw = spawn_yaw;
+        self.sent_pitch = spawn_pitch;
+        self.sent_on_ground = true;
+        self.sent_ready = true;
+        self.sync_held()?;
         let text = format!("{} se unió al juego", self.player_name);
         self.broadcast_system(text)?;
         Ok(())

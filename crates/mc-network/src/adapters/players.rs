@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use crate::domain::PlayerSnapshot;
+use crate::domain::{ItemStack, PlayerSnapshot};
 use crate::ports::PlayerRegistry;
 
 pub struct InMemoryPlayers {
@@ -53,6 +53,17 @@ impl PlayerRegistry for InMemoryPlayers {
         {
             player.yaw = yaw;
             player.pitch = pitch;
+        }
+    }
+
+    fn update_held(&self, entity_id: i32, held: ItemStack) {
+        if let Some(player) = self
+            .players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&entity_id)
+        {
+            player.held = held;
         }
     }
 

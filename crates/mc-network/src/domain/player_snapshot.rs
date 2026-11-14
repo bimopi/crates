@@ -1,4 +1,4 @@
-use super::Uuid;
+use super::{ItemStack, Uuid};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerSnapshot {
@@ -10,6 +10,7 @@ pub struct PlayerSnapshot {
     pub z: f64,
     pub yaw: f32,
     pub pitch: f32,
+    pub held: ItemStack,
 }
 
 impl PlayerSnapshot {

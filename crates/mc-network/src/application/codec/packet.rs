@@ -98,34 +98,38 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         },
         (ProtocolState::Play, 0x1e) => {
             let position = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
-            let _flags = reader.read_u8()?;
+            let on_ground = reader.read_u8()? & 1 != 0;
             ServerboundPacket::MovePlayer {
                 position: Some(position),
                 rotation: None,
+                on_ground,
             }
         }
         (ProtocolState::Play, 0x1f) => {
             let position = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
             let rotation = (reader.read_f32()?, reader.read_f32()?);
-            let _flags = reader.read_u8()?;
+            let on_ground = reader.read_u8()? & 1 != 0;
             ServerboundPacket::MovePlayer {
                 position: Some(position),
                 rotation: Some(rotation),
+                on_ground,
             }
         }
         (ProtocolState::Play, 0x20) => {
             let rotation = (reader.read_f32()?, reader.read_f32()?);
-            let _flags = reader.read_u8()?;
+            let on_ground = reader.read_u8()? & 1 != 0;
             ServerboundPacket::MovePlayer {
                 position: None,
                 rotation: Some(rotation),
+                on_ground,
             }
         }
         (ProtocolState::Play, 0x21) => {
-            let _flags = reader.read_u8()?;
+            let on_ground = reader.read_u8()? & 1 != 0;
             ServerboundPacket::MovePlayer {
                 position: None,
                 rotation: None,
+                on_ground,
             }
         }
         (ProtocolState::Play, 0x36) => ServerboundPacket::SetCarriedItem {
@@ -139,6 +143,13 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
     Ok(Decoded::Packet(packet))
+}
+
+fn write_linear_delta(out: &mut Vec<u8>, delta: (i16, i16, i16), on_ground: bool) {
+    varint::write(out, i32::from(on_ground));
+    entity::write_i16(out, delta.0);
+    entity::write_i16(out, delta.1);
+    entity::write_i16(out, delta.2);
 }
 
 pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &E) -> Result<Vec<u8>, CodecError> {
@@ -391,6 +402,66 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.extend_from_slice(&0i32.to_be_bytes());
             out.push(1);
         }
+        ClientboundPacket::MoveEntityPos { entity_id, delta, on_ground } => {
+            varint::write(&mut out, 0x36);
+            varint::write(&mut out, *entity_id);
+            write_linear_delta(&mut out, *delta, *on_ground);
+        }
+        ClientboundPacket::MoveEntityPosRot {
+            entity_id,
+            delta,
+            yaw,
+            pitch,
+            on_ground,
+        } => {
+            varint::write(&mut out, 0x37);
+            varint::write(&mut out, *entity_id);
+            write_linear_delta(&mut out, *delta, *on_ground);
+            out.push(entity::pack_degrees(*yaw));
+            out.push(entity::pack_degrees(*pitch));
+        }
+        ClientboundPacket::MoveEntityRot {
+            entity_id,
+            yaw,
+            pitch,
+            on_ground,
+        } => {
+            varint::write(&mut out, 0x39);
+            varint::write(&mut out, *entity_id);
+            out.push(u8::from(*on_ground));
+            out.push(entity::pack_degrees(*yaw));
+            out.push(entity::pack_degrees(*pitch));
+        }
+        ClientboundPacket::RotateHead { entity_id, yaw } => {
+            varint::write(&mut out, 0x55);
+            varint::write(&mut out, *entity_id);
+            out.push(entity::pack_degrees(*yaw));
+        }
+        ClientboundPacket::SyncEntityPosition {
+            entity_id,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+            on_ground,
+        } => {
+            varint::write(&mut out, 0x23);
+            varint::write(&mut out, *entity_id);
+            varint::write(&mut out, 0);
+            entity::write_f64(&mut out, *x);
+            entity::write_f64(&mut out, *y);
+            entity::write_f64(&mut out, *z);
+            entity::write_f32(&mut out, *yaw);
+            entity::write_f32(&mut out, *pitch);
+            out.push(u8::from(*on_ground));
+        }
+        ClientboundPacket::SetEquipment { entity_id, item: stack } => {
+            varint::write(&mut out, 0x68);
+            varint::write(&mut out, *entity_id);
+            out.push(0);
+            item::write(&mut out, *stack);
+        }
         ClientboundPacket::ChangeDifficulty { level, locked } => {
             varint::write(&mut out, 0x0a);
             varint::write(&mut out, *level);
@@ -455,6 +526,42 @@ mod tests {
 
         let forget = encode_clientbound(&ClientboundPacket::ForgetLevelChunk { x: 1, z: -1 }, &UnusedEncoder).unwrap();
         assert_eq!(forget, vec![0x26, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01]);
+
+        let moved = encode_clientbound(
+            &ClientboundPacket::MoveEntityPos {
+                entity_id: 5,
+                delta: (4096, 0, -16),
+                on_ground: true,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(moved, vec![0x36, 5, 1, 0x10, 0x00, 0x00, 0x00, 0xff, 0xf0]);
+
+        let turned = encode_clientbound(
+            &ClientboundPacket::MoveEntityRot {
+                entity_id: 5,
+                yaw: 90.0,
+                pitch: 0.0,
+                on_ground: true,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(turned, vec![0x39, 5, 1, 64, 0]);
+
+        let head = encode_clientbound(&ClientboundPacket::RotateHead { entity_id: 5, yaw: 90.0 }, &UnusedEncoder).unwrap();
+        assert_eq!(head, vec![0x55, 5, 64]);
+
+        let equipped = encode_clientbound(
+            &ClientboundPacket::SetEquipment {
+                entity_id: 5,
+                item: ItemStack::of(2),
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(equipped, vec![0x68, 5, 0, 64, 2, 0, 0]);
 
         let decoded = decode_serverbound(ProtocolState::Play, &[0x36, 0x00, 0x04]).unwrap();
         assert_eq!(decoded, Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 }));

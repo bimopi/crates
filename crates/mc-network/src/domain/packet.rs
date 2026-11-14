@@ -43,6 +43,7 @@ pub enum ServerboundPacket {
     MovePlayer {
         position: Option<(f64, f64, f64)>,
         rotation: Option<(f32, f32)>,
+        on_ground: bool,
     },
     SetCarriedItem {
         slot: i16,
@@ -96,6 +97,12 @@ pub enum ClientboundPacket {
     AddPlayerEntity { entity_id: i32, uuid: Uuid, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
     RemoveEntities { ids: Vec<i32> },
     TeleportEntity { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
+    MoveEntityPos { entity_id: i32, delta: (i16, i16, i16), on_ground: bool },
+    MoveEntityPosRot { entity_id: i32, delta: (i16, i16, i16), yaw: f32, pitch: f32, on_ground: bool },
+    MoveEntityRot { entity_id: i32, yaw: f32, pitch: f32, on_ground: bool },
+    RotateHead { entity_id: i32, yaw: f32 },
+    SyncEntityPosition { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, on_ground: bool },
+    SetEquipment { entity_id: i32, item: ItemStack },
     ChangeDifficulty { level: i32, locked: bool },
     SetTime { total_ticks: i64 },
     SetContainerContent { state_id: i32, slots: Vec<ItemStack> },
