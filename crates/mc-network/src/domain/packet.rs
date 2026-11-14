@@ -50,8 +50,11 @@ pub enum ServerboundPacket {
     ClientInformation {
         view_distance: i32,
     },
+    /// Usar el objeto de una mano. `yaw` y `pitch` son la mirada del cliente, en grados.
     UseItem {
         hand: i32,
+        yaw: f32,
+        pitch: f32,
     },
     Chat {
         message: String,

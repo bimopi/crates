@@ -2,10 +2,19 @@
 const EMPTY_BUCKET: i32 = 1128;
 const WATER_BUCKET: i32 = 1129;
 const LAVA_BUCKET: i32 = 1130;
+/// Altura de los ojos y alcance de interacción, como en vanilla.
+const EYE_HEIGHT: f64 = 1.62;
+const SURVIVAL_REACH: f64 = 4.5;
+const CREATIVE_REACH: f64 = 5.0;
 
 /// ¿Es uno de los tres cubos?
 fn is_bucket(item_id: i32) -> bool {
     (EMPTY_BUCKET..=LAVA_BUCKET).contains(&item_id)
+}
+
+/// ¿Es un bloque sólido? (ni aire ni fluido)
+fn is_solid(state: i32) -> bool {
+    state != BLOCK_STATE_AIR && !fluid::is_fluid(state)
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -232,31 +241,48 @@ where
         Ok(())
     }
 
-    /// Cubo vacío: recoge una fuente de fluido de la casilla pulsada. Cubo lleno:
-    /// vierte una fuente en la casilla que hay tras la cara pulsada, si está en
-    /// aire. Solo se recogen fuentes (no el agua o la lava que fluyen).
-    fn use_bucket(
-        &mut self,
-        position: BlockCoord,
-        offset: (i32, i32, i32),
-        item_id: i32,
-    ) -> Result<(), SessionError> {
+    /// Lanza un rayo desde los ojos del jugador con la mirada que envió el cliente.
+    fn trace_look(&self, yaw: f32, pitch: f32, stops: impl Fn(i32) -> bool) -> Option<RayHit> {
+        let (x, y, z) = self.feet()?;
+        let reach = if self.creative {
+            CREATIVE_REACH
+        } else {
+            SURVIVAL_REACH
+        };
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        block_ray::trace(
+            (x, y + EYE_HEIGHT, z),
+            yaw,
+            pitch,
+            reach,
+            stops,
+            |cell| world.block_state(cell),
+        )
+    }
+
+    /// Usa el cubo de la mano como vanilla, con la mirada del cliente. El vacío
+    /// recoge la fuente que el rayo encuentra (el agua o lava que fluye no se recoge).
+    /// El lleno vierte en la casilla libre que hay justo antes del bloque sólido.
+    fn use_bucket(&mut self, item_id: i32, yaw: f32, pitch: f32) -> Result<(), SessionError> {
         if item_id == EMPTY_BUCKET {
-            let state = self.block_state(position);
+            let Some(hit) =
+                self.trace_look(yaw, pitch, |state| fluid::is_source(state) || is_solid(state))
+            else {
+                return self.resync_held();
+            };
+            let state = self.block_state(hit.hit);
+            if !fluid::is_source(state) {
+                return self.resync_held();
+            }
             let full = if fluid::is_water(state) {
                 WATER_BUCKET
-            } else if fluid::is_lava(state) {
-                LAVA_BUCKET
             } else {
-                return self.resend_block(position);
+                LAVA_BUCKET
             };
-            if !fluid::is_source(state) {
-                return self.resend_block(position);
-            }
-            if self.change_block(position, BLOCK_STATE_AIR)? {
+            if self.change_block(hit.hit, BLOCK_STATE_AIR)? {
                 self.replace_held(full)?;
             }
-            self.wake_fluid_at(position);
+            self.wake_fluid_at(hit.hit);
             return Ok(());
         }
         let source = if item_id == WATER_BUCKET {
@@ -264,13 +290,14 @@ where
         } else {
             fluid::LAVA
         };
-        // No se vierte un cubo sobre una casilla que ya es fluido.
-        if fluid::is_fluid(self.block_state(position)) {
-            return Ok(());
-        }
-        let target = position.offset(offset);
+        let Some(target) = self
+            .trace_look(yaw, pitch, is_solid)
+            .and_then(|hit| hit.before)
+        else {
+            return self.resync_held();
+        };
         if self.block_state(target) != BLOCK_STATE_AIR {
-            return self.resend_block(target);
+            return self.resync_held();
         }
         if self.change_block(target, source)? {
             self.replace_held(EMPTY_BUCKET)?;
@@ -291,11 +318,6 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
-        // Los cubos no colocan bloques: tienen su propio camino.
-        let held = self.inventory.held();
-        if !held.is_empty() && is_bucket(held.item_id) {
-            return self.use_bucket(position, offset, held.item_id);
-        }
         // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
         match block_interaction::interaction(self.block_state(position)) {
             Interaction::Toggle(state) => {
@@ -305,7 +327,11 @@ where
             Interaction::Blocked => return self.resend_block(position),
             Interaction::Place => {}
         }
+        // Los cubos no colocan bloques: se usan con `use_item`, con la mirada del cliente.
         let held = self.inventory.held();
+        if !held.is_empty() && is_bucket(held.item_id) {
+            return Ok(());
+        }
         let placement = if held.is_empty() {
             None
         } else {

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use crate::domain::block_interaction::{self, Interaction};
 use crate::domain::block_items;
+use crate::domain::block_ray::{self, RayHit};
 use crate::domain::block_palette;
 use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
@@ -431,8 +432,8 @@ where
                 }
                 Ok(true)
             }
-            ServerboundPacket::UseItem { hand } => {
-                self.use_item(hand)?;
+            ServerboundPacket::UseItem { hand, yaw, pitch } => {
+                self.use_item(hand, yaw, pitch)?;
                 Ok(true)
             }
             ServerboundPacket::ClientCommand { action } => {

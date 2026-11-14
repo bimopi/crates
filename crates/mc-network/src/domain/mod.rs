@@ -4,6 +4,7 @@ pub mod block_interaction;
 pub mod block_items;
 pub mod block_palette;
 pub mod block_placement;
+pub mod block_ray;
 pub mod client_intent;
 pub mod command;
 pub mod configuration_stage;

@@ -159,14 +159,24 @@ mod tests {
         let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
         assert_eq!(
             decoded,
-            Decoded::Packet(ServerboundPacket::UseItem { hand: 1 })
+            Decoded::Packet(ServerboundPacket::UseItem {
+                hand: 1,
+                yaw: 0.0,
+                pitch: 0.0,
+            })
         );
 
-        let payload = [0x43, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut payload = vec![0x43, 0x00, 0x00];
+        payload.extend_from_slice(&90.0f32.to_be_bytes());
+        payload.extend_from_slice(&(-45.0f32).to_be_bytes());
         let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
         assert_eq!(
             decoded,
-            Decoded::Packet(ServerboundPacket::UseItem { hand: 0 })
+            Decoded::Packet(ServerboundPacket::UseItem {
+                hand: 0,
+                yaw: 90.0,
+                pitch: -45.0,
+            })
         );
     }
 

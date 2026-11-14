@@ -162,8 +162,8 @@ where
         Ok(())
     }
 
-    /// Usar el objeto de la mano: comer si es comida; verter el cubo si está lleno.
-    fn use_item(&mut self, hand: i32) -> Result<(), SessionError> {
+    /// Usar el objeto de la mano: usar el cubo con la mirada del cliente, o comer si es comida.
+    fn use_item(&mut self, hand: i32, yaw: f32, pitch: f32) -> Result<(), SessionError> {
         if self.dead {
             return Ok(());
         }
@@ -173,30 +173,23 @@ where
             inventory::HOTBAR_MENU_START + self.inventory.selected()
         };
         let stack = self.inventory.slot(menu_slot);
-        if hand == 0 && (stack.item_id == WATER_BUCKET || stack.item_id == LAVA_BUCKET) {
-            return self.pour_bucket_at_feet(stack.item_id);
+        if hand == 0 && is_bucket(stack.item_id) {
+            return self.use_bucket(stack.item_id, yaw, pitch);
         }
         self.start_eating(menu_slot)
     }
 
-    /// Vierte un cubo lleno en la casilla de los pies, si está en aire.
-    fn pour_bucket_at_feet(&mut self, item_id: i32) -> Result<(), SessionError> {
-        let Some(position) = self.feet_block() else {
-            return Ok(());
-        };
-        if self.block_state(position) != BLOCK_STATE_AIR {
-            return Ok(());
-        }
-        let source = if item_id == WATER_BUCKET {
-            fluid::WATER
-        } else {
-            fluid::LAVA
-        };
-        if self.change_block(position, source)? {
-            self.replace_held(EMPTY_BUCKET)?;
-        }
-        self.wake_fluid_at(position);
-        Ok(())
+    /// Reenvía al cliente el objeto de la mano tal como está en el servidor, para
+    /// deshacer la predicción de un uso que el servidor no ha aceptado.
+    fn resync_held(&mut self) -> Result<(), SessionError> {
+        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        let item = self.inventory.slot(menu_slot);
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: menu_slot as i16,
+            item,
+        })
     }
 
     /// Sustituye el objeto de la mano por `item_id`, con las mismas unidades, y
