@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El agua y la lava fluyen, se recogen con cubo, ahogan y queman. Pendiente: la reacción entre agua y lava, daño de la explosión a los jugadores, objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
+La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Pendiente: daño de la explosión a los jugadores, objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
 
 Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de las TNT encendidas por una explosión es aleatorio (10–30 tics) y la onda las empuja; aquí es fijo (1 s) y se quedan quietas. Por revisar también: el orden exacto en que se encienden y explotan las de la cadena.
 
@@ -27,7 +27,7 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 - Hora y clima: el reloj avanza solo (20 tics por segundo) y la lluvia y la tormenta cambian por su cuenta con duraciones parecidas a vanilla; todo se anuncia a los jugadores y quien entra lo ve. Se guardan.
 - Luz de bloques y de cielo: cada chunk lleva su luz real (el aire y el cielo a 15, la piedra a 0, las antorchas y el glowstone emiten). Al poner o quitar un bloque se recalcula el chunk y se manda una actualización de luz, sin reenviar el chunk. Los chunks sin ediciones usan una luz por defecto para no calcular 441 al entrar.
 - Bloques que caen: arena, arena roja, grava, yunques, pólvora de hormigón y huevo de dragón. Al quedarse sin apoyo se vuelven entidad, caen con gravedad y vuelven a colocarse donde aterrizan; si el hueco está ocupado sueltan su objeto. Al picar bajo una columna, cae entera.
-- Agua y lava: un cubo coloca la fuente en la cara pulsada y la recoge de una fuente; al fluir de lado, el agua baja un nivel por bloque y la lava dos en el Overworld. Ambas caen en columna y, al quitar la fuente, lo que fluía se seca. Se puede entrar: la cabeza bajo el agua gasta 15 segundos de aire y luego quita un corazón por segundo; la lava quita dos corazones cada medio segundo y deja ardiendo 15 segundos (un punto por segundo). El agua apaga el fuego y anula la caída. El creativo no se ahoga ni se quema. Falta que el agua y la lava reaccionen entre sí.
+- Agua y lava: un cubo coloca la fuente en la cara pulsada y la recoge de una fuente; al fluir de lado, el agua baja un nivel por bloque y la lava dos en el Overworld. Ambas caen en columna y, al quitar la fuente, lo que fluía se seca. Se puede entrar: la cabeza bajo el agua gasta 15 segundos de aire y luego quita un corazón por segundo; la lava quita dos corazones cada medio segundo y deja ardiendo 15 segundos (un punto por segundo). El agua apaga el fuego y anula la caída. El creativo no se ahoga ni se quema. Una fuente de lava junto al agua pasa a obsidiana, la lava que fluye a adoquín, y la lava que cae sobre agua deja piedra.
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
@@ -62,7 +62,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 ### 2. El mundo reacciona
 
-- Agua y lava: el flujo, los cubos, ahogarse y quemarse ya están. Falta que se conviertan al tocarse (obsidiana, piedra, adoquín). Una fuente sobre suelo forma un charco de 113 bloques, como vanilla.
+- Agua y lava: flujo, cubos, ahogo, quemadura y la reacción al tocarse ya están. Una fuente sobre suelo forma un charco de 113 bloques, como vanilla.
 - Entrada al mundo: el cliente recibe la paquetería comprimida y los chunks sin ediciones se codifican una sola vez. Entrada en caliente: unos 0,1 s para 441 chunks (antes 1,45 s). Enviados por cable: 137 KB (antes 15,6 MB).
 - Actualización de vecinos: antorchas que se caen, cultivos que necesitan tierra, puertas que abren.
 - Redstone mínimo: polvo, antorcha, repetidor, comparador, palanca, botón, placa de presión y pistón.

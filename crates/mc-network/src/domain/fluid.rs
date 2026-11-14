@@ -4,7 +4,12 @@
 //! Los estados van de 16 en 16: nivel 0 (fuente) a 7, y luego los mismos niveles
 //! con el bit alto puesto, que aquí llamamos "cayendo".
 
-use super::flat_world::BLOCK_STATE_AIR;
+use super::flat_world::{BLOCK_STATE_AIR, BLOCK_STATE_STONE};
+
+/// Adoquín: lava que fluye y toca agua. Estado por defecto de 26.3.
+pub const COBBLESTONE: i32 = 14;
+/// Obsidiana: fuente de lava que toca agua. Estado por defecto de 26.3.
+pub const OBSIDIAN: i32 = 4925;
 
 /// Estado de una fuente de agua (nivel 0).
 pub const WATER: i32 = 89;
@@ -110,13 +115,33 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     }
 }
 
+/// La lava que toca agua por arriba o por un lado se apaga. Una fuente pasa a
+/// obsidiana y la que fluye, a adoquín. El agua de debajo no cuenta: esa celda
+/// se convierte en piedra cuando la lava cae sobre ella.
+pub fn lava_quenched(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
+    if !is_lava(state) {
+        return None;
+    }
+    let touches = is_water(above) || sides.into_iter().any(is_water);
+    if !touches {
+        return None;
+    }
+    Some(if is_source(state) { OBSIDIAN } else { COBBLESTONE })
+}
+
 /// Hacia dónde se derrama un bloque de fluido: la celda de abajo y las
 /// laterales, con el estado que les tocaría (solo si hoy están en aire).
 /// El índice 0 es la celda de abajo y 1..=4 las cuatro laterales.
 pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
     let mut out = Vec::new();
-    // Cualquier nivel cae hacia abajo.
-    if below == BLOCK_STATE_AIR {
+    // La lava que cae sobre agua deja piedra en esa celda y no la ocupa.
+    if is_lava(state) && is_water(below) {
+        out.push((0, BLOCK_STATE_STONE));
+        if is_falling(state) {
+            return out;
+        }
+    } else if below == BLOCK_STATE_AIR {
+        // Cualquier nivel cae hacia abajo.
         out.push((0, with_level(state, 0, true)));
         // Lo que cae en el aire no se derrama a los lados: solo al aterrizar
         // sobre algo. Si no, cada columna de agua generaría más columnas sin fin.
@@ -215,5 +240,21 @@ mod tests {
         assert!(on_ground.iter().all(|(_, state)| *state == WATER + 1));
         // Nada que hacer si las casillas no son aire.
         assert!(spread(WATER, 1, [1, 1, 1, 1]).is_empty());
+    }
+
+    #[test]
+    fn lava_next_to_water_becomes_obsidian_or_cobble_and_falling_onto_it_becomes_stone() {
+        assert_eq!(lava_quenched(LAVA, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(OBSIDIAN));
+        assert_eq!(lava_quenched(LAVA, WATER, [0, 0, 0, 0]), Some(OBSIDIAN));
+        assert_eq!(lava_quenched(LAVA + 2, BLOCK_STATE_AIR, [0, WATER + 1, 0, 0]), Some(COBBLESTONE));
+        // El agua de debajo no apaga la lava: la celda de abajo pasa a piedra.
+        assert_eq!(lava_quenched(LAVA, BLOCK_STATE_AIR, [0, 0, 0, 0]), None);
+        let onto_water = spread(LAVA, WATER, [0, 0, 0, 0]);
+        assert_eq!(onto_water[0], (0, BLOCK_STATE_STONE));
+        assert_eq!(onto_water.len(), 5);
+        let falling = spread(with_level(LAVA, 0, true), WATER, [0, 0, 0, 0]);
+        assert_eq!(falling, vec![(0, BLOCK_STATE_STONE)]);
+        // El agua no entra en la lava.
+        assert!(spread(WATER, 1, [LAVA, 1, 1, 1]).iter().all(|(index, _)| *index != 1));
     }
 }

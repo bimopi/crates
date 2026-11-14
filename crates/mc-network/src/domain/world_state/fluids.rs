@@ -59,6 +59,11 @@ impl WorldState {
                 self.block_state(position.offset((-1, 0, 0))),
                 self.block_state(position.offset((1, 0, 0))),
             ];
+            // Agua al lado o encima: la lava se apaga y no sigue fluyendo.
+            if let Some(solid) = fluid::lava_quenched(state, above, sides) {
+                writes.push((position, solid));
+                continue;
+            }
             match fluid::settle(state, above, sides) {
                 // Una celda seca desaparece y ya no derrama.
                 None => writes.push((position, BLOCK_STATE_AIR)),

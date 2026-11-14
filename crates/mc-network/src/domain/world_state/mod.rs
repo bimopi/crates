@@ -626,6 +626,37 @@ mod tests {
     }
 
     #[test]
+    fn water_meeting_lava_makes_obsidian_cobble_or_stone() {
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(1, 79, 0), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::LAVA);
+        world.set_block_state(BlockCoord::new(1, 80, 0), fluid::WATER);
+        world.step_fluids();
+        assert_eq!(world.block_state(BlockCoord::new(0, 80, 0)), fluid::OBSIDIAN);
+
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 79, 1), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(1, 79, 1), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::LAVA);
+        world.step_fluids();
+        let flowing = BlockCoord::new(0, 80, 1);
+        assert_eq!(world.block_state(flowing), fluid::LAVA + 2);
+        world.set_block_state(BlockCoord::new(1, 80, 1), fluid::WATER);
+        world.step_fluids();
+        assert_eq!(world.block_state(flowing), fluid::COBBLESTONE);
+
+        let mut world = WorldState::flat();
+        world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
+        world.set_block_state(BlockCoord::new(0, 80, 0), fluid::WATER);
+        world.set_block_state(BlockCoord::new(0, 81, 0), fluid::LAVA);
+        world.step_fluids();
+        assert_eq!(world.block_state(BlockCoord::new(0, 80, 0)), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(BlockCoord::new(0, 81, 0)), fluid::LAVA);
+    }
+
+    #[test]
     fn water_lets_the_body_through_and_covers_the_eyes_one_block_up() {
         let mut world = WorldState::flat();
         world.set_block_state(BlockCoord::new(0, 80, 0), fluid::WATER);
