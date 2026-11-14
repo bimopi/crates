@@ -1,0 +1,181 @@
+//! Agua y lava: niveles, fuentes y las reglas de flujo de un autómata celular
+//! simplificado (no sigue los tiempos exactos de vanilla).
+//!
+//! Los estados van de 16 en 16: nivel 0 (fuente) a 7, y luego los mismos niveles
+//! con el bit alto puesto, que aquí llamamos "cayendo".
+
+use super::flat_world::BLOCK_STATE_AIR;
+
+/// Estado de una fuente de agua (nivel 0).
+pub const WATER: i32 = 89;
+/// Estado de una fuente de lava (nivel 0).
+pub const LAVA: i32 = 105;
+
+/// Estados de agua (fuente y niveles que fluyen).
+const WATER_RANGE: std::ops::RangeInclusive<i32> = WATER..=WATER + 15;
+/// Estados de lava (fuente y niveles que fluyen).
+const LAVA_RANGE: std::ops::RangeInclusive<i32> = LAVA..=LAVA + 15;
+
+/// ¿Es un estado de agua?
+pub fn is_water(state: i32) -> bool {
+    WATER_RANGE.contains(&state)
+}
+
+/// ¿Es un estado de lava?
+pub fn is_lava(state: i32) -> bool {
+    LAVA_RANGE.contains(&state)
+}
+
+/// ¿Es agua o lava?
+pub fn is_fluid(state: i32) -> bool {
+    is_water(state) || is_lava(state)
+}
+
+/// Base del fluido (89 agua, 105 lava), o 0 si no es un fluido.
+pub fn base(state: i32) -> i32 {
+    if is_water(state) {
+        WATER
+    } else if is_lava(state) {
+        LAVA
+    } else {
+        0
+    }
+}
+
+/// Nivel efectivo 0..=7, o -1 si no es un fluido. El nivel real (0..=15) es
+/// `state - base`; los valores 8..=15 son los mismos niveles 0..=7 cayendo.
+pub fn level(state: i32) -> i32 {
+    if is_fluid(state) {
+        (state - base(state)) & 7
+    } else {
+        -1
+    }
+}
+
+/// Es fuente si su nivel es 0 y no está cayendo.
+pub fn is_source(state: i32) -> bool {
+    is_fluid(state) && level(state) == 0 && !is_falling(state)
+}
+
+/// Está cayendo (el bit alto del rango está puesto).
+pub fn is_falling(state: i32) -> bool {
+    is_fluid(state) && state >= base(state) + 8
+}
+
+/// Compone el estado del mismo fluido con `level` y, si toca, el bit de caída.
+pub fn with_level(state: i32, level: i32, falling: bool) -> i32 {
+    base(state) + level + if falling { 8 } else { 0 }
+}
+
+/// Nivel que le toca a un bloque de fluido según sus vecinos. `above` es el
+/// bloque de arriba y `sides` los cuatro laterales. Devuelve el estado nuevo,
+/// o `None` si el fluido debe desaparecer (se seca).
+pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
+    if !is_fluid(state) {
+        return None;
+    }
+    // Una fuente nunca se seca.
+    if is_source(state) {
+        return Some(state);
+    }
+    let fluid = base(state);
+    let mut feed = 8;
+    let mut falling = false;
+    if is_fluid(above) && base(above) == fluid {
+        feed = 0;
+        falling = true;
+    }
+    for side in sides {
+        if is_fluid(side) && base(side) == fluid {
+            feed = feed.min(level(side) + 1);
+        }
+    }
+    if feed > 7 {
+        None
+    } else {
+        Some(with_level(state, feed, falling))
+    }
+}
+
+/// Hacia dónde se derrama un bloque de fluido: la celda de abajo y las
+/// laterales, con el estado que les tocaría (solo si hoy están en aire).
+/// El índice 0 es la celda de abajo y 1..=4 las cuatro laterales.
+pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
+    let mut out = Vec::new();
+    // Cualquier nivel cae hacia abajo.
+    if below == BLOCK_STATE_AIR {
+        out.push((0, with_level(state, 0, true)));
+    }
+    // Las laterales solo bajan un nivel más, hasta el 7.
+    let current = level(state);
+    if current < 7 {
+        for (index, side) in sides.iter().enumerate() {
+            if *side == BLOCK_STATE_AIR {
+                out.push((index + 1, with_level(state, current + 1, false)));
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ranges_and_levels_match_the_block_states() {
+        assert!(is_water(WATER));
+        assert!(is_water(WATER + 15));
+        assert!(!is_water(WATER + 16));
+        assert!(is_lava(LAVA));
+        assert!(is_lava(LAVA + 15));
+        assert!(!is_lava(LAVA + 16));
+        assert!(is_fluid(WATER) && is_fluid(LAVA));
+        assert!(!is_fluid(BLOCK_STATE_AIR));
+        assert_eq!(base(WATER), WATER);
+        assert_eq!(base(LAVA), LAVA);
+        assert_eq!(base(BLOCK_STATE_AIR), 0);
+        assert_eq!(level(WATER), 0);
+        assert_eq!(level(WATER + 7), 7);
+        assert_eq!(level(WATER + 8), 0); // nivel 0 pero cayendo
+        assert_eq!(level(LAVA + 3), 3);
+        assert_eq!(level(BLOCK_STATE_AIR), -1);
+        assert_eq!(with_level(WATER, 3, false), WATER + 3);
+        assert_eq!(with_level(WATER, 0, true), WATER + 8);
+        assert_eq!(with_level(LAVA, 5, true), LAVA + 13);
+    }
+
+    #[test]
+    fn a_source_is_a_source_and_never_dries() {
+        assert!(is_source(WATER));
+        assert!(is_source(LAVA));
+        assert!(!is_source(WATER + 1));
+        assert!(!is_source(WATER + 8)); // nivel 0, pero cayendo
+        assert_eq!(settle(WATER, BLOCK_STATE_AIR, [0, 0, 0, 0]), Some(WATER));
+        assert_eq!(settle(LAVA, BLOCK_STATE_AIR, [0, 0, 0, 0]), Some(LAVA));
+    }
+
+    #[test]
+    fn a_flowing_block_next_to_a_source_settles_to_level_one() {
+        assert_eq!(settle(WATER + 3, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(WATER + 1));
+        assert_eq!(settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]), Some(LAVA + 1));
+        // Con el mismo fluido encima, cae con nivel 0.
+        assert_eq!(settle(WATER + 3, WATER, [0, 0, 0, 0]), Some(WATER + 8));
+    }
+
+    #[test]
+    fn a_flowing_block_without_a_source_dries() {
+        assert_eq!(settle(WATER + 3, BLOCK_STATE_AIR, [0, 0, 0, 0]), None);
+        assert_eq!(settle(LAVA + 2, BLOCK_STATE_AIR, [0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn a_source_spreads_down_and_to_the_four_sides() {
+        let cells = spread(WATER, BLOCK_STATE_AIR, [0, 0, 0, 0]);
+        assert_eq!(cells.len(), 5);
+        assert_eq!(cells[0], (0, WATER + 8)); // abajo, cayendo
+        assert!(cells[1..].iter().all(|(_, state)| *state == WATER + 1));
+        // Nada que hacer si las casillas no son aire.
+        assert!(spread(WATER, 1, [1, 1, 1, 1]).is_empty());
+    }
+}

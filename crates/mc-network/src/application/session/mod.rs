@@ -13,6 +13,7 @@ use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
     FLOOR_TOP_Y, MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
 };
+use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};

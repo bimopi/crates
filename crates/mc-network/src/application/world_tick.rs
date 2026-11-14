@@ -232,6 +232,25 @@ pub fn tick_falling<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     }
 }
 
+/// Avanza un tic el flujo de los fluidos y anuncia cada bloque que cambió.
+pub fn tick_fluids<B: Broadcaster, E: JsonEncoder>(
+    world: &Mutex<WorldState>,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let changes = {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        guard.step_fluids()
+    };
+    for (position, state) in changes {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate { position, state },
+        );
+    }
+}
+
 /// Paquete que muestra un bloque que cae: el estado del bloque viaja en `data`.
 fn falling_add_packet(entity_id: i32, state: i32, x: f64, y: f64, z: f64) -> ClientboundPacket {
     ClientboundPacket::AddEntity {

@@ -1,3 +1,13 @@
+/// Objetos de los cubos: vacío, con agua y con lava.
+const EMPTY_BUCKET: i32 = 1128;
+const WATER_BUCKET: i32 = 1129;
+const LAVA_BUCKET: i32 = 1130;
+
+/// ¿Es uno de los tres cubos?
+fn is_bucket(item_id: i32) -> bool {
+    (EMPTY_BUCKET..=LAVA_BUCKET).contains(&item_id)
+}
+
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
     T: Transport,
@@ -28,8 +38,18 @@ where
             self.ignite_nearby_tnt(&[position])?;
             self.update_light(position)?;
             self.settle_gravity(position)?;
+            // Un bloque que cambia puede dar paso (o cortar) al flujo de agua o lava.
+            self.wake_fluid_at(position);
         }
         Ok(changed)
+    }
+
+    /// Marca `position` (y sus vecinas) como celdas a revisar por el flujo.
+    fn wake_fluid_at(&mut self, position: BlockCoord) {
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wake_fluid(position);
     }
 
     /// Tras cambiar `position`, suelta los bloques que caen que se quedaron sin
@@ -214,6 +234,53 @@ where
         Ok(())
     }
 
+    /// Cubo vacío: recoge una fuente de fluido de la casilla pulsada. Cubo lleno:
+    /// vierte una fuente en la casilla que hay tras la cara pulsada, si está en
+    /// aire. Solo se recogen fuentes (no el agua o la lava que fluyen).
+    fn use_bucket(
+        &mut self,
+        position: BlockCoord,
+        offset: (i32, i32, i32),
+        item_id: i32,
+    ) -> Result<(), SessionError> {
+        if item_id == EMPTY_BUCKET {
+            let state = self.block_state(position);
+            let full = if fluid::is_water(state) {
+                WATER_BUCKET
+            } else if fluid::is_lava(state) {
+                LAVA_BUCKET
+            } else {
+                return self.resend_block(position);
+            };
+            if !fluid::is_source(state) {
+                return self.resend_block(position);
+            }
+            if self.change_block(position, BLOCK_STATE_AIR)? {
+                self.replace_held(full)?;
+            }
+            self.wake_fluid_at(position);
+            return Ok(());
+        }
+        let source = if item_id == WATER_BUCKET {
+            fluid::WATER
+        } else {
+            fluid::LAVA
+        };
+        // No se vierte un cubo sobre una casilla que ya es fluido.
+        if fluid::is_fluid(self.block_state(position)) {
+            return Ok(());
+        }
+        let target = position.offset(offset);
+        if self.block_state(target) != BLOCK_STATE_AIR {
+            return self.resend_block(target);
+        }
+        if self.change_block(target, source)? {
+            self.replace_held(EMPTY_BUCKET)?;
+        }
+        self.wake_fluid_at(target);
+        Ok(())
+    }
+
     fn handle_place(
         &mut self,
         position: BlockCoord,
@@ -226,6 +293,11 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Los cubos no colocan bloques: tienen su propio camino.
+        let held = self.inventory.held();
+        if !held.is_empty() && is_bucket(held.item_id) {
+            return self.use_bucket(position, offset, held.item_id);
+        }
         // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
         match block_interaction::interaction(self.block_state(position)) {
             Interaction::Toggle(state) => {

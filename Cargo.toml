@@ -13,6 +13,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2021"
+license = "LicenseRef-Proprietary"
 
 # El servidor simula y calcula luz en el perfil de desarrollo; con opt-level 0
 # se hace inservible. 1 da casi toda la velocidad sin disparar el tiempo de compilación.

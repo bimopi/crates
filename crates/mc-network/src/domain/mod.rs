@@ -10,6 +10,7 @@ pub mod configuration_stage;
 pub mod direction;
 pub mod falling_states;
 pub mod flat_world;
+pub mod fluid;
 pub mod food_items;
 pub mod game_version;
 pub mod inventory;
