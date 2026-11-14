@@ -4,6 +4,7 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::domain::block_interaction::{self, Interaction};
 use crate::domain::block_items;
 use crate::domain::block_palette;
 use crate::domain::command::{self, Command};
@@ -34,8 +35,21 @@ const VANILLA_FEATURE: &str = "minecraft:vanilla";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 /// Cada cuánto se guarda al jugador, para que un cierre no pierda lo último.
 const PLAYER_SAVE_INTERVAL: Duration = Duration::from_secs(2);
+/// Cada cuánto se reenvía una corrección que el cliente aún no ha confirmado.
+const TELEPORT_RESEND_INTERVAL: Duration = Duration::from_secs(1);
+
+/// Posición enviada al cliente que espera su confirmación `AcceptTeleportation`.
+#[derive(Debug, Clone, Copy)]
+struct PendingTeleport {
+    id: i32,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    pitch: f32,
+    sent_at: Instant,
+}
 const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
-const PLAYER_ENTITY_ID: i32 = 1;
 const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
 // Ordinales de `ServerboundPlayerActionPacket.Action` en 26.3 (protocolo 777).
 const PLAYER_ACTION_DROP_ALL_ITEMS: i32 = 4;
@@ -91,6 +105,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     last_keep_alive: Instant,
     keep_alive_id: i64,
     teleport_id: i32,
+    awaiting_teleport: Option<PendingTeleport>,
     creative: bool,
     flying: bool,
     inventory: Inventory,
@@ -159,6 +174,7 @@ where
             last_keep_alive: Instant::now(),
             keep_alive_id: 0,
             teleport_id: 0,
+            awaiting_teleport: None,
             creative: true,
             flying: false,
             inventory: Inventory::starting(),
@@ -201,6 +217,7 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                 }
                 Received::Bytes(read) => {
@@ -219,6 +236,7 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                 }
             }
@@ -369,6 +387,12 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::AcceptTeleportation { id } => {
+                if self.awaiting_teleport.is_some_and(|pending| pending.id == id) {
+                    self.awaiting_teleport = None;
+                }
+                Ok(true)
+            }
             ServerboundPacket::UseItem { hand } => {
                 self.use_item(hand)?;
                 Ok(true)
@@ -437,14 +461,23 @@ where
                 if self.dead {
                     return Ok(true);
                 }
+                if self.awaiting_teleport.is_some() {
+                    // Como vanilla: hasta que el cliente confirme la corrección, solo cuenta la rotación.
+                    if let Some((yaw, pitch)) = rotation {
+                        self.entities.update_rotation(self.entity_id, yaw, pitch);
+                    }
+                    self.broadcast_motion(None, rotation, on_ground)?;
+                    return Ok(true);
+                }
                 let previous = self.feet();
                 if let Some((x, y, z)) = position {
                     if let Some(previous) = previous {
                         if !self.accept_position(previous, (x, y, z)) {
-                            self.correct_position(previous.0, previous.1, previous.2)?;
                             if let Some((yaw, pitch)) = rotation {
                                 self.entities.update_rotation(self.entity_id, yaw, pitch);
                             }
+                            let (yaw, pitch) = self.look_angles();
+                            self.correct_position(previous.0, previous.1, previous.2, yaw, pitch)?;
                             self.broadcast_motion(None, rotation, on_ground)?;
                             return Ok(true);
                         }
@@ -1011,13 +1044,7 @@ where
     fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
         self.fall_distance = 0.0;
         self.ensure_chunks(x, z)?;
-        self.teleport_id += 1;
-        self.send(&ClientboundPacket::PlayerPosition {
-            teleport_id: self.teleport_id,
-            x,
-            y,
-            z,
-        })?;
+        self.send_position(x, y, z, self.sent_yaw, self.sent_pitch)?;
         self.entities.update_position(self.entity_id, x, y, z);
         self.sent_x = x;
         self.sent_y = y;
@@ -1159,6 +1186,15 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
+        match block_interaction::interaction(self.block_state(position)) {
+            Interaction::Toggle(state) => {
+                self.change_block(position, state)?;
+                return Ok(());
+            }
+            Interaction::Blocked => return self.resend_block(position),
+            Interaction::Place => {}
+        }
         let held = self.inventory.held();
         let placement = if held.is_empty() {
             None
@@ -1598,14 +1634,75 @@ where
             .placement_hits_body(x, y, z, target)
     }
 
-    fn correct_position(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+    fn correct_position(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<(), SessionError> {
+        self.send_position(x, y, z, yaw, pitch)
+    }
+
+    /// Ángulos actuales del jugador según el registro de entidades.
+    fn look_angles(&self) -> (f32, f32) {
+        self.entities
+            .snapshot()
+            .into_iter()
+            .find(|player| player.entity_id == self.entity_id)
+            .map(|player| (player.yaw, player.pitch))
+            .unwrap_or((self.sent_yaw, self.sent_pitch))
+    }
+
+    /// Manda una posición absoluta con su rotación y espera la confirmación del cliente.
+    fn send_position(
+        &mut self,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<(), SessionError> {
         self.teleport_id += 1;
-        self.send(&ClientboundPacket::PlayerPosition {
-            teleport_id: self.teleport_id,
+        let pending = PendingTeleport {
+            id: self.teleport_id,
             x,
             y,
             z,
+            yaw,
+            pitch,
+            sent_at: Instant::now(),
+        };
+        self.awaiting_teleport = Some(pending);
+        self.send_pending(pending)
+    }
+
+    fn send_pending(&mut self, pending: PendingTeleport) -> Result<(), SessionError> {
+        self.send(&ClientboundPacket::PlayerPosition {
+            teleport_id: pending.id,
+            x: pending.x,
+            y: pending.y,
+            z: pending.z,
+            yaw: pending.yaw,
+            pitch: pending.pitch,
         })
+    }
+
+    /// Si el cliente no ha confirmado la corrección en un segundo, se reenvía.
+    fn resend_pending_teleport(&mut self) -> Result<(), SessionError> {
+        let Some(pending) = self.awaiting_teleport else {
+            return Ok(());
+        };
+        if pending.sent_at.elapsed() < TELEPORT_RESEND_INTERVAL {
+            return Ok(());
+        }
+        let pending = PendingTeleport {
+            sent_at: Instant::now(),
+            ..pending
+        };
+        self.awaiting_teleport = Some(pending);
+        self.send_pending(pending)
     }
 
     fn die(&mut self) -> Result<(), SessionError> {
@@ -1751,13 +1848,7 @@ where
             Self::spawn_position(stored.as_ref());
         self.ensure_chunks(spawn_x, spawn_z)?;
         self.send_existing_drops()?;
-        self.teleport_id = PLAYER_ENTITY_ID;
-        self.send(&ClientboundPacket::PlayerPosition {
-            teleport_id: self.teleport_id,
-            x: spawn_x,
-            y: spawn_y,
-            z: spawn_z,
-        })?;
+        self.send_position(spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch)?;
         let others = self.entities.snapshot();
         self.entities.register(PlayerSnapshot {
             entity_id: self.entity_id,

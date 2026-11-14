@@ -1,5 +1,6 @@
 pub mod block_breaking;
 pub mod block_coord;
+pub mod block_interaction;
 pub mod block_items;
 pub mod block_palette;
 pub mod block_placement;

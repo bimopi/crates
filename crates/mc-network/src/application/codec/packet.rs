@@ -99,6 +99,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 sequence,
             }
         }
+        (ProtocolState::Play, 0x00) => ServerboundPacket::AcceptTeleportation {
+            id: reader.read_varint()?,
+        },
         (ProtocolState::Play, 0x43) => {
             let hand = reader.read_varint()?;
             let _sequence = reader.read_varint()?;
@@ -334,7 +337,10 @@ pub fn encode_clientbound<E: JsonEncoder>(
             x,
             y,
             z,
+            yaw,
+            pitch,
         } => {
+            // Posición y rotación absolutas (flags 0): la cámara no se resetea.
             varint::write(&mut out, 0x49);
             varint::write(&mut out, *teleport_id);
             out.extend_from_slice(&x.to_be_bytes());
@@ -343,8 +349,8 @@ pub fn encode_clientbound<E: JsonEncoder>(
             out.extend_from_slice(&0f64.to_be_bytes());
             out.extend_from_slice(&0f64.to_be_bytes());
             out.extend_from_slice(&0f64.to_be_bytes());
-            out.extend_from_slice(&0f32.to_be_bytes());
-            out.extend_from_slice(&0f32.to_be_bytes());
+            out.extend_from_slice(&yaw.to_be_bytes());
+            out.extend_from_slice(&pitch.to_be_bytes());
             out.extend_from_slice(&0i32.to_be_bytes());
         }
         ClientboundPacket::KeepAlive { id } => {
@@ -820,6 +826,37 @@ mod tests {
                 sequence: 7,
             })
         );
+    }
+
+    #[test]
+    fn accept_teleportation_decodes_its_id() {
+        let decoded = decode_serverbound(ProtocolState::Play, &[0x00, 0x07]).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::AcceptTeleportation { id: 7 })
+        );
+    }
+
+    #[test]
+    fn player_position_carries_the_current_rotation() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::PlayerPosition {
+                teleport_id: 3,
+                x: 0.5,
+                y: 64.0,
+                z: 0.5,
+                yaw: 90.0,
+                pitch: -15.0,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        // id, posición (3 f64), delta (3 f64), yaw y pitch (f32) y flags absolutos.
+        assert_eq!(encoded[0], 0x49);
+        let yaw_at = 1 + 1 + 24 + 24;
+        assert_eq!(&encoded[yaw_at..yaw_at + 4], &90.0f32.to_be_bytes());
+        assert_eq!(&encoded[yaw_at + 4..yaw_at + 8], &(-15.0f32).to_be_bytes());
+        assert_eq!(&encoded[yaw_at + 8..], &0i32.to_be_bytes());
     }
 
     #[test]

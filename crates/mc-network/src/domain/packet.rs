@@ -35,6 +35,9 @@ pub enum ServerboundPacket {
         hit_y: f32,
         sequence: i32,
     },
+    AcceptTeleportation {
+        id: i32,
+    },
     UseItem {
         hand: i32,
     },
@@ -150,6 +153,8 @@ pub enum ClientboundPacket {
         x: f64,
         y: f64,
         z: f64,
+        yaw: f32,
+        pitch: f32,
     },
     KeepAlive {
         id: i64,

@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-La fase 1 está completa. Lo siguiente es la fase 2: que la hora avance sola (hoy solo cambia con `/time set` y el valor se guarda).
+La fase 1 está completa. Lo siguiente es la fase 2: que la hora avance sola, la arena y la grava que caen, y las palancas que activan redstone y TNT (hoy la palanca se alterna pero no activa nada).
 
 ## Ya está
 
