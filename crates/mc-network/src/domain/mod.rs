@@ -6,6 +6,7 @@ pub mod command;
 pub mod configuration_stage;
 pub mod direction;
 pub mod flat_world;
+pub mod food_items;
 pub mod game_version;
 pub mod inventory;
 pub mod item_stack;

@@ -34,6 +34,9 @@ pub enum ServerboundPacket {
         direction: i32,
         sequence: i32,
     },
+    UseItem {
+        hand: i32,
+    },
     Chat {
         message: String,
     },

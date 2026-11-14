@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-El inventario completo ya está: 36 casillas, armadura, mano secundaria y el clic del contenedor. Lo siguiente es comer, porque hoy el hambre solo baja.
+El inventario completo y comer ya están. Lo siguiente es la dureza y la velocidad reales según la herramienta: hoy la tierra, la piedra y la obsidiana tienen tiempos fijos y cualquier bloque suelta su objeto aunque la herramienta no corresponda.
 
 ## Ya está
 
@@ -16,6 +16,7 @@ El inventario completo ya está: 36 casillas, armadura, mano secundaria y el cli
 - Creativo: vuelo, rotura instantánea, cualquier bloque del registro se coloca con su estado por defecto, sin gastar el objeto.
 - Supervivencia: vida, saturación, hambre, tiempos de rotura aproximados, el bloque suelta su objeto, colocarlo gasta uno, el hambre mata en difícil y reaparecer llena la vida en el origen.
 - Inventario completo: las 36 casillas, la armadura y la mano secundaria, con el objeto del cursor y el clic del contenedor (coger, soltar, apilar, partir con el botón derecho, mayús-clic, tecla numérica, tirar y clonar en creativo). La armadura y la mano secundaria se ven en los demás jugadores. Al morir, el inventario cae al suelo.
+- Comer: la comida del registro sube hambre y saturación (nutrición × modificador × 2) tras el segundo y medio de uso de vanilla. Se gasta un objeto y la comida que siempre se puede comer (manzana dorada, estofado sospechoso, botella de miel, fruta chorus) funciona con el hambre llena. Tirar con la tecla y el intercambio con la mano secundaria también están.
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
@@ -44,7 +45,6 @@ Mientras el juego siga creciendo dentro de la sesión de red, cada sistema nuevo
 
 El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
 
-- Comer. Sin esto el hambre solo baja.
 - Dureza y velocidad reales según la herramienta. Hoy la tierra, la piedra y la obsidiana tienen tiempos fijos y cualquier bloque suelta su objeto aunque la herramienta no corresponda.
 - La cara pulsada orienta escaleras, troncos, antorchas y similares. Hoy salen en el estado por defecto.
 - Guardar, sin romper los archivos actuales: vida, hambre, modo, inventario, dificultad, hora y clima. Los objetos del suelo pueden seguir sin guardarse.
@@ -199,7 +199,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 ### Jugador
 
 - Arrastrar pilas con el clic mantenido (clic rápido). Hoy el clic simple, el botón derecho, el mayús-clic, la tecla numérica y tirar ya funcionan, y recoger usa las 36 casillas.
-- Comer, beber y cargar un arco o una ballesta.
+- Beber pociones y cargar un arco o una ballesta.
 - Herramientas, durabilidad y la tabla completa de dureza. Los bloques que no están en la lista tardan un segundo y medio.
 - Botín correcto, toque de seda y fortuna.
 - Orientación al colocar.

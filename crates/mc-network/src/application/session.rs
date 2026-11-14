@@ -12,6 +12,7 @@ use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
     FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
 };
+use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::survival::{self, Vitals};
@@ -34,6 +35,11 @@ const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
 const PLAYER_ENTITY_ID: i32 = 1;
 const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
+// Ordinales de `ServerboundPlayerActionPacket.Action` en 26.3 (protocolo 777).
+const PLAYER_ACTION_DROP_ALL_ITEMS: i32 = 4;
+const PLAYER_ACTION_DROP_ITEM: i32 = 5;
+const PLAYER_ACTION_RELEASE_USE_ITEM: i32 = 6;
+const PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND: i32 = 7;
 
 fn difficulty_name(level: i32) -> &'static str {
     match level {
@@ -104,6 +110,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     fall_distance: f32,
     dead: bool,
     breaking: Option<(BlockCoord, Instant)>,
+    /// Casilla de menú y momento en que empezó a comerse, si se está comiendo.
+    using_item: Option<(Instant, i16)>,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -169,6 +177,7 @@ where
             fall_distance: 0.0,
             dead: false,
             breaking: None,
+            using_item: None,
         }
     }
 
@@ -187,6 +196,7 @@ where
                 Received::Idle => {
                     self.flush_outgoing()?;
                     self.tick_survival()?;
+                    self.tick_eating()?;
                     self.keep_alive_if_due()?;
                 }
                 Received::Bytes(read) => {
@@ -204,6 +214,7 @@ where
                     }
                     self.flush_outgoing()?;
                     self.tick_survival()?;
+                    self.tick_eating()?;
                     self.keep_alive_if_due()?;
                 }
             }
@@ -353,6 +364,10 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::UseItem { hand } => {
+                self.use_item(hand)?;
+                Ok(true)
+            }
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
                     self.dead = false;
@@ -366,6 +381,7 @@ where
             ServerboundPacket::SetCarriedItem { slot } => {
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
+                        self.using_item = None;
                         self.sync_equipment()?;
                     }
                 }
@@ -568,6 +584,7 @@ where
             return Ok(());
         }
         self.inventory.set_slot(menu_slot, item);
+        self.using_item = None;
         let state_id = self.next_inventory_state();
         self.send(&ClientboundPacket::SetContainerSlot {
             state_id,
@@ -599,6 +616,7 @@ where
         {
             return Ok(());
         }
+        self.using_item = None;
         if state_id != self.inventory_state {
             self.send_inventory()?;
         } else {
@@ -1018,6 +1036,16 @@ where
         if self.dead {
             return Ok(());
         }
+        match action {
+            PLAYER_ACTION_DROP_ALL_ITEMS => return self.drop_held(true),
+            PLAYER_ACTION_DROP_ITEM => return self.drop_held(false),
+            PLAYER_ACTION_RELEASE_USE_ITEM => {
+                self.using_item = None;
+                return Ok(());
+            }
+            PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND => return self.swap_offhand(),
+            _ => {}
+        }
         if self.creative {
             if action == 0 || action == BLOCK_ACTION_STOP_DESTROY {
                 self.break_block(position)?;
@@ -1068,7 +1096,8 @@ where
             return Ok(());
         };
         let Some(state) = self.held_state() else {
-            return Ok(());
+            // El objeto de la mano no coloca bloques: si es comida, empezamos a comer.
+            return self.start_eating(inventory::HOTBAR_MENU_START + self.inventory.selected());
         };
         if !self.creative && self.inventory.held().is_empty() {
             return Ok(());
@@ -1102,8 +1131,63 @@ where
         self.send(&ClientboundPacket::BlockUpdate { position, state })
     }
 
+    /// Usar el objeto de la mano: comer si es comida.
+    fn use_item(&mut self, hand: i32) -> Result<(), SessionError> {
+        if self.dead {
+            return Ok(());
+        }
+        let menu_slot = if hand == 1 {
+            inventory::OFFHAND_MENU_SLOT
+        } else {
+            inventory::HOTBAR_MENU_START + self.inventory.selected()
+        };
+        self.start_eating(menu_slot)
+    }
+
+    /// Empieza a comer la comida de `menu_slot`, si la hay y si se puede comer.
+    fn start_eating(&mut self, menu_slot: usize) -> Result<(), SessionError> {
+        let stack = self.inventory.slot(menu_slot);
+        let Some(food) = food_items::food(stack.item_id) else {
+            return Ok(());
+        };
+        if !survival::can_eat(&self.vitals, food.always_edible) {
+            return Ok(());
+        }
+        self.using_item = Some((Instant::now(), menu_slot as i16));
+        Ok(())
+    }
+
+    /// Termina de comer cuando pasa `EAT_DURATION`: aplica la comida, gasta un
+    /// objeto de la casilla y avisa de la salud y la hambre.
+    fn tick_eating(&mut self) -> Result<(), SessionError> {
+        if self.dead {
+            self.using_item = None;
+            return Ok(());
+        }
+        let Some((started, menu_slot)) = self.using_item else {
+            return Ok(());
+        };
+        if started.elapsed() < survival::EAT_DURATION {
+            return Ok(());
+        }
+        self.using_item = None;
+        let menu_slot = menu_slot as usize;
+        let stack = self.inventory.slot(menu_slot);
+        let Some(food) = food_items::food(stack.item_id) else {
+            return Ok(());
+        };
+        survival::eat(&mut self.vitals, food.nutrition, food.saturation_modifier);
+        self.consume_slot(menu_slot)?;
+        self.send_health()
+    }
+
     fn consume_held(&mut self) -> Result<(), SessionError> {
         let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        self.consume_slot(menu_slot)
+    }
+
+    /// Gasta un objeto de `menu_slot` y reenvía la casilla.
+    fn consume_slot(&mut self, menu_slot: usize) -> Result<(), SessionError> {
         let stack = self.inventory.slot(menu_slot);
         if stack.is_empty() {
             return Ok(());
@@ -1122,6 +1206,71 @@ where
             state_id,
             slot: menu_slot as i16,
             item,
+        })?;
+        self.sync_equipment()
+    }
+
+    /// Tira la pila de la mano entera (`whole`) o solo un objeto, desde la
+    /// casilla de la barra rápida seleccionada.
+    fn drop_held(&mut self, whole: bool) -> Result<(), SessionError> {
+        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        let stack = self.inventory.slot(menu_slot);
+        if stack.is_empty() {
+            return Ok(());
+        }
+        let Some(position) = self.feet_block() else {
+            return Ok(());
+        };
+        let amount = if whole { stack.count } else { 1 };
+        self.spawn_drop(
+            position,
+            ItemStack {
+                count: amount,
+                item_id: stack.item_id,
+            },
+        )?;
+        let remaining = stack.count - amount;
+        let item = if remaining <= 0 {
+            ItemStack::empty()
+        } else {
+            ItemStack {
+                count: remaining,
+                item_id: stack.item_id,
+            }
+        };
+        if item.is_empty() {
+            // Como vanilla: si la pila usada se vacía, se deja de comer.
+            self.using_item = None;
+        }
+        self.inventory.set_slot(menu_slot, item);
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: menu_slot as i16,
+            item,
+        })?;
+        self.sync_equipment()
+    }
+
+    /// Intercambia la casilla seleccionada de la barra rápida con la mano secundaria.
+    fn swap_offhand(&mut self) -> Result<(), SessionError> {
+        let hotbar_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        let main = self.inventory.slot(hotbar_slot);
+        let offhand = self.inventory.slot(inventory::OFFHAND_MENU_SLOT);
+        self.inventory.set_slot(hotbar_slot, offhand);
+        self.inventory.set_slot(inventory::OFFHAND_MENU_SLOT, main);
+        self.using_item = None;
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: hotbar_slot as i16,
+            item: offhand,
+        })?;
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: inventory::OFFHAND_MENU_SLOT as i16,
+            item: main,
         })?;
         self.sync_equipment()
     }
@@ -1395,6 +1544,7 @@ where
         }
         self.drop_inventory()?;
         self.dead = true;
+        self.using_item = None;
         self.vitals.health = 0.0;
         self.fall_distance = 0.0;
         self.send_health()?;

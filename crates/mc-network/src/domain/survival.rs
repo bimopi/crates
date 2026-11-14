@@ -8,6 +8,8 @@ pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
 pub const SAFE_FALL_DISTANCE: f32 = 3.0;
 pub const VOID_DAMAGE_PER_TICK: f32 = 4.0;
+/// Tiempo que se tarda en comer, como el uso de comida de vanilla.
+pub const EAT_DURATION: Duration = Duration::from_millis(1600);
 
 /// Vida y hambre de un jugador. El agotamiento baja primero la saturación y después la comida.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -97,6 +99,19 @@ pub fn add_exhaustion(vitals: &mut Vitals, amount: f32, difficulty: i32) {
             vitals.food = (vitals.food - 1).max(0);
         }
     }
+}
+
+/// Se puede comer si la comida siempre se puede comer o si falta comida.
+pub fn can_eat(vitals: &Vitals, always_edible: bool) -> bool {
+    always_edible || vitals.food < MAX_FOOD
+}
+
+/// Aplica la comida, como `FoodData.eat`: primero sube la comida y después la
+/// saturación, que queda limitada por la comida nueva.
+pub fn eat(vitals: &mut Vitals, nutrition: i32, saturation_modifier: f32) {
+    vitals.food = (vitals.food + nutrition).min(MAX_FOOD);
+    vitals.saturation =
+        (vitals.saturation + nutrition as f32 * saturation_modifier * 2.0).min(vitals.food as f32);
 }
 
 pub fn tick_vitals(vitals: &mut Vitals, ticks: i32, difficulty: i32) {
@@ -205,5 +220,33 @@ mod tests {
         assert!(!in_void(-128.0));
         assert!(in_void(-128.1));
         assert!(!in_void(64.0));
+    }
+
+    #[test]
+    fn eating_at_full_food_only_fills_saturation_up_to_the_cap() {
+        let mut vitals = Vitals::FULL;
+        vitals.saturation = 19.0;
+        eat(&mut vitals, 4, 0.3);
+        assert_eq!(vitals.food, MAX_FOOD);
+        assert!((vitals.saturation - 20.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn eating_bread_raises_food_and_saturation() {
+        let mut vitals = Vitals::FULL;
+        vitals.food = 10;
+        vitals.saturation = 0.0;
+        eat(&mut vitals, 5, 0.6);
+        assert_eq!(vitals.food, 15);
+        assert!((vitals.saturation - 6.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn cannot_eat_at_full_food_unless_always_edible() {
+        let mut vitals = Vitals::FULL;
+        assert!(!can_eat(&vitals, false));
+        assert!(can_eat(&vitals, true));
+        vitals.food = MAX_FOOD - 1;
+        assert!(can_eat(&vitals, false));
     }
 }

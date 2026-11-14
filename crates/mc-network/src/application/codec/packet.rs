@@ -94,6 +94,13 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 sequence,
             }
         }
+        (ProtocolState::Play, 0x43) => {
+            let hand = reader.read_varint()?;
+            let _sequence = reader.read_varint()?;
+            let _yaw = reader.read_f32()?;
+            let _pitch = reader.read_f32()?;
+            ServerboundPacket::UseItem { hand }
+        }
         (ProtocolState::Play, 0x09) => ServerboundPacket::Chat {
             message: reader.read_string(MAX_CHAT_LENGTH)?,
         },
@@ -764,6 +771,23 @@ mod tests {
         assert_eq!(
             decoded,
             Decoded::Packet(ServerboundPacket::ContainerClose { container_id: 0 })
+        );
+    }
+
+    #[test]
+    fn use_item_decodes_the_hand() {
+        let payload = [0x43, 0x01, 0x07, 0, 0, 0, 0, 0, 0, 0, 0];
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::UseItem { hand: 1 })
+        );
+
+        let payload = [0x43, 0x00, 0x00, 0, 0, 0, 0, 0, 0, 0, 0];
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::UseItem { hand: 0 })
         );
     }
 
