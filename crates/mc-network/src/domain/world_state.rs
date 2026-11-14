@@ -218,6 +218,18 @@ impl WorldState {
         )
     }
 
+    /// Hay un bloque sólido justo bajo los pies. Pararse en y=64 cuenta; un salto, no.
+    pub fn supports_body(&self, x: f64, y: f64, z: f64) -> bool {
+        self.box_hits_solid(
+            x - PLAYER_HALF_WIDTH + BOX_INSET,
+            y - 0.05,
+            z - PLAYER_HALF_WIDTH + BOX_INSET,
+            x + PLAYER_HALF_WIDTH - BOX_INSET,
+            y,
+            z + PLAYER_HALF_WIDTH - BOX_INSET,
+        )
+    }
+
     /// El destino y el tramo hasta él caben fuera de los bloques sólidos.
     pub fn passage_clear(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
         let dx = to.0 - from.0;
@@ -669,6 +681,9 @@ mod tests {
     fn feet_on_the_floor_are_clear_and_a_body_inside_stone_is_not() {
         let world = WorldState::default();
         assert!(!world.blocks_body(0.5, 64.0, 0.5));
+        assert!(world.supports_body(0.5, 64.0, 0.5));
+        assert!(!world.supports_body(0.5, 64.2, 0.5));
+        assert!(!world.supports_body(0.5, 70.0, 0.5));
         assert!(world.blocks_body(0.5, 63.5, 0.5));
         assert!(world.passage_clear((0.5, 64.0, 0.5), (0.5, 70.0, 0.5)));
         assert!(!world.passage_clear((0.5, 64.0, 0.5), (0.5, 50.0, 0.5)));

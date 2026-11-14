@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-El mundo ya avanza a 20 ticks por segundo, el cuerpo no entra en los bloques y el objeto del suelo cae. Lo siguiente es el daño de caída y el vacío. En creativo, volar sigue sin recibir daño.
+El cuerpo ya recibe daño de caída y el vacío mata. Lo siguiente es el inventario completo: las 36 casillas, la armadura y la mano secundaria, con el clic del contenedor.
 
 ## Ya está
 
@@ -18,6 +18,7 @@ El mundo ya avanza a 20 ticks por segundo, el cuerpo no entra en los bloques y e
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
+- Daño de caída: tres bloques no hacen nada y cada bloque de más quita medio corazón. En creativo o volando no cuenta. Por debajo de y=-128 el vacío quita dos corazones por tick, también en creativo.
 - Otros jugadores: movimiento relativo, giro de la cabeza y objeto en la mano. La piel es la de Steve o Alex.
 - Chat de sistema, keepalive y estos comandos: `/help`, `/spawn`, `/list`, `/say`, `/me`, `/tp`, `/gamemode`, `/weather`, `/difficulty`, `/time`, `/block`.
 
@@ -42,7 +43,6 @@ Mientras el juego siga creciendo dentro de la sesión de red, cada sistema nuevo
 
 El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
 
-- Caída, daño de caída y vacío. En creativo, volar sigue sin recibir daño.
 - Inventario completo del jugador: las 36 casillas, armadura y mano secundaria, con el clic del contenedor. Hoy solo se actualiza la barra rápida. La fila que se manda al entrar no se puede mover.
 - Comer. Sin esto el hambre solo baja.
 - Dureza y velocidad reales según la herramienta. Hoy la tierra, la piedra y la obsidiana tienen tiempos fijos y cualquier bloque suelta su objeto aunque la herramienta no corresponda.
@@ -205,7 +205,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 - Herramientas, durabilidad y la tabla completa de dureza. Los bloques que no están en la lista tardan un segundo y medio.
 - Botín correcto, toque de seda y fortuna.
 - Orientación al colocar.
-- Daño de caída, vacío, ahogamiento, fuego, lava, asfixia, veneno y ataque.
+- Ahogamiento, fuego, lava, asfixia, veneno y ataque.
 - Armadura y protección.
 - Efectos y pociones.
 - Experiencia.

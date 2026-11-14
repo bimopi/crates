@@ -123,6 +123,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     sent_ready: bool,
     vitals: Vitals,
     vitals_at: Instant,
+    fall_distance: f32,
     dead: bool,
     breaking: Option<(BlockCoord, Instant)>,
 }
@@ -189,6 +190,7 @@ where
             sent_ready: false,
             vitals: Vitals::FULL,
             vitals_at: Instant::now(),
+            fall_distance: 0.0,
             dead: false,
             breaking: None,
         }
@@ -379,6 +381,7 @@ where
                 if action == 0 && self.dead {
                     self.dead = false;
                     self.vitals = Vitals::FULL;
+                    self.fall_distance = 0.0;
                     self.send_health()?;
                     self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5)?;
                 }
@@ -410,6 +413,9 @@ where
             }
             ServerboundPacket::PlayerAbilities { flying } => {
                 self.flying = flying;
+                if flying {
+                    self.fall_distance = 0.0;
+                }
                 self.send_abilities()?;
                 Ok(true)
             }
@@ -437,8 +443,11 @@ where
                     self.ensure_chunks(x, z)?;
                     if let Some(previous) = previous {
                         self.exhaust_from_move(previous, (x, y, z))?;
+                        self.note_fall(previous, (x, y, z))?;
                     }
-                    self.collect_drops(x, y, z)?;
+                    if !self.dead {
+                        self.collect_drops(x, y, z)?;
+                    }
                 }
                 if let Some((yaw, pitch)) = rotation {
                     self.entities.update_rotation(self.entity_id, yaw, pitch);
@@ -603,6 +612,7 @@ where
             Command::GameMode { creative } => {
                 self.creative = creative;
                 self.flying = false;
+                self.fall_distance = 0.0;
                 if creative {
                     self.dead = false;
                     self.vitals = Vitals::FULL;
@@ -840,6 +850,7 @@ where
     }
 
     fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+        self.fall_distance = 0.0;
         self.ensure_chunks(x, z)?;
         self.teleport_id += 1;
         self.send(&ClientboundPacket::PlayerPosition {
@@ -1180,6 +1191,54 @@ where
         self.note_exhaustion(amount as f32)
     }
 
+    fn note_fall(
+        &mut self,
+        from: (f64, f64, f64),
+        to: (f64, f64, f64),
+    ) -> Result<(), SessionError> {
+        if self.creative || self.flying || self.dead {
+            self.fall_distance = 0.0;
+            return Ok(());
+        }
+        let supported = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .supports_body(to.0, to.1, to.2);
+        let descended = (from.1 - to.1) as f32;
+        let (distance, damage) = survival::step_fall(self.fall_distance, descended, supported);
+        self.fall_distance = distance;
+        if damage > 0.0 {
+            self.apply_damage(damage, format!("{} cayó desde muy alto", self.player_name))?;
+        }
+        Ok(())
+    }
+
+    fn apply_void(&mut self, ticks: i32) -> Result<(), SessionError> {
+        let Some((_, y, _)) = self.feet() else {
+            return Ok(());
+        };
+        if !survival::in_void(y) {
+            return Ok(());
+        }
+        self.apply_damage(
+            survival::VOID_DAMAGE_PER_TICK * ticks as f32,
+            format!("{} cayó al vacío", self.player_name),
+        )
+    }
+
+    fn apply_damage(&mut self, amount: f32, message: String) -> Result<(), SessionError> {
+        if self.dead || amount <= 0.0 {
+            return Ok(());
+        }
+        self.vitals.health = (self.vitals.health - amount).max(0.0);
+        if self.vitals.health <= 0.0 {
+            self.die_with(message)
+        } else {
+            self.send_health()
+        }
+    }
+
     fn note_exhaustion(&mut self, amount: f32) -> Result<(), SessionError> {
         if self.creative || amount <= 0.0 {
             return Ok(());
@@ -1200,24 +1259,23 @@ where
         if !self.joined {
             return Ok(());
         }
-        if self.creative || self.dead {
-            self.vitals_at = Instant::now();
-        } else {
-            let elapsed = self.vitals_at.elapsed();
-            self.vitals_at = Instant::now();
-            let ticks = i32::try_from(elapsed.as_millis() / 50)
-                .unwrap_or(40)
-                .min(40);
-            if ticks > 0 {
-                let difficulty = self.difficulty();
-                let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
-                survival::tick_vitals(&mut self.vitals, ticks, difficulty);
-                if self.vitals.health <= 0.0 {
-                    self.die()?;
-                } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
-                    self.send_health()?;
-                }
+        let elapsed = self.vitals_at.elapsed();
+        self.vitals_at = Instant::now();
+        let ticks = i32::try_from(elapsed.as_millis() / 50)
+            .unwrap_or(40)
+            .min(40);
+        if ticks > 0 && !self.dead && !self.creative {
+            let difficulty = self.difficulty();
+            let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
+            survival::tick_vitals(&mut self.vitals, ticks, difficulty);
+            if self.vitals.health <= 0.0 {
+                self.die()?;
+            } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
+                self.send_health()?;
             }
+        }
+        if ticks > 0 && !self.dead {
+            self.apply_void(ticks)?;
         }
         if self.dead {
             return Ok(());
@@ -1265,17 +1323,22 @@ where
     }
 
     fn die(&mut self) -> Result<(), SessionError> {
+        self.die_with(format!("{} murió", self.player_name))
+    }
+
+    fn die_with(&mut self, text: String) -> Result<(), SessionError> {
         if self.dead {
             return Ok(());
         }
         self.dead = true;
         self.vitals.health = 0.0;
+        self.fall_distance = 0.0;
         self.send_health()?;
-        self.broadcast_system(format!("{} murió", self.player_name))
+        self.broadcast_system(text)
     }
 
     fn send_health(&mut self) -> Result<(), SessionError> {
-        let (health, food, saturation) = if self.creative {
+        let (health, food, saturation) = if self.creative && !self.dead {
             (
                 Vitals::FULL.health,
                 Vitals::FULL.food,

@@ -1,10 +1,13 @@
 use std::time::Duration;
 
 use super::block_items;
+use super::flat_world::MIN_Y;
 
 pub const ITEM_ENTITY_TYPE: i32 = 72;
 pub const MAX_HEALTH: f32 = 20.0;
 pub const MAX_FOOD: i32 = 20;
+pub const SAFE_FALL_DISTANCE: f32 = 3.0;
+pub const VOID_DAMAGE_PER_TICK: f32 = 4.0;
 
 /// Vida y hambre de un jugador. El agotamiento baja primero la saturación y después la comida.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,6 +52,35 @@ pub fn dropped_item(state: i32) -> Option<i32> {
         return None;
     }
     block_items::item_for_state(state)
+}
+
+/// Daño en puntos de vida al aterrizar. Tres bloques son gratis; cada bloque de más es medio corazón.
+pub fn fall_damage(distance: f32) -> f32 {
+    let damage = (distance - SAFE_FALL_DISTANCE).ceil();
+    if damage > 0.0 {
+        damage
+    } else {
+        0.0
+    }
+}
+
+/// Suma la bajada y, si ya hay suelo, devuelve el daño y pone la cuenta a cero.
+pub fn step_fall(distance: f32, descended: f32, supported: bool) -> (f32, f32) {
+    let distance = if descended > 0.0 {
+        distance + descended
+    } else {
+        distance
+    };
+    if supported {
+        (0.0, fall_damage(distance))
+    } else {
+        (distance, 0.0)
+    }
+}
+
+/// Por debajo del mundo, 64 bloques más abajo del mínimo, como el vacío de vanilla.
+pub fn in_void(y: f64) -> bool {
+    y < f64::from(MIN_Y) - 64.0
 }
 
 pub fn add_exhaustion(vitals: &mut Vitals, amount: f32, difficulty: i32) {
@@ -159,5 +191,19 @@ mod tests {
         assert_eq!(break_time(10), Some(Duration::from_millis(750)));
         assert_eq!(dropped_item(1), Some(2));
         assert_eq!(dropped_item(88), None);
+    }
+
+    #[test]
+    fn falling_three_blocks_is_safe_and_the_void_starts_below_the_world() {
+        assert_eq!(fall_damage(3.0), 0.0);
+        assert_eq!(fall_damage(4.0), 1.0);
+        assert_eq!(fall_damage(5.5), 3.0);
+        assert_eq!(step_fall(0.0, 2.0, true), (0.0, 0.0));
+        assert_eq!(step_fall(0.0, 5.0, true), (0.0, 2.0));
+        assert_eq!(step_fall(4.0, 1.0, false), (5.0, 0.0));
+        assert_eq!(step_fall(4.5, 0.0, true), (0.0, 2.0));
+        assert!(!in_void(-128.0));
+        assert!(in_void(-128.1));
+        assert!(!in_void(64.0));
     }
 }
