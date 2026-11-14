@@ -165,7 +165,6 @@ impl WorldState {
 #[cfg(test)]
 mod creature_tests {
     use super::*;
-    use crate::domain::terrain::Biome;
 
     #[test]
     fn mobs_appear_on_grass_near_a_player_and_leave_when_it_goes_away() {
@@ -186,7 +185,7 @@ mod creature_tests {
         assert!(added > 0, "ningún spawn en 6000 tics");
         for mob in &mobs {
             let column = world.column_at(mob.x.floor() as i32, mob.z.floor() as i32);
-            assert_eq!(column.biome, Biome::Plains);
+            assert!(column.biome.grassy(), "{:?}", column.biome);
             let distance = mob.x.hypot(mob.z);
             assert!(distance <= mobs::DESPAWN_DISTANCE, "criatura a {distance:.1}");
         }
@@ -276,7 +275,7 @@ mod creature_tests {
         }
         for mob in world.mobs() {
             let column = world.column_at(mob.x.floor() as i32, mob.z.floor() as i32);
-            assert_eq!(column.biome, Biome::Plains);
+            assert!(column.biome.grassy(), "{:?}", column.biome);
             assert_eq!(mob.y, terrain::standing_y(column));
         }
     }

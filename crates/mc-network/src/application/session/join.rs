@@ -22,7 +22,7 @@ where
     fn unburied(&self, x: f64, y: f64, z: f64) -> f64 {
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         if world.blocks_body(x, y, z) {
-            f64::from(world.surface_at(x.floor() as i32, z.floor() as i32) + 1)
+            f64::from(world.column_at(x.floor() as i32, z.floor() as i32).sky_top + 1)
         } else {
             y
         }
@@ -179,12 +179,12 @@ where
         }
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
             Self::spawn_position(stored.as_ref());
-        let spawn_y = self.unburied(spawn_x, spawn_y, spawn_z);
         self.view_distance = self.wanted_view_distance();
         self.send(&ClientboundPacket::SetChunkCacheRadius {
             radius: self.view_distance,
         })?;
         self.ensure_chunks(spawn_x, spawn_z)?;
+        let spawn_y = self.unburied(spawn_x, spawn_y, spawn_z);
         self.send_existing_drops()?;
         self.send_existing_mobs()?;
         self.send_position(spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch)?;

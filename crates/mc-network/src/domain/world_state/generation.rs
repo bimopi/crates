@@ -1,9 +1,16 @@
+/// Columnas de un chunk y su vegetación. La vegetación no es un cambio del jugador.
+#[derive(Debug)]
+struct ChunkTerrain {
+    columns: Box<[Column; 256]>,
+    decor: HashMap<(u8, i32), i32>,
+}
+
 impl WorldState {
     /// Terreno de una columna: el de la caché si su chunk ya se preparó, o el del ruido.
     pub fn column_at(&self, x: i32, z: i32) -> Column {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         match self.terrain.get(&chunk) {
-            Some(columns) => columns[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize],
+            Some(terrain) => terrain.columns[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize],
             None => terrain::column(x, z),
         }
     }
@@ -26,7 +33,7 @@ impl WorldState {
             .unwrap_or(1)
             .min(missing.len());
         let per_thread = missing.len().div_ceil(threads);
-        let computed: Vec<((i32, i32), ChunkColumns)> = std::thread::scope(|scope| {
+        let computed: Vec<((i32, i32), ChunkTerrain)> = std::thread::scope(|scope| {
             let handles: Vec<_> = missing
                 .chunks(per_thread)
                 .map(|part| {
@@ -46,11 +53,18 @@ impl WorldState {
     }
 
     /// Estado de un bloque según el terreno generado, sin contar los cambios de jugadores.
+    /// La vegetación del chunk, si ya se preparó, tapa al suelo.
     pub fn terrain_block(&self, position: BlockCoord) -> i32 {
-        if position.y <= FLOOR_TOP_Y {
-            return default_block_state(position.y);
+        if let Some(state) = self.decor_at(position) {
+            return state;
         }
         block_in_column(self.column_at(position.x, position.z), position.y)
+    }
+
+    fn decor_at(&self, position: BlockCoord) -> Option<i32> {
+        let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+        let local = (position.z.rem_euclid(16) * 16 + position.x.rem_euclid(16)) as u8;
+        self.terrain.get(&chunk)?.decor.get(&(local, position.y)).copied()
     }
 
     /// Columnas de un chunk, en orden z·16 + x.
@@ -65,11 +79,14 @@ impl WorldState {
 
     /// Bioma de cada celda de 4×4 del chunk, en el orden que pide el paquete (fila por z).
     pub fn chunk_biomes(&self, chunk_x: i32, chunk_z: i32) -> [Biome; 16] {
-        std::array::from_fn(|cell| {
+        let mut biomes = std::array::from_fn(|cell| {
             let x = chunk_x * 16 + (cell % 4) as i32 * 4 + 2;
             let z = chunk_z * 16 + (cell / 4) as i32 * 4 + 2;
             self.column_at(x, z).biome
-        })
+        });
+        // El paquete de chunk admite como mucho 8 biomas distintos en la paleta.
+        cap_biome_palette(&mut biomes);
+        biomes
     }
 
     /// Altura del terreno de una columna, para la luz de un chunk sin ediciones.
@@ -81,7 +98,7 @@ impl WorldState {
     /// a la vista y aire encima. Respeta los bloques que haya puesto un jugador.
     fn walkable_ground(&self, x: i32, z: i32) -> Option<f64> {
         let column = self.column_at(x, z);
-        if column.biome != Biome::Plains {
+        if !column.biome.grassy() {
             return None;
         }
         let top = BlockCoord::new(x, column.height, z);
@@ -91,16 +108,40 @@ impl WorldState {
     }
 }
 
-/// Las 256 columnas de un chunk, en orden z·16 + x.
-type ChunkColumns = Box<[Column; 256]>;
+/// Si un chunk cae en una esquina de muchos biomas, se queda con los 8 más repetidos.
+fn cap_biome_palette(biomes: &mut [Biome; 16]) {
+    let mut counts: Vec<(Biome, usize)> = Vec::new();
+    for biome in biomes.iter() {
+        if let Some(entry) = counts.iter_mut().find(|(known, _)| known == biome) {
+            entry.1 += 1;
+        } else {
+            counts.push((*biome, 1));
+        }
+    }
+    if counts.len() <= 8 {
+        return;
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.registry_name().cmp(b.0.registry_name())));
+    let fallback = counts[0].0;
+    for biome in biomes.iter_mut() {
+        if !counts[..8].iter().any(|(known, _)| known == biome) {
+            *biome = fallback;
+        }
+    }
+}
 
-fn generate_terrain((chunk_x, chunk_z): (i32, i32)) -> ChunkColumns {
-    Box::new(std::array::from_fn(|index| {
+fn generate_terrain((chunk_x, chunk_z): (i32, i32)) -> ChunkTerrain {
+    let mut columns = Box::new(std::array::from_fn(|index| {
         terrain::column(
             chunk_x * 16 + (index % 16) as i32,
             chunk_z * 16 + (index / 16) as i32,
         )
-    }))
+    }));
+    let (decor, sky) = super::foliage::decorate(chunk_x, chunk_z, &columns);
+    for (column, top) in columns.iter_mut().zip(sky) {
+        column.sky_top = top;
+    }
+    ChunkTerrain { columns, decor }
 }
 
 #[cfg(test)]
@@ -112,10 +153,10 @@ impl WorldState {
             for chunk_z in -4..=4 {
                 world.terrain.insert(
                     (chunk_x, chunk_z),
-                    Box::new([Column {
-                        height: FLOOR_TOP_Y,
-                        biome: Biome::Plains,
-                    }; 256]),
+                    ChunkTerrain {
+                        columns: Box::new([Column::new(FLOOR_TOP_Y, Biome::Plains); 256]),
+                        decor: HashMap::new(),
+                    },
                 );
             }
         }
@@ -166,5 +207,67 @@ mod generation_tests {
         assert!(world.set_block_state(top, BLOCK_STATE_STONE));
         assert_eq!(world.block_state(top), BLOCK_STATE_STONE);
         assert_eq!(world.block_state(BlockCoord::new(0, 0, 0)), BLOCK_STATE_STONE);
+    }
+
+    #[test]
+    fn plants_do_not_stop_a_player_and_a_trunk_does() {
+        use super::super::foliage;
+        let mut world = WorldState::flat();
+        let cell = BlockCoord::new(0, 80, 0);
+        assert!(world.set_block_state(cell, foliage::SHORT_GRASS));
+        assert!(!world.blocks_body(0.5, 80.0, 0.5));
+        assert!(world.set_block_state(cell, 141));
+        assert!(world.blocks_body(0.5, 80.0, 0.5));
+    }
+
+    #[test]
+    fn forests_grow_trees_and_grass_and_oceans_hold_water() {
+        use super::super::foliage;
+        use super::fluid;
+        let mut world = WorldState::default();
+        let mut forest = None;
+        let mut ocean = None;
+        let mut seen = std::collections::HashSet::new();
+        for x in (-1600..1600).step_by(32) {
+            for z in (-1600..1600).step_by(32) {
+                let column = terrain::column(x, z);
+                seen.insert(column.biome);
+                if forest.is_none() && column.biome == Biome::Forest {
+                    forest = Some((x, z));
+                }
+                if ocean.is_none() && column.biome.oceanic() && column.height < terrain::SEA_LEVEL - 1 {
+                    ocean = Some((x, z));
+                }
+            }
+        }
+        assert!(seen.len() >= 8, "biomas {seen:?}");
+        let (x, z) = ocean.expect("no hay océano");
+        let surface = world.block_state(BlockCoord::new(x, terrain::SEA_LEVEL, z));
+        assert!(
+            surface == fluid::WATER || surface == terrain::ICE,
+            "superficie {surface} en {x},{z}"
+        );
+        assert_eq!(world.block_state(BlockCoord::new(x, 40, z)), BLOCK_STATE_STONE);
+
+        let (x, z) = forest.expect("no hay bosque");
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        world.prepare_terrain(&[chunk]);
+        let states = world.chunk_block_states(chunk.0, chunk.1);
+        let leaves = states.iter().filter(|state| foliage::opacity(**state) == 1).count();
+        let grass = states.iter().filter(|state| **state == foliage::SHORT_GRASS).count();
+        assert!(leaves > 20, "hojas {leaves}");
+        assert!(grass > 0, "sin pasto");
+        for section in 0..SECTION_COUNT {
+            let cells = &states[section * 4096..(section + 1) * 4096];
+            let unique = cells.iter().collect::<std::collections::HashSet<_>>().len();
+            assert!(unique <= 256, "sección {section} tiene {unique} estados");
+        }
+        assert!(world.chunk_biomes(chunk.0, chunk.1).iter().collect::<std::collections::HashSet<_>>().len() <= 8);
+        let height = world.column_at(x, z).height;
+        let index = ((height - MIN_Y) / 16) as usize * 4096
+            + ((height - MIN_Y) % 16) as usize * 256
+            + z.rem_euclid(16) as usize * 16
+            + x.rem_euclid(16) as usize;
+        assert_eq!(states[index], world.block_state(BlockCoord::new(x, height, z)));
     }
 }

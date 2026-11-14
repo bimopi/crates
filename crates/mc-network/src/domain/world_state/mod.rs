@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use super::block_items;
 use super::falling_states::is_falling;
 use super::flat_world::{
-    chunk_coord, default_block_state, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y,
+    chunk_coord, BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y,
     SECTION_COUNT, WORLD_HEIGHT,
 };
 use super::fluid;
@@ -160,7 +160,7 @@ pub struct WorldState {
     /// Luz ya calculada de los chunks editados; se tira al cambiar el chunk o un vecino.
     light_cache: HashMap<(i32, i32), ChunkLight>,
     /// Terreno de los chunks ya calculados, por columna en orden z·16 + x.
-    terrain: HashMap<(i32, i32), Box<[Column; 256]>>,
+    terrain: HashMap<(i32, i32), ChunkTerrain>,
     mobs: Vec<Mob>,
     /// Estado del generador de números aleatorios (xorshift64) de las criaturas.
     rng: u64,

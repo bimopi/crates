@@ -66,12 +66,12 @@ impl WorldState {
         (-1..=1).any(|dx| (-1..=1).any(|dz| self.chunk_is_edited(chunk_x + dx, chunk_z + dz)))
     }
 
-    /// Luz de un chunk. Los chunks sin ediciones salen directamente de la altura del
-    /// terreno; los editados, de la caché si sigue válida, o la calculan y la guardan.
+    /// Luz de un chunk. Los chunks sin ediciones bajan la luz del cielo por la columna
+    /// (las hojas la frenan); los editados, de la caché si sigue válida, o la calculan.
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
         if !self.chunk_needs_light(chunk_x, chunk_z) {
-            let heights = self.chunk_columns(chunk_x, chunk_z).map(|column| column.height);
-            return light::terrain_light(&heights);
+            let sky_tops = self.chunk_columns(chunk_x, chunk_z).map(|column| column.sky_top);
+            return light::shaded_columns(chunk_x, chunk_z, &sky_tops, |position| self.block_state(position));
         }
         if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
             return cached.clone();
@@ -129,14 +129,14 @@ impl WorldState {
 
     pub fn chunk_block_states(&self, chunk_x: i32, chunk_z: i32) -> Vec<i32> {
         let columns = self.chunk_columns(chunk_x, chunk_z);
-        let highest = columns.iter().map(|column| column.height).max().unwrap_or(i32::MIN);
+        let highest = columns.iter().map(|column| column.sky_top).max().unwrap_or(i32::MIN);
         let mut states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
         for section in 0..SECTION_COUNT {
             let base_y = MIN_Y + section as i32 * 16;
             let cells = section * 4096..(section + 1) * 4096;
-            // Las secciones enteras bajo 63 son suelo de piedra y las enteras sobre la
-            // superficie más alta son aire (ya inicializado): no hace falta recorrerlas.
-            if base_y + 15 <= FLOOR_TOP_Y {
+            // Las secciones enteras bajo la piedra profunda y las enteras sobre la
+            // copa más alta son aire (ya inicializado): no hace falta recorrerlas.
+            if base_y + 15 <= terrain::DEEP_STONE_TOP {
                 states[cells].fill(BLOCK_STATE_STONE);
                 continue;
             }
@@ -151,6 +151,13 @@ impl WorldState {
                 }
             }
         }
+        if let Some(generated) = self.terrain.get(&(chunk_x, chunk_z)) {
+            for (&(local, y), &state) in &generated.decor {
+                if let Some(index) = generated_index(local, y) {
+                    states[index] = state;
+                }
+            }
+        }
         if let Some(overrides) = self.chunk_overrides.get(&(chunk_x, chunk_z)) {
             for (&index, &state) in overrides {
                 states[index] = state;
@@ -158,4 +165,14 @@ impl WorldState {
         }
         states
     }
+}
+
+fn generated_index(local: u8, y: i32) -> Option<usize> {
+    let dy = y - MIN_Y;
+    if dy < 0 || dy >= WORLD_HEIGHT as i32 {
+        return None;
+    }
+    let section = (dy / 16) as usize;
+    let local_y = (dy % 16) as usize;
+    Some(section * 4096 + local_y * 256 + local as usize)
 }

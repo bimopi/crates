@@ -68,6 +68,60 @@ pub fn terrain_light(heights: &[i32; 256]) -> ChunkLight {
     }
 }
 
+/// Luz de cielo de un chunk sin ediciones, bajando por cada columna. Las hojas
+/// restan un nivel y el pasto no resta; por debajo de la piedra profunda queda a oscuras.
+pub fn shaded_columns(
+    chunk_x: i32,
+    chunk_z: i32,
+    sky_tops: &[i32; 256],
+    mut state_at: impl FnMut(BlockCoord) -> i32,
+) -> ChunkLight {
+    let highest = sky_tops.iter().copied().max().unwrap_or(i32::MIN);
+    let low = super::terrain::DEEP_STONE_TOP + 1;
+    let high = highest.max(low);
+    let span = (high - low + 1) as usize;
+    let mut level = [15u8; 256];
+    let mut lit = vec![15u8; span * 256];
+    for y in (low..=high).rev() {
+        let row = (y - low) as usize * 256;
+        for column in 0..256 {
+            let x = chunk_x * 16 + (column % 16) as i32;
+            let z = chunk_z * 16 + (column / 16) as i32;
+            let damp = super::foliage::opacity(state_at(BlockCoord::new(x, y, z)));
+            level[column] = level[column].saturating_sub(damp);
+            lit[row + column] = level[column];
+        }
+    }
+    let mut sky = Vec::with_capacity(LIGHT_SECTIONS);
+    for section in 0..LIGHT_SECTIONS {
+        let base_y = MIN_Y - 16 + (section as i32) * 16;
+        let mut bytes = [0u8; SECTION_BYTES];
+        if base_y > highest {
+            bytes.fill(0xff);
+        } else if base_y + 15 >= low {
+            for column in 0..256 {
+                let (x, z) = (column % 16, column / 16);
+                for y_local in 0..16usize {
+                    let y = base_y + y_local as i32;
+                    let value = if y > highest {
+                        15
+                    } else if y < low {
+                        0
+                    } else {
+                        lit[(y - low) as usize * 256 + column]
+                    };
+                    set_nibble(&mut bytes, (y_local << 8) | (z << 4) | x, value);
+                }
+            }
+        }
+        sky.push(bytes);
+    }
+    ChunkLight {
+        sky,
+        block: vec![[0x00; SECTION_BYTES]; LIGHT_SECTIONS],
+    }
+}
+
 /// Calcula la luz de cielo y de bloque de un chunk. `state_at` devuelve el
 /// estado de cualquier bloque, incluidos los vecinos fuera del chunk.
 pub fn compute(chunk_x: i32, chunk_z: i32, state_at: impl Fn(BlockCoord) -> i32) -> ChunkLight {
@@ -148,6 +202,9 @@ pub fn block_at(light: &ChunkLight, x: usize, y: i32, z: usize) -> u8 {
 /// Emisión y opacidad de un estado, con atajos para el aire y la piedra.
 #[inline]
 fn state_light(state: i32) -> (u8, u8) {
+    if let Some(light) = super::foliage::light_override(state) {
+        return light;
+    }
     match state {
         0 => (0, 0),
         1 => (0, 15),

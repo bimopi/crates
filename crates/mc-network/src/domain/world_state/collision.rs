@@ -42,7 +42,7 @@ impl WorldState {
             return false;
         }
         let state = self.block_state(position);
-        state != BLOCK_STATE_AIR && !fluid::is_fluid(state)
+        state != BLOCK_STATE_AIR && !fluid::is_fluid(state) && !super::foliage::passes_through(state)
     }
 
     /// Hay un bloque sólido justo bajo los pies. Pararse en y=64 cuenta; un salto, no.
