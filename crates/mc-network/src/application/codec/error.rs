@@ -14,4 +14,6 @@ pub enum CodecError {
     TooManyKnownPacks(usize),
     TooManyComponents,
     PaletteTooLarge(usize),
+    /// El paquete comprimido no se puede descomprimir o su tamaño no cuadra.
+    BadCompression,
 }

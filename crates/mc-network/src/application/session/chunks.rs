@@ -63,21 +63,36 @@ where
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .prefill_light(&entered);
+            // Un chunk plano sin ediciones es el mismo cuerpo siempre: se codifica una sola vez.
+            let default_body = crate::application::codec::chunk::default_chunk_body(biome_id)?;
             for (chunk_x, chunk_z) in entered {
-                let (block_states, light) = {
-                    let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                    (
-                        world.chunk_block_states(chunk_x, chunk_z),
-                        world.light_for_chunk(chunk_x, chunk_z),
-                    )
-                };
-                self.send(&ClientboundPacket::LevelChunkWithLight {
-                    x: chunk_x,
-                    z: chunk_z,
-                    biome_id,
-                    block_states,
-                    light,
-                })?;
+                let edited = self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .chunk_is_edited(chunk_x, chunk_z);
+                if edited {
+                    let (block_states, light) = {
+                        let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                        (
+                            world.chunk_block_states(chunk_x, chunk_z),
+                            world.light_for_chunk(chunk_x, chunk_z),
+                        )
+                    };
+                    self.send(&ClientboundPacket::LevelChunkWithLight {
+                        x: chunk_x,
+                        z: chunk_z,
+                        biome_id,
+                        block_states,
+                        light,
+                    })?;
+                } else {
+                    self.send(&ClientboundPacket::LevelChunkBody {
+                        x: chunk_x,
+                        z: chunk_z,
+                        body: default_body.clone(),
+                    })?;
+                }
                 self.loaded_chunks.insert((chunk_x, chunk_z));
             }
             self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;

@@ -34,6 +34,10 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x00);
             writer::write_string(&mut out, &encoder.text_component(reason));
         }
+        ClientboundPacket::LoginCompression { threshold } => {
+            varint::write(&mut out, 0x03);
+            varint::write(&mut out, *threshold);
+        }
         ClientboundPacket::LoginFinished {
             profile,
             session_id,
@@ -148,6 +152,12 @@ pub fn encode_clientbound<E: JsonEncoder>(
         } => {
             varint::write(&mut out, 0x2e);
             chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states, light)?;
+        }
+        ClientboundPacket::LevelChunkBody { x, z, body } => {
+            varint::write(&mut out, 0x2e);
+            out.extend_from_slice(&x.to_be_bytes());
+            out.extend_from_slice(&z.to_be_bytes());
+            out.extend_from_slice(body);
         }
         ClientboundPacket::LightUpdate { x, z, light } => {
             varint::write(&mut out, 0x31);

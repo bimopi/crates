@@ -70,7 +70,26 @@ where
 
     fn send(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
         let payload = packet::encode_clientbound(packet, self.encoder)?;
-        self.transport.write_all(&frame::encode(&payload))?;
+        let frame = self.frame_for(&payload);
+        self.transport.write_all(&frame)?;
         Ok(())
+    }
+
+    /// Enmarca un paquete según la conexión: comprimido desde `set_compression`.
+    fn frame_for(&self, payload: &[u8]) -> Vec<u8> {
+        if self.compression {
+            frame::encode_compressed(payload)
+        } else {
+            frame::encode(payload)
+        }
+    }
+
+    /// Lee el siguiente marco de entrada, comprimido o no según la conexión.
+    fn next_frame(&self, buffer: &[u8]) -> Result<Option<(Vec<u8>, usize)>, CodecError> {
+        if self.compression {
+            frame::decode_compressed(buffer)
+        } else {
+            frame::decode(buffer)
+        }
     }
 }

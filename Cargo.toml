@@ -19,3 +19,10 @@ license = "LicenseRef-Proprietary"
 # se hace inservible. 1 da casi toda la velocidad sin disparar el tiempo de compilación.
 [profile.dev]
 opt-level = 1
+
+# La compresión de paquetes corre en cada entrada: sus dependencias van optimizadas.
+[profile.dev.package.miniz_oxide]
+opt-level = 3
+
+[profile.dev.package.flate2]
+opt-level = 3

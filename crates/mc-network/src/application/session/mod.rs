@@ -138,6 +138,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     breaking: Option<(BlockCoord, Instant)>,
     /// Casilla de menú y momento en que empezó a comerse, si se está comiendo.
     using_item: Option<(Instant, i16)>,
+    /// Compresión de paquetes activa: se activa al enviar set_compression en el login.
+    compression: bool,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -208,6 +210,7 @@ where
             dead: false,
             breaking: None,
             using_item: None,
+            compression: false,
         }
     }
 
@@ -232,7 +235,7 @@ where
                 }
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
-                    while let Some((payload, consumed)) = frame::decode(&buffer)? {
+                    while let Some((payload, consumed)) = self.next_frame(&buffer)? {
                         buffer.drain(..consumed);
                         match packet::decode_serverbound(self.state, &payload)? {
                             Decoded::Packet(received) => {
@@ -261,7 +264,14 @@ where
             }
         }
         for bytes in pending {
-            self.transport.write_all(&bytes)?;
+            if self.compression {
+                // Las difusiones llegan como marcos sin comprimir: se reenmarcan para esta conexión.
+                if let Some((payload, _)) = frame::decode(&bytes)? {
+                    self.transport.write_all(&frame::encode_compressed(&payload))?;
+                }
+            } else {
+                self.transport.write_all(&bytes)?;
+            }
         }
         Ok(())
     }
@@ -324,6 +334,11 @@ where
                 let session_id = self.profiles.new_session_id();
                 self.uuid = profile.id;
                 self.player_name = name;
+                // Como vanilla: primero se avisa del umbral sin comprimir y a partir de ahí todo va comprimido.
+                self.send(&ClientboundPacket::LoginCompression {
+                    threshold: frame::COMPRESSION_THRESHOLD as i32,
+                })?;
+                self.compression = true;
                 self.send(&ClientboundPacket::LoginFinished {
                     profile,
                     session_id,

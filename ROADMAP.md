@@ -60,7 +60,8 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 ### 2. El mundo reacciona
 
-- Agua y lava: ahogarse y quemarse. El flujo y los cubos ya están.
+- Agua y lava: ahogarse y quemarse. El flujo y los cubos ya están. Una fuente sobre suelo forma un charco de 113 bloques, como vanilla.
+- Entrada al mundo: el cliente recibe la paquetería comprimida y los chunks sin ediciones se codifican una sola vez. Entrada en caliente: unos 0,1 s para 441 chunks (antes 1,45 s). Enviados por cable: 137 KB (antes 15,6 MB).
 - Actualización de vecinos: antorchas que se caen, cultivos que necesitan tierra, puertas que abren.
 - Redstone mínimo: polvo, antorcha, repetidor, comparador, palanca, botón, placa de presión y pistón.
 - Tick aleatorio: hierba, cultivos, hojas, hielo.
@@ -125,7 +126,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 ### 9. Protocolo y operación que el cliente ya espera
 
-- Compresión de paquetes.
+- Compresión de paquetes: hecha (zlib desde 256 bytes, como vanilla). Pendiente: revisar el umbral y el nivel de compresión con clientes reales.
 - Cifrado y login online, cuando haya cuentas Mojang. El modo offline se queda.
 - Paquete de marca, canales de plugin y paquetes personalizados.
 - Reentrada a configuración.

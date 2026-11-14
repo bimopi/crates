@@ -109,6 +109,9 @@ pub enum ClientboundPacket {
     LoginDisconnect {
         reason: String,
     },
+    LoginCompression {
+        threshold: i32,
+    },
     LoginFinished {
         profile: PlayerProfile,
         session_id: Uuid,
@@ -152,6 +155,12 @@ pub enum ClientboundPacket {
         biome_id: i32,
         block_states: Vec<i32>,
         light: ChunkLight,
+    },
+    /// Chunk cuyo cuerpo ya está codificado (un chunk plano sin ediciones).
+    LevelChunkBody {
+        x: i32,
+        z: i32,
+        body: std::sync::Arc<Vec<u8>>,
     },
     LightUpdate {
         x: i32,
