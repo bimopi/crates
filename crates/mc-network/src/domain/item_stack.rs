@@ -8,7 +8,10 @@ pub struct ItemStack {
 
 impl ItemStack {
     pub const fn empty() -> Self {
-        Self { count: 0, item_id: 0 }
+        Self {
+            count: 0,
+            item_id: 0,
+        }
     }
 
     pub const fn of(item_id: i32) -> Self {

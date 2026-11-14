@@ -51,7 +51,10 @@ impl PlayerStore for PlayerPositions {
     }
 
     fn save(&self, name: &str, position: StoredPosition) {
-        let mut positions = self.positions.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut positions = self
+            .positions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         positions.insert(name.to_owned(), position);
         let mut text = String::new();
         for (name, position) in positions.iter() {

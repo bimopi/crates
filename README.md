@@ -1,5 +1,7 @@
 # Crate: servidor de Minecraft en Rust (arquitectura hexagonal)
 
+Lo que falta, en orden, está en [ROADMAP.md](ROADMAP.md). El mundo avanza a 20 ticks por segundo: el jugador no atraviesa bloques y los objetos del suelo caen.
+
 Workspace de Cargo con un crate por contexto. Cada crate tiene las mismas capas:
 
 ```

@@ -13,7 +13,11 @@ pub fn try_linear_delta(from: (f64, f64, f64), to: (f64, f64, f64)) -> Option<(i
     let xa = encode_block(to.0) - encode_block(from.0);
     let ya = encode_block(to.1) - encode_block(from.1);
     let za = encode_block(to.2) - encode_block(from.2);
-    Some((i16::try_from(xa).ok()?, i16::try_from(ya).ok()?, i16::try_from(za).ok()?))
+    Some((
+        i16::try_from(xa).ok()?,
+        i16::try_from(ya).ok()?,
+        i16::try_from(za).ok()?,
+    ))
 }
 
 pub fn write_f64(out: &mut Vec<u8>, value: f64) {
@@ -36,8 +40,14 @@ mod tests {
     fn linear_delta_uses_4096_units_per_block() {
         assert_eq!(encode_block(1.0), 4096);
         assert_eq!(encode_block(-0.5 / 4096.0), 0);
-        assert_eq!(try_linear_delta((0.0, 64.0, 0.0), (1.0, 64.0, -1.0)), Some((4096, 0, -4096)));
-        assert_eq!(try_linear_delta((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)), Some((0, 0, 0)));
+        assert_eq!(
+            try_linear_delta((0.0, 64.0, 0.0), (1.0, 64.0, -1.0)),
+            Some((4096, 0, -4096))
+        );
+        assert_eq!(
+            try_linear_delta((0.0, 0.0, 0.0), (0.0, 0.0, 0.0)),
+            Some((0, 0, 0))
+        );
         assert_eq!(try_linear_delta((0.0, 0.0, 0.0), (8.0, 0.0, 0.0)), None);
     }
 }

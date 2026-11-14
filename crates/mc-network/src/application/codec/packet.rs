@@ -2,7 +2,9 @@ use crate::domain::flat_world::DIMENSION_KEY;
 use crate::domain::{ClientIntent, ClientboundPacket, KnownPack, ProtocolState, ServerboundPacket};
 use crate::ports::JsonEncoder;
 
-use super::{chunk, entity, error::CodecError, item, nbt, position, reader::Reader, varint, writer};
+use super::{
+    chunk, entity, error::CodecError, item, nbt, position, reader::Reader, varint, writer,
+};
 
 const MAX_HOST_LENGTH: usize = 255;
 const MAX_PLAYER_NAME_LENGTH: usize = 16;
@@ -29,7 +31,8 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
             let host_name = reader.read_string(MAX_HOST_LENGTH)?;
             let port = reader.read_u16()?;
             let intent_id = reader.read_varint()?;
-            let intent = ClientIntent::from_id(intent_id).ok_or(CodecError::UnknownIntent(intent_id))?;
+            let intent =
+                ClientIntent::from_id(intent_id).ok_or(CodecError::UnknownIntent(intent_id))?;
             ServerboundPacket::Intention {
                 protocol_version,
                 host_name,
@@ -50,7 +53,8 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Configuration, 0x03) => ServerboundPacket::ConfigFinish,
         (ProtocolState::Configuration, 0x07) => {
             let count = reader.read_varint()?;
-            let count = usize::try_from(count).map_err(|_| CodecError::InvalidStringLength(count))?;
+            let count =
+                usize::try_from(count).map_err(|_| CodecError::InvalidStringLength(count))?;
             if count > MAX_KNOWN_PACKS {
                 return Err(CodecError::TooManyKnownPacks(count));
             }
@@ -142,7 +146,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
             slot: reader.read_i16()?,
             item: item::read(&mut reader)?,
         },
-        (ProtocolState::Configuration | ProtocolState::Play, _) => return Ok(Decoded::Unknown { id }),
+        (ProtocolState::Configuration | ProtocolState::Play, _) => {
+            return Ok(Decoded::Unknown { id })
+        }
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
     Ok(Decoded::Packet(packet))
@@ -155,7 +161,10 @@ fn write_linear_delta(out: &mut Vec<u8>, delta: (i16, i16, i16), on_ground: bool
     entity::write_i16(out, delta.2);
 }
 
-pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &E) -> Result<Vec<u8>, CodecError> {
+pub fn encode_clientbound<E: JsonEncoder>(
+    packet: &ClientboundPacket,
+    encoder: &E,
+) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::new();
     match packet {
         ClientboundPacket::StatusResponse(status) => {
@@ -170,7 +179,10 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, 0x00);
             writer::write_string(&mut out, &encoder.text_component(reason));
         }
-        ClientboundPacket::LoginFinished { profile, session_id } => {
+        ClientboundPacket::LoginFinished {
+            profile,
+            session_id,
+        } => {
             varint::write(&mut out, 0x02);
             writer::write_uuid(&mut out, profile.id);
             writer::write_string(&mut out, &profile.name);
@@ -193,7 +205,10 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
                 writer::write_string(&mut out, &pack.version);
             }
         }
-        ClientboundPacket::RegistryData { registry, entry_ids } => {
+        ClientboundPacket::RegistryData {
+            registry,
+            entry_ids,
+        } => {
             varint::write(&mut out, 0x07);
             writer::write_string(&mut out, registry);
             varint::write(&mut out, entry_ids.len() as i32);
@@ -269,7 +284,12 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, 0x0b);
             varint::write(&mut out, *batch_size);
         }
-        ClientboundPacket::LevelChunkWithLight { x, z, biome_id, block_states } => {
+        ClientboundPacket::LevelChunkWithLight {
+            x,
+            z,
+            biome_id,
+            block_states,
+        } => {
             varint::write(&mut out, 0x2e);
             chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states)?;
         }
@@ -283,7 +303,12 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             let packed = (*x as u32 as u64) | ((*z as u32 as u64) << 32);
             out.extend_from_slice(&packed.to_be_bytes());
         }
-        ClientboundPacket::PlayerPosition { teleport_id, x, y, z } => {
+        ClientboundPacket::PlayerPosition {
+            teleport_id,
+            x,
+            y,
+            z,
+        } => {
             varint::write(&mut out, 0x49);
             varint::write(&mut out, *teleport_id);
             out.extend_from_slice(&x.to_be_bytes());
@@ -300,7 +325,10 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, 0x2d);
             out.extend_from_slice(&id.to_be_bytes());
         }
-        ClientboundPacket::BlockUpdate { position: block, state } => {
+        ClientboundPacket::BlockUpdate {
+            position: block,
+            state,
+        } => {
             varint::write(&mut out, 0x08);
             out.extend_from_slice(&position::pack(*block).to_be_bytes());
             varint::write(&mut out, *state);
@@ -405,7 +433,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.extend_from_slice(&0i32.to_be_bytes());
             out.push(1);
         }
-        ClientboundPacket::MoveEntityPos { entity_id, delta, on_ground } => {
+        ClientboundPacket::MoveEntityPos {
+            entity_id,
+            delta,
+            on_ground,
+        } => {
             varint::write(&mut out, 0x36);
             varint::write(&mut out, *entity_id);
             write_linear_delta(&mut out, *delta, *on_ground);
@@ -459,13 +491,20 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             entity::write_f32(&mut out, *pitch);
             out.push(u8::from(*on_ground));
         }
-        ClientboundPacket::SetEquipment { entity_id, item: stack } => {
+        ClientboundPacket::SetEquipment {
+            entity_id,
+            item: stack,
+        } => {
             varint::write(&mut out, 0x68);
             varint::write(&mut out, *entity_id);
             out.push(0);
             item::write(&mut out, *stack);
         }
-        ClientboundPacket::SetHealth { health, food, saturation } => {
+        ClientboundPacket::SetHealth {
+            health,
+            food,
+            saturation,
+        } => {
             varint::write(&mut out, 0x6a);
             entity::write_f32(&mut out, *health);
             varint::write(&mut out, *food);
@@ -492,7 +531,10 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.push(0);
             varint::write(&mut out, 0);
         }
-        ClientboundPacket::SetItemEntity { entity_id, item: stack } => {
+        ClientboundPacket::SetItemEntity {
+            entity_id,
+            item: stack,
+        } => {
             varint::write(&mut out, 0x65);
             varint::write(&mut out, *entity_id);
             out.push(8);
@@ -500,7 +542,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             item::write(&mut out, *stack);
             out.push(0xff);
         }
-        ClientboundPacket::TakeItem { item_id, player_id, amount } => {
+        ClientboundPacket::TakeItem {
+            item_id,
+            player_id,
+            amount,
+        } => {
             varint::write(&mut out, 0x7f);
             varint::write(&mut out, *item_id);
             varint::write(&mut out, *player_id);
@@ -530,7 +576,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             }
             item::write(&mut out, crate::domain::ItemStack::empty());
         }
-        ClientboundPacket::SetContainerSlot { state_id, slot, item: stack } => {
+        ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot,
+            item: stack,
+        } => {
             varint::write(&mut out, 0x14);
             varint::write(&mut out, 0);
             varint::write(&mut out, *state_id);
@@ -565,11 +615,20 @@ mod tests {
 
     #[test]
     fn held_slot_and_creative_slot_use_the_26_3_ids() {
-        let encoded = encode_clientbound(&ClientboundPacket::SetHeldSlot { slot: 3 }, &UnusedEncoder).unwrap();
+        let encoded =
+            encode_clientbound(&ClientboundPacket::SetHeldSlot { slot: 3 }, &UnusedEncoder)
+                .unwrap();
         assert_eq!(encoded, vec![0x6b, 3]);
 
-        let forget = encode_clientbound(&ClientboundPacket::ForgetLevelChunk { x: 1, z: -1 }, &UnusedEncoder).unwrap();
-        assert_eq!(forget, vec![0x26, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01]);
+        let forget = encode_clientbound(
+            &ClientboundPacket::ForgetLevelChunk { x: 1, z: -1 },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(
+            forget,
+            vec![0x26, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01]
+        );
 
         let moved = encode_clientbound(
             &ClientboundPacket::MoveEntityPos {
@@ -594,7 +653,14 @@ mod tests {
         .unwrap();
         assert_eq!(turned, vec![0x39, 5, 1, 64, 0]);
 
-        let head = encode_clientbound(&ClientboundPacket::RotateHead { entity_id: 5, yaw: 90.0 }, &UnusedEncoder).unwrap();
+        let head = encode_clientbound(
+            &ClientboundPacket::RotateHead {
+                entity_id: 5,
+                yaw: 90.0,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
         assert_eq!(head, vec![0x55, 5, 64]);
 
         let equipped = encode_clientbound(
@@ -633,7 +699,10 @@ mod tests {
         assert_eq!(shown, vec![0x65, 5, 8, 7, 1, 2, 0, 0, 0xff]);
 
         let decoded = decode_serverbound(ProtocolState::Play, &[0x36, 0x00, 0x04]).unwrap();
-        assert_eq!(decoded, Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 }));
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 })
+        );
 
         let mut creative = vec![0x39, 0x00, 36];
         creative.extend_from_slice(&[64, 2, 0, 0]);

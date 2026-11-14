@@ -1,4 +1,7 @@
-use super::{BlockCoord, ClientIntent, ItemStack, KnownPack, NetworkTagRegistry, PlayerProfile, ServerStatus, Uuid};
+use super::{
+    BlockCoord, ClientIntent, ItemStack, KnownPack, NetworkTagRegistry, PlayerProfile,
+    ServerStatus, Uuid,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerboundPacket {
@@ -67,52 +70,188 @@ pub struct PlayerInfoEntry {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientboundPacket {
     StatusResponse(ServerStatus),
-    PongResponse { time: i64 },
-    LoginDisconnect { reason: String },
-    LoginFinished { profile: PlayerProfile, session_id: Uuid },
-    EnabledFeatures { features: Vec<String> },
-    SelectKnownPacks { packs: Vec<KnownPack> },
-    RegistryData { registry: String, entry_ids: Vec<String> },
-    UpdateTags { registries: Vec<NetworkTagRegistry> },
+    PongResponse {
+        time: i64,
+    },
+    LoginDisconnect {
+        reason: String,
+    },
+    LoginFinished {
+        profile: PlayerProfile,
+        session_id: Uuid,
+    },
+    EnabledFeatures {
+        features: Vec<String>,
+    },
+    SelectKnownPacks {
+        packs: Vec<KnownPack>,
+    },
+    RegistryData {
+        registry: String,
+        entry_ids: Vec<String>,
+    },
+    UpdateTags {
+        registries: Vec<NetworkTagRegistry>,
+    },
     FinishConfiguration,
-    ConfigurationDisconnect { reason: String },
-    PlayDisconnect { reason: String },
-    PlayLogin { entity_id: i32, dimension_type_id: i32, view_radius: i32 },
-    GameEvent { event: u8, param: f32 },
+    ConfigurationDisconnect {
+        reason: String,
+    },
+    PlayDisconnect {
+        reason: String,
+    },
+    PlayLogin {
+        entity_id: i32,
+        dimension_type_id: i32,
+        view_radius: i32,
+    },
+    GameEvent {
+        event: u8,
+        param: f32,
+    },
     ChunkBatchStart,
-    ChunkBatchFinished { batch_size: i32 },
-    LevelChunkWithLight { x: i32, z: i32, biome_id: i32, block_states: Vec<i32> },
-    SetChunkCacheCenter { x: i32, z: i32 },
-    ForgetLevelChunk { x: i32, z: i32 },
-    PlayerPosition { teleport_id: i32, x: f64, y: f64, z: f64 },
-    KeepAlive { id: i64 },
-    BlockUpdate { position: BlockCoord, state: i32 },
-    BlockChangedAck { sequence: i32 },
-    SystemChat { text: String },
+    ChunkBatchFinished {
+        batch_size: i32,
+    },
+    LevelChunkWithLight {
+        x: i32,
+        z: i32,
+        biome_id: i32,
+        block_states: Vec<i32>,
+    },
+    SetChunkCacheCenter {
+        x: i32,
+        z: i32,
+    },
+    ForgetLevelChunk {
+        x: i32,
+        z: i32,
+    },
+    PlayerPosition {
+        teleport_id: i32,
+        x: f64,
+        y: f64,
+        z: f64,
+    },
+    KeepAlive {
+        id: i64,
+    },
+    BlockUpdate {
+        position: BlockCoord,
+        state: i32,
+    },
+    BlockChangedAck {
+        sequence: i32,
+    },
+    SystemChat {
+        text: String,
+    },
     Abilities {
         invulnerable: bool,
         flying: bool,
         can_fly: bool,
         instabuild: bool,
     },
-    PlayerInfoAdd { entries: Vec<PlayerInfoEntry> },
-    PlayerInfoRemove { uuids: Vec<Uuid> },
-    AddPlayerEntity { entity_id: i32, uuid: Uuid, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
-    RemoveEntities { ids: Vec<i32> },
-    TeleportEntity { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
-    MoveEntityPos { entity_id: i32, delta: (i16, i16, i16), on_ground: bool },
-    MoveEntityPosRot { entity_id: i32, delta: (i16, i16, i16), yaw: f32, pitch: f32, on_ground: bool },
-    MoveEntityRot { entity_id: i32, yaw: f32, pitch: f32, on_ground: bool },
-    RotateHead { entity_id: i32, yaw: f32 },
-    SyncEntityPosition { entity_id: i32, x: f64, y: f64, z: f64, yaw: f32, pitch: f32, on_ground: bool },
-    SetEquipment { entity_id: i32, item: ItemStack },
-    ChangeDifficulty { level: i32, locked: bool },
-    SetTime { total_ticks: i64 },
-    SetContainerContent { state_id: i32, slots: Vec<ItemStack> },
-    SetContainerSlot { state_id: i32, slot: i16, item: ItemStack },
-    SetHeldSlot { slot: i32 },
-    SetHealth { health: f32, food: i32, saturation: f32 },
-    AddEntity { entity_id: i32, uuid: Uuid, entity_type: i32, x: f64, y: f64, z: f64 },
-    SetItemEntity { entity_id: i32, item: ItemStack },
-    TakeItem { item_id: i32, player_id: i32, amount: i32 },
+    PlayerInfoAdd {
+        entries: Vec<PlayerInfoEntry>,
+    },
+    PlayerInfoRemove {
+        uuids: Vec<Uuid>,
+    },
+    AddPlayerEntity {
+        entity_id: i32,
+        uuid: Uuid,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    },
+    RemoveEntities {
+        ids: Vec<i32>,
+    },
+    TeleportEntity {
+        entity_id: i32,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    },
+    MoveEntityPos {
+        entity_id: i32,
+        delta: (i16, i16, i16),
+        on_ground: bool,
+    },
+    MoveEntityPosRot {
+        entity_id: i32,
+        delta: (i16, i16, i16),
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
+    MoveEntityRot {
+        entity_id: i32,
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
+    RotateHead {
+        entity_id: i32,
+        yaw: f32,
+    },
+    SyncEntityPosition {
+        entity_id: i32,
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    },
+    SetEquipment {
+        entity_id: i32,
+        item: ItemStack,
+    },
+    ChangeDifficulty {
+        level: i32,
+        locked: bool,
+    },
+    SetTime {
+        total_ticks: i64,
+    },
+    SetContainerContent {
+        state_id: i32,
+        slots: Vec<ItemStack>,
+    },
+    SetContainerSlot {
+        state_id: i32,
+        slot: i16,
+        item: ItemStack,
+    },
+    SetHeldSlot {
+        slot: i32,
+    },
+    SetHealth {
+        health: f32,
+        food: i32,
+        saturation: f32,
+    },
+    AddEntity {
+        entity_id: i32,
+        uuid: Uuid,
+        entity_type: i32,
+        x: f64,
+        y: f64,
+        z: f64,
+    },
+    SetItemEntity {
+        entity_id: i32,
+        item: ItemStack,
+    },
+    TakeItem {
+        item_id: i32,
+        player_id: i32,
+        amount: i32,
+    },
 }

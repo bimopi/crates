@@ -7,7 +7,13 @@ const SECTION_CELLS: usize = 4096;
 const MIN_INDIRECT_BITS: u32 = 4;
 const MAX_INDIRECT_BITS: u32 = 8;
 
-pub fn write_chunk(out: &mut Vec<u8>, x: i32, z: i32, biome_id: i32, block_states: &[i32]) -> Result<(), CodecError> {
+pub fn write_chunk(
+    out: &mut Vec<u8>,
+    x: i32,
+    z: i32,
+    biome_id: i32,
+    block_states: &[i32],
+) -> Result<(), CodecError> {
     out.extend_from_slice(&x.to_be_bytes());
     out.extend_from_slice(&z.to_be_bytes());
     varint::write(out, 0);
@@ -23,7 +29,10 @@ fn section_buffer(biome_id: i32, block_states: &[i32]) -> Result<Vec<u8>, CodecE
     let mut out = Vec::new();
     for section in 0..SECTION_COUNT {
         let cells = &block_states[section * SECTION_CELLS..(section + 1) * SECTION_CELLS];
-        let non_air = cells.iter().filter(|state| **state != BLOCK_STATE_AIR).count() as i16;
+        let non_air = cells
+            .iter()
+            .filter(|state| **state != BLOCK_STATE_AIR)
+            .count() as i16;
         out.extend_from_slice(&non_air.to_be_bytes());
         out.extend_from_slice(&0i16.to_be_bytes());
         write_block_container(&mut out, cells)?;
@@ -63,7 +72,10 @@ fn write_block_container(out: &mut Vec<u8>, cells: &[i32]) -> Result<(), CodecEr
     let per_long = (64 / bits) as usize;
     let mut data = vec![0u64; SECTION_CELLS.div_ceil(per_long)];
     for (index, state) in cells.iter().enumerate() {
-        let value = palette.iter().position(|candidate| candidate == state).unwrap_or(0) as u64;
+        let value = palette
+            .iter()
+            .position(|candidate| candidate == state)
+            .unwrap_or(0) as u64;
         let long = index / per_long;
         let shift = (index % per_long) as u32 * bits;
         data[long] |= value << shift;

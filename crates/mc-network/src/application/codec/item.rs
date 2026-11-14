@@ -67,6 +67,12 @@ mod tests {
 
         let with_component = vec![1, 2, 1, 0, 4, 2, 0x0a, 0x0b];
         let mut reader = Reader::new(&with_component);
-        assert_eq!(read(&mut reader).unwrap(), ItemStack { count: 1, item_id: 2 });
+        assert_eq!(
+            read(&mut reader).unwrap(),
+            ItemStack {
+                count: 1,
+                item_id: 2
+            }
+        );
     }
 }

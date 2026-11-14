@@ -4,22 +4,26 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use crate::domain::direction::offset_for;
 use crate::domain::block_items;
 use crate::domain::block_palette::{self, HOTBAR_MENU_START, HOTBAR_SIZE};
 use crate::domain::command::{self, Command};
+use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
-    chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
-    VIEW_RADIUS,
+    chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
+    FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
 };
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::survival::{self, Vitals};
 use crate::domain::{
-    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot,
-    ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
+    is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage,
+    GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
+    RegistryCatalog, ServerboundPacket, Uuid, WorldState,
 };
 use crate::ports::transport::Received;
-use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource, StoredPosition, Transport};
+use crate::ports::{
+    Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource,
+    StoredPosition, Transport,
+};
 
 use super::codec::packet::Decoded;
 use super::codec::{entity, error::CodecError, frame, packet};
@@ -256,7 +260,8 @@ where
                 ..
             } => {
                 if protocol_version != PROTOCOL_VERSION {
-                    let reason = format!("Versión incompatible: el servidor usa {GAME_VERSION_NAME}");
+                    let reason =
+                        format!("Versión incompatible: el servidor usa {GAME_VERSION_NAME}");
                     self.send(&ClientboundPacket::LoginDisconnect { reason })?;
                     return Ok(false);
                 }
@@ -298,7 +303,10 @@ where
                 let session_id = self.profiles.new_session_id();
                 self.uuid = profile.id;
                 self.player_name = name;
-                self.send(&ClientboundPacket::LoginFinished { profile, session_id })?;
+                self.send(&ClientboundPacket::LoginFinished {
+                    profile,
+                    session_id,
+                })?;
                 self.login_stage = LoginStage::AwaitingAcknowledgement;
                 Ok(true)
             }
@@ -321,7 +329,8 @@ where
                     return Ok(false);
                 }
                 if packs != vec![KnownPack::vanilla_core()] {
-                    let reason = format!("Tu cliente necesita el paquete vanilla {GAME_VERSION_NAME}");
+                    let reason =
+                        format!("Tu cliente necesita el paquete vanilla {GAME_VERSION_NAME}");
                     self.send(&ClientboundPacket::ConfigurationDisconnect { reason })?;
                     return Ok(false);
                 }
@@ -412,13 +421,18 @@ where
                 if self.dead {
                     return Ok(true);
                 }
-                let previous = self
-                    .entities
-                    .snapshot()
-                    .into_iter()
-                    .find(|player| player.entity_id == self.entity_id)
-                    .map(|player| (player.x, player.y, player.z));
+                let previous = self.feet();
                 if let Some((x, y, z)) = position {
+                    if let Some(previous) = previous {
+                        if !self.accept_position(previous, (x, y, z)) {
+                            self.correct_position(previous.0, previous.1, previous.2)?;
+                            if let Some((yaw, pitch)) = rotation {
+                                self.entities.update_rotation(self.entity_id, yaw, pitch);
+                            }
+                            self.broadcast_motion(None, rotation, on_ground)?;
+                            return Ok(true);
+                        }
+                    }
                     self.entities.update_position(self.entity_id, x, y, z);
                     self.ensure_chunks(x, z)?;
                     if let Some(previous) = previous {
@@ -437,7 +451,13 @@ where
 
     fn spawn_position(&self) -> (f64, f64, f64, f32, f32) {
         match self.player_store.load(&self.player_name) {
-            Some(position) => (position.x, position.y, position.z, position.yaw, position.pitch),
+            Some(position) => (
+                position.x,
+                position.y,
+                position.z,
+                position.yaw,
+                position.pitch,
+            ),
             None => (0.5, f64::from(FLOOR_TOP_Y + 1), 0.5, 0.0, 0.0),
         }
     }
@@ -457,10 +477,21 @@ where
         }
         let desired = chunks_around(center.0, center.1, VIEW_RADIUS);
         let desired_set: HashSet<(i32, i32)> = desired.iter().copied().collect();
-        let entered: Vec<(i32, i32)> = desired.into_iter().filter(|chunk| !self.loaded_chunks.contains(chunk)).collect();
-        let left: Vec<(i32, i32)> = self.loaded_chunks.iter().copied().filter(|chunk| !desired_set.contains(chunk)).collect();
+        let entered: Vec<(i32, i32)> = desired
+            .into_iter()
+            .filter(|chunk| !self.loaded_chunks.contains(chunk))
+            .collect();
+        let left: Vec<(i32, i32)> = self
+            .loaded_chunks
+            .iter()
+            .copied()
+            .filter(|chunk| !desired_set.contains(chunk))
+            .collect();
 
-        self.send(&ClientboundPacket::SetChunkCacheCenter { x: center.0, z: center.1 })?;
+        self.send(&ClientboundPacket::SetChunkCacheCenter {
+            x: center.0,
+            z: center.1,
+        })?;
         if !entered.is_empty() {
             let batch_size = entered.len() as i32;
             let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
@@ -482,7 +513,10 @@ where
             self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
         }
         for (chunk_x, chunk_z) in left {
-            self.send(&ClientboundPacket::ForgetLevelChunk { x: chunk_x, z: chunk_z })?;
+            self.send(&ClientboundPacket::ForgetLevelChunk {
+                x: chunk_x,
+                z: chunk_z,
+            })?;
             self.loaded_chunks.remove(&(chunk_x, chunk_z));
         }
         self.chunk_center = Some(center);
@@ -513,7 +547,8 @@ where
         let Ok(slot) = usize::try_from(slot) else {
             return false;
         };
-        if !(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot) || item.count > 99 {
+        if !(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot) || item.count > 99
+        {
             return false;
         }
         let index = slot - HOTBAR_MENU_START;
@@ -541,7 +576,11 @@ where
             let slot = (HOTBAR_MENU_START + self.selected_slot) as i16;
             self.hotbar[self.selected_slot] = stack;
             self.hotbar_state[self.selected_slot] = Some(block.state);
-            self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item: stack })?;
+            self.send(&ClientboundPacket::SetContainerSlot {
+                state_id,
+                slot,
+                item: stack,
+            })?;
         }
         self.sync_held()?;
         self.message_local(&format!("Ahora colocas: {}", block.name))
@@ -574,11 +613,24 @@ where
                 })?;
                 self.send_abilities()?;
                 self.send_health()?;
-                self.message_local(if creative { "Modo creativo" } else { "Modo supervivencia" })
+                self.message_local(if creative {
+                    "Modo creativo"
+                } else {
+                    "Modo supervivencia"
+                })
             }
             Command::List => {
-                let names: Vec<String> = self.entities.snapshot().into_iter().map(|player| player.name).collect();
-                self.message_local(&format!("Jugadores ({}): {}", names.len(), names.join(", ")))
+                let names: Vec<String> = self
+                    .entities
+                    .snapshot()
+                    .into_iter()
+                    .map(|player| player.name)
+                    .collect();
+                self.message_local(&format!(
+                    "Jugadores ({}): {}",
+                    names.len(),
+                    names.join(", ")
+                ))
             }
             Command::Say { message } => {
                 let text = format!("[{}] {}", self.player_name, message);
@@ -612,15 +664,33 @@ where
                     event: 8,
                     param: if thunder { 1.0 } else { 0.0 },
                 })?;
-                self.broadcast_system(format!("Clima: {}", if thunder { "tormenta" } else if rain { "lluvia" } else { "despejado" }))
+                self.broadcast_system(format!(
+                    "Clima: {}",
+                    if thunder {
+                        "tormenta"
+                    } else if rain {
+                        "lluvia"
+                    } else {
+                        "despejado"
+                    }
+                ))
             }
             Command::Difficulty { level } => {
-                self.world.lock().unwrap_or_else(PoisonError::into_inner).set_difficulty(level);
-                self.send(&ClientboundPacket::ChangeDifficulty { level, locked: false })?;
+                self.world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .set_difficulty(level);
+                self.send(&ClientboundPacket::ChangeDifficulty {
+                    level,
+                    locked: false,
+                })?;
                 self.message_local(&format!("Dificultad: {}", difficulty_name(level)))
             }
             Command::Time { ticks } => {
-                self.world.lock().unwrap_or_else(PoisonError::into_inner).set_time(ticks);
+                self.world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .set_time(ticks);
                 self.broadcast_packet(&ClientboundPacket::SetTime { total_ticks: ticks })?;
                 self.message_local(&format!("Hora fijada en {ticks} ticks"))
             }
@@ -649,12 +719,19 @@ where
 
     fn broadcast_except(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
         let payload = packet::encode_clientbound(packet, self.encoder)?;
-        self.broadcaster
-            .broadcast_except(self.subscription.unwrap_or(u64::MAX), frame::encode(&payload));
+        self.broadcaster.broadcast_except(
+            self.subscription.unwrap_or(u64::MAX),
+            frame::encode(&payload),
+        );
         Ok(())
     }
 
-    fn broadcast_motion(&mut self, position: Option<(f64, f64, f64)>, rotation: Option<(f32, f32)>, on_ground: bool) -> Result<(), SessionError> {
+    fn broadcast_motion(
+        &mut self,
+        position: Option<(f64, f64, f64)>,
+        rotation: Option<(f32, f32)>,
+        on_ground: bool,
+    ) -> Result<(), SessionError> {
         if !self.sent_ready {
             return Ok(());
         }
@@ -665,7 +742,8 @@ where
         let mut rot_changed = false;
         if let Some((next_yaw, next_pitch)) = rotation {
             yaw_changed = entity::pack_degrees(next_yaw) != entity::pack_degrees(yaw);
-            rot_changed = yaw_changed || entity::pack_degrees(next_pitch) != entity::pack_degrees(pitch);
+            rot_changed =
+                yaw_changed || entity::pack_degrees(next_pitch) != entity::pack_degrees(pitch);
             if rot_changed {
                 yaw = next_yaw;
                 pitch = next_pitch;
@@ -690,7 +768,10 @@ where
                             on_ground,
                         })?;
                         if yaw_changed {
-                            self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
+                            self.broadcast_except(&ClientboundPacket::RotateHead {
+                                entity_id,
+                                yaw,
+                            })?;
                         }
                     } else {
                         self.broadcast_except(&ClientboundPacket::MoveEntityPos {
@@ -729,7 +810,14 @@ where
         Ok(())
     }
 
-    fn send_look(&mut self, entity_id: i32, yaw: f32, pitch: f32, on_ground: bool, yaw_changed: bool) -> Result<(), SessionError> {
+    fn send_look(
+        &mut self,
+        entity_id: i32,
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+        yaw_changed: bool,
+    ) -> Result<(), SessionError> {
         self.broadcast_except(&ClientboundPacket::MoveEntityRot {
             entity_id,
             yaw,
@@ -779,11 +867,14 @@ where
     }
 
     fn message_local(&mut self, text: &str) -> Result<(), SessionError> {
-        self.send(&ClientboundPacket::SystemChat { text: text.to_owned() })
+        self.send(&ClientboundPacket::SystemChat {
+            text: text.to_owned(),
+        })
     }
 
     fn broadcast_system(&mut self, text: String) -> Result<(), SessionError> {
-        let payload = packet::encode_clientbound(&ClientboundPacket::SystemChat { text }, self.encoder)?;
+        let payload =
+            packet::encode_clientbound(&ClientboundPacket::SystemChat { text }, self.encoder)?;
         self.broadcaster.broadcast(frame::encode(&payload));
         Ok(())
     }
@@ -801,19 +892,31 @@ where
             .unwrap_or_else(PoisonError::into_inner)
             .set_block_state(position, state);
         if changed {
-            println!("[mundo] {} cambió el bloque {},{},{} a estado {}", self.player_name, position.x, position.y, position.z, state);
-            let payload = packet::encode_clientbound(&ClientboundPacket::BlockUpdate { position, state }, self.encoder)?;
+            println!(
+                "[mundo] {} cambió el bloque {},{},{} a estado {}",
+                self.player_name, position.x, position.y, position.z, state
+            );
+            let payload = packet::encode_clientbound(
+                &ClientboundPacket::BlockUpdate { position, state },
+                self.encoder,
+            )?;
             self.broadcaster.broadcast(frame::encode(&payload));
         }
         Ok(changed)
     }
 
     fn block_state(&self, position: BlockCoord) -> i32 {
-        self.world.lock().unwrap_or_else(PoisonError::into_inner).block_state(position)
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .block_state(position)
     }
 
     fn difficulty(&self) -> i32 {
-        self.world.lock().unwrap_or_else(PoisonError::into_inner).difficulty()
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .difficulty()
     }
 
     fn handle_dig(&mut self, action: i32, position: BlockCoord) -> Result<(), SessionError> {
@@ -836,7 +939,10 @@ where
                 }
             }
             2 => {
-                if self.breaking.is_some_and(|(started, _)| started == position) {
+                if self
+                    .breaking
+                    .is_some_and(|(started, _)| started == position)
+                {
                     self.breaking = None;
                 }
                 self.resend_block(position)?;
@@ -844,7 +950,8 @@ where
             BLOCK_ACTION_STOP_DESTROY => {
                 let state = self.block_state(position);
                 let ready = self.breaking.is_some_and(|(started, at)| {
-                    started == position && survival::break_time(state).is_some_and(|time| at.elapsed() >= time)
+                    started == position
+                        && survival::break_time(state).is_some_and(|time| at.elapsed() >= time)
                 });
                 self.breaking = None;
                 if ready {
@@ -871,7 +978,11 @@ where
         if !self.creative && self.hotbar[self.selected_slot].is_empty() {
             return Ok(());
         }
-        if self.change_block(position.offset(offset), state)? && !self.creative {
+        let target = position.offset(offset);
+        if self.placement_blocked(target) {
+            return self.resend_block(target);
+        }
+        if self.change_block(target, state)? && !self.creative {
             self.consume_held()?;
         }
         Ok(())
@@ -910,7 +1021,11 @@ where
         let item = self.hotbar[index];
         let state_id = self.next_inventory_state();
         let slot = (HOTBAR_MENU_START + index) as i16;
-        self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item })?;
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot,
+            item,
+        })?;
         self.sync_held()
     }
 
@@ -945,7 +1060,11 @@ where
             let item = self.hotbar[index];
             let state_id = self.next_inventory_state();
             let slot = (HOTBAR_MENU_START + index) as i16;
-            self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item })?;
+            self.send(&ClientboundPacket::SetContainerSlot {
+                state_id,
+                slot,
+                item,
+            })?;
             if index == self.selected_slot {
                 self.sync_held()?;
             }
@@ -963,8 +1082,16 @@ where
             f64::from(position.z) + 0.5,
             stack,
         );
-        self.world.lock().unwrap_or_else(PoisonError::into_inner).spawn_drop(drop);
-        self.broadcast_drop(drop)
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .spawn_drop(drop);
+        self.broadcast_drop(drop)?;
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reveal_drop(drop.entity_id);
+        Ok(())
     }
 
     fn broadcast_drop(&mut self, drop: GroundDrop) -> Result<(), SessionError> {
@@ -983,7 +1110,12 @@ where
     }
 
     fn send_existing_drops(&mut self) -> Result<(), SessionError> {
-        let drops = self.world.lock().unwrap_or_else(PoisonError::into_inner).drops().to_vec();
+        let drops = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drops()
+            .to_vec();
         for drop in drops {
             self.send(&ClientboundPacket::AddEntity {
                 entity_id: drop.entity_id,
@@ -1002,28 +1134,45 @@ where
     }
 
     fn collect_drops(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
-        let near = self.world.lock().unwrap_or_else(PoisonError::into_inner).drops_near(x, y, z);
+        let near = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .drops_near(x, y, z);
         for drop in near {
             if !self.give_item(drop.stack)? {
                 continue;
             }
-            self.world.lock().unwrap_or_else(PoisonError::into_inner).remove_drop(drop.entity_id);
+            self.world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove_drop(drop.entity_id);
             self.broadcast_packet(&ClientboundPacket::TakeItem {
                 item_id: drop.entity_id,
                 player_id: self.entity_id,
                 amount: drop.stack.count,
             })?;
-            self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids: vec![drop.entity_id] })?;
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities {
+                ids: vec![drop.entity_id],
+            })?;
         }
         Ok(())
     }
 
-    fn exhaust_from_move(&mut self, from: (f64, f64, f64), to: (f64, f64, f64)) -> Result<(), SessionError> {
+    fn exhaust_from_move(
+        &mut self,
+        from: (f64, f64, f64),
+        to: (f64, f64, f64),
+    ) -> Result<(), SessionError> {
         if self.creative || self.flying {
             return Ok(());
         }
         let horizontal = (to.0 - from.0).hypot(to.2 - from.2).min(1.0);
-        let mut amount = if horizontal > 0.23 { horizontal * 0.1 } else { 0.0 };
+        let mut amount = if horizontal > 0.23 {
+            horizontal * 0.1
+        } else {
+            0.0
+        };
         let rise = to.1 - from.1;
         if (0.25..1.25).contains(&rise) {
             amount += if horizontal > 0.23 { 0.2 } else { 0.05 };
@@ -1051,29 +1200,68 @@ where
         if !self.joined {
             return Ok(());
         }
-        let removed = self.world.lock().unwrap_or_else(PoisonError::into_inner).age_drops(Instant::now());
-        if !removed.is_empty() {
-            self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids: removed })?;
-        }
         if self.creative || self.dead {
             self.vitals_at = Instant::now();
+        } else {
+            let elapsed = self.vitals_at.elapsed();
+            self.vitals_at = Instant::now();
+            let ticks = i32::try_from(elapsed.as_millis() / 50)
+                .unwrap_or(40)
+                .min(40);
+            if ticks > 0 {
+                let difficulty = self.difficulty();
+                let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
+                survival::tick_vitals(&mut self.vitals, ticks, difficulty);
+                if self.vitals.health <= 0.0 {
+                    self.die()?;
+                } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
+                    self.send_health()?;
+                }
+            }
+        }
+        if self.dead {
             return Ok(());
         }
-        let elapsed = self.vitals_at.elapsed();
-        self.vitals_at = Instant::now();
-        let ticks = i32::try_from(elapsed.as_millis() / 50).unwrap_or(40).min(40);
-        if ticks <= 0 {
-            return Ok(());
-        }
-        let difficulty = self.difficulty();
-        let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
-        survival::tick_vitals(&mut self.vitals, ticks, difficulty);
-        if self.vitals.health <= 0.0 {
-            self.die()?;
-        } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
-            self.send_health()?;
+        if let Some((x, y, z)) = self.feet() {
+            self.collect_drops(x, y, z)?;
         }
         Ok(())
+    }
+
+    fn feet(&self) -> Option<(f64, f64, f64)> {
+        self.entities
+            .snapshot()
+            .into_iter()
+            .find(|player| player.entity_id == self.entity_id)
+            .map(|player| (player.x, player.y, player.z))
+    }
+
+    fn accept_position(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        if world.blocks_body(from.0, from.1, from.2) {
+            return true;
+        }
+        world.passage_clear(from, to)
+    }
+
+    fn placement_blocked(&self, target: BlockCoord) -> bool {
+        let Some((x, y, z)) = self.feet() else {
+            return false;
+        };
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .placement_hits_body(x, y, z, target)
+    }
+
+    fn correct_position(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+        self.teleport_id += 1;
+        self.send(&ClientboundPacket::PlayerPosition {
+            teleport_id: self.teleport_id,
+            x,
+            y,
+            z,
+        })
     }
 
     fn die(&mut self) -> Result<(), SessionError> {
@@ -1088,11 +1276,19 @@ where
 
     fn send_health(&mut self) -> Result<(), SessionError> {
         let (health, food, saturation) = if self.creative {
-            (Vitals::FULL.health, Vitals::FULL.food, Vitals::FULL.saturation)
+            (
+                Vitals::FULL.health,
+                Vitals::FULL.food,
+                Vitals::FULL.saturation,
+            )
         } else {
             (self.vitals.health, self.vitals.food, self.vitals.saturation)
         };
-        self.send(&ClientboundPacket::SetHealth { health, food, saturation })
+        self.send(&ClientboundPacket::SetHealth {
+            health,
+            food,
+            saturation,
+        })
     }
 
     fn leave(&mut self) {
@@ -1120,11 +1316,20 @@ where
                 );
             }
             self.entities.remove(self.entity_id);
-            if let Ok(payload) = packet::encode_clientbound(&ClientboundPacket::PlayerInfoRemove { uuids: vec![self.uuid] }, self.encoder)
-            {
+            if let Ok(payload) = packet::encode_clientbound(
+                &ClientboundPacket::PlayerInfoRemove {
+                    uuids: vec![self.uuid],
+                },
+                self.encoder,
+            ) {
                 self.broadcaster.broadcast(frame::encode(&payload));
             }
-            if let Ok(payload) = packet::encode_clientbound(&ClientboundPacket::RemoveEntities { ids: vec![self.entity_id] }, self.encoder) {
+            if let Ok(payload) = packet::encode_clientbound(
+                &ClientboundPacket::RemoveEntities {
+                    ids: vec![self.entity_id],
+                },
+                self.encoder,
+            ) {
                 self.broadcaster.broadcast(frame::encode(&payload));
             }
         }
@@ -1141,7 +1346,8 @@ where
         self.chat_rx = Some(receiver);
         self.entity_id = self.entities.allocate_entity_id();
         self.joined = true;
-        let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
+        let dimension_type_id =
+            self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
@@ -1154,13 +1360,18 @@ where
         self.send_abilities()?;
         self.send_inventory()?;
         self.send_health()?;
-        let time = self.world.lock().unwrap_or_else(PoisonError::into_inner).time();
+        let time = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) = self.spawn_position();
         self.ensure_chunks(spawn_x, spawn_z)?;
         self.send_existing_drops()?;
+        self.teleport_id = PLAYER_ENTITY_ID;
         self.send(&ClientboundPacket::PlayerPosition {
-            teleport_id: PLAYER_ENTITY_ID,
+            teleport_id: self.teleport_id,
             x: spawn_x,
             y: spawn_y,
             z: spawn_z,
@@ -1213,7 +1424,8 @@ where
             },
             self.encoder,
         )?;
-        self.broadcaster.broadcast_except(subscription, frame::encode(&info));
+        self.broadcaster
+            .broadcast_except(subscription, frame::encode(&info));
         let entity = packet::encode_clientbound(
             &ClientboundPacket::AddPlayerEntity {
                 entity_id: self.entity_id,
@@ -1226,7 +1438,8 @@ where
             },
             self.encoder,
         )?;
-        self.broadcaster.broadcast_except(subscription, frame::encode(&entity));
+        self.broadcaster
+            .broadcast_except(subscription, frame::encode(&entity));
         self.sent_x = spawn_x;
         self.sent_y = spawn_y;
         self.sent_z = spawn_z;
@@ -1254,12 +1467,15 @@ where
     }
 
     fn keep_alive_if_due(&mut self) -> Result<(), SessionError> {
-        if self.state != ProtocolState::Play || self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL {
+        if self.state != ProtocolState::Play || self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL
+        {
             return Ok(());
         }
         self.keep_alive_id += 1;
         self.last_keep_alive = Instant::now();
-        self.send(&ClientboundPacket::KeepAlive { id: self.keep_alive_id })
+        self.send(&ClientboundPacket::KeepAlive {
+            id: self.keep_alive_id,
+        })
     }
 
     fn send(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {

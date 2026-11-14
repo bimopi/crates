@@ -66,15 +66,22 @@ impl<'a> Reader<'a> {
 
     pub fn read_string(&mut self, max_chars: usize) -> Result<String, CodecError> {
         let raw_length = self.read_varint()?;
-        let length = usize::try_from(raw_length).map_err(|_| CodecError::InvalidStringLength(raw_length))?;
+        let length =
+            usize::try_from(raw_length).map_err(|_| CodecError::InvalidStringLength(raw_length))?;
         let max_bytes = max_chars * 3;
         if length > max_bytes {
-            return Err(CodecError::StringTooLong { length, max: max_bytes });
+            return Err(CodecError::StringTooLong {
+                length,
+                max: max_bytes,
+            });
         }
         let text = std::str::from_utf8(self.take(length)?).map_err(|_| CodecError::InvalidUtf8)?;
         let chars = text.chars().count();
         if chars > max_chars {
-            return Err(CodecError::StringTooLong { length: chars, max: max_chars });
+            return Err(CodecError::StringTooLong {
+                length: chars,
+                max: max_chars,
+            });
         }
         Ok(text.to_owned())
     }

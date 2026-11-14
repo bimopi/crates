@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Mutex, PoisonError};
 
 use crate::ports::Broadcaster;
@@ -15,12 +15,18 @@ impl Broadcaster for LocalChat {
     fn register(&self) -> (u64, Receiver<Vec<u8>>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = channel();
-        self.peers.lock().unwrap_or_else(PoisonError::into_inner).insert(id, sender);
+        self.peers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, sender);
         (id, receiver)
     }
 
     fn unregister(&self, id: u64) {
-        self.peers.lock().unwrap_or_else(PoisonError::into_inner).remove(&id);
+        self.peers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id);
     }
 
     fn broadcast(&self, framed: Vec<u8>) {

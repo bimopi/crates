@@ -5,9 +5,15 @@ pub struct StdJsonEncoder;
 
 impl JsonEncoder for StdJsonEncoder {
     fn status(&self, status: &ServerStatus) -> String {
-        let mut fields = vec![format!("\"description\":{{\"text\":{}}}", quote(&status.description))];
+        let mut fields = vec![format!(
+            "\"description\":{{\"text\":{}}}",
+            quote(&status.description)
+        )];
         if let Some(players) = &status.players {
-            fields.push(format!("\"players\":{{\"max\":{},\"online\":{}}}", players.max, players.online));
+            fields.push(format!(
+                "\"players\":{{\"max\":{},\"online\":{}}}",
+                players.max, players.online
+            ));
         }
         if let Some(version) = &status.version {
             fields.push(format!(
@@ -16,7 +22,10 @@ impl JsonEncoder for StdJsonEncoder {
                 version.protocol
             ));
         }
-        fields.push(format!("\"enforcesSecureChat\":{}", status.enforces_secure_chat));
+        fields.push(format!(
+            "\"enforcesSecureChat\":{}",
+            status.enforces_secure_chat
+        ));
         format!("{{{}}}", fields.join(","))
     }
 

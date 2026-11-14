@@ -30,7 +30,11 @@ pub fn parse(line: &str) -> Command {
             action: rest.to_owned(),
         },
         "tp" | "teleport" => {
-            let coordinates: Vec<f64> = rest.split_whitespace().take(3).filter_map(|part| part.parse().ok()).collect();
+            let coordinates: Vec<f64> = rest
+                .split_whitespace()
+                .take(3)
+                .filter_map(|part| part.parse().ok())
+                .collect();
             match coordinates[..] {
                 [x, y, z] => Command::Teleport { x, y, z },
                 _ => Command::Unknown,

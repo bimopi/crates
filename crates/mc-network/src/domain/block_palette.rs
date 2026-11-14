@@ -10,24 +10,96 @@ pub struct PaletteBlock {
 }
 
 pub const BLOCKS: &[PaletteBlock] = &[
-    PaletteBlock { name: "stone", state: 1, item_id: 2 },
-    PaletteBlock { name: "grass_block", state: 9, item_id: 55 },
-    PaletteBlock { name: "dirt", state: 10, item_id: 56 },
-    PaletteBlock { name: "cobblestone", state: 14, item_id: 63 },
-    PaletteBlock { name: "oak_planks", state: 15, item_id: 64 },
-    PaletteBlock { name: "bedrock", state: 88, item_id: 88 },
-    PaletteBlock { name: "sand", state: 121, item_id: 89 },
-    PaletteBlock { name: "white_wool", state: 2409, item_id: 251 },
-    PaletteBlock { name: "oak_log", state: 140, item_id: 164 },
-    PaletteBlock { name: "glass", state: 661, item_id: 232 },
-    PaletteBlock { name: "sandstone", state: 677, item_id: 235 },
-    PaletteBlock { name: "obsidian", state: 4925, item_id: 395 },
-    PaletteBlock { name: "gold_block", state: 3830, item_id: 129 },
-    PaletteBlock { name: "bricks", state: 3832, item_id: 377 },
-    PaletteBlock { name: "netherrack", state: 8667, item_id: 434 },
-    PaletteBlock { name: "diamond_block", state: 6865, item_id: 130 },
-    PaletteBlock { name: "glowstone", state: 8686, item_id: 442 },
-    PaletteBlock { name: "coal_block", state: 14760, item_id: 113 },
+    PaletteBlock {
+        name: "stone",
+        state: 1,
+        item_id: 2,
+    },
+    PaletteBlock {
+        name: "grass_block",
+        state: 9,
+        item_id: 55,
+    },
+    PaletteBlock {
+        name: "dirt",
+        state: 10,
+        item_id: 56,
+    },
+    PaletteBlock {
+        name: "cobblestone",
+        state: 14,
+        item_id: 63,
+    },
+    PaletteBlock {
+        name: "oak_planks",
+        state: 15,
+        item_id: 64,
+    },
+    PaletteBlock {
+        name: "bedrock",
+        state: 88,
+        item_id: 88,
+    },
+    PaletteBlock {
+        name: "sand",
+        state: 121,
+        item_id: 89,
+    },
+    PaletteBlock {
+        name: "white_wool",
+        state: 2409,
+        item_id: 251,
+    },
+    PaletteBlock {
+        name: "oak_log",
+        state: 140,
+        item_id: 164,
+    },
+    PaletteBlock {
+        name: "glass",
+        state: 661,
+        item_id: 232,
+    },
+    PaletteBlock {
+        name: "sandstone",
+        state: 677,
+        item_id: 235,
+    },
+    PaletteBlock {
+        name: "obsidian",
+        state: 4925,
+        item_id: 395,
+    },
+    PaletteBlock {
+        name: "gold_block",
+        state: 3830,
+        item_id: 129,
+    },
+    PaletteBlock {
+        name: "bricks",
+        state: 3832,
+        item_id: 377,
+    },
+    PaletteBlock {
+        name: "netherrack",
+        state: 8667,
+        item_id: 434,
+    },
+    PaletteBlock {
+        name: "diamond_block",
+        state: 6865,
+        item_id: 130,
+    },
+    PaletteBlock {
+        name: "glowstone",
+        state: 8686,
+        item_id: 442,
+    },
+    PaletteBlock {
+        name: "coal_block",
+        state: 14760,
+        item_id: 113,
+    },
 ];
 
 pub const PLAYER_MENU_SLOTS: usize = 46;

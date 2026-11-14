@@ -34,7 +34,11 @@ mod tests {
     fn offline_uuid_matches_vanilla() {
         let profile = OfflineProfiles.offline_profile("Notch");
         assert_eq!(
-            Uuid::from_be_bytes(u128::from_str_radix("b50ad385829d3141a2167e7d7539ba7f", 16).unwrap().to_be_bytes()),
+            Uuid::from_be_bytes(
+                u128::from_str_radix("b50ad385829d3141a2167e7d7539ba7f", 16)
+                    .unwrap()
+                    .to_be_bytes()
+            ),
             profile.id
         );
     }

@@ -1,0 +1,276 @@
+# Roadmap
+
+Servidor de Minecraft 26.3 (protocolo 777) en Rust. El cliente oficial ya entra, camina, construye y ve a otros jugadores. Esto lista lo que falta para que el juego deje de ser un plano de piedra con reglas a medias y llegue, por partes, a un servidor vanilla reconocible.
+
+La paridad total con el servidor de Mojang son miles de bloques, entidades, recetas y paquetes. Aquí están los sistemas, no cada id. Cada fase se apoya en la anterior. No se reescribe `world-overrides.txt` ni `players.txt`: si un dato nuevo tiene que guardarse, se añade con un formato que siga leyendo los archivos actuales.
+
+## Siguiente paso
+
+El mundo ya avanza a 20 ticks por segundo, el cuerpo no entra en los bloques y el objeto del suelo cae. Lo siguiente es el daño de caída y el vacío. En creativo, volar sigue sin recibir daño.
+
+## Ya está
+
+- Handshake, estado, ping, login offline y configuración. Se envían 32 registros y los tags del data pack.
+- Mundo plano: piedra desde y=-64 hasta y=63, aire arriba, bioma llanura, luz al máximo. La ventana es de 5×5 chunks y sigue al jugador y a `/tp`.
+- Los bloques cambiados se guardan en `world-overrides.txt` cada 2 segundos, solo si hubo un cambio real. La posición de salida se guarda en `players.txt`.
+- Creativo: vuelo, rotura instantánea, cualquier bloque del registro se coloca con su estado por defecto, sin gastar el objeto.
+- Supervivencia: vida, saturación, hambre, tiempos de rotura aproximados, el bloque suelta su objeto, colocarlo gasta uno, el hambre mata en difícil y reaparecer llena la vida en el origen.
+- Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
+- Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
+- Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
+- Otros jugadores: movimiento relativo, giro de la cabeza y objeto en la mano. La piel es la de Steve o Alex.
+- Chat de sistema, keepalive y estos comandos: `/help`, `/spawn`, `/list`, `/say`, `/me`, `/tp`, `/gamemode`, `/weather`, `/difficulty`, `/time`, `/block`.
+
+## Cómo está partido el código
+
+El juego de verdad vive en `mc-network`, sobre todo en `session.rs`. Estos crates existen y el servidor no los usa para jugar:
+
+| Crate | Qué hay | Qué falta |
+|---|---|---|
+| `mc-shared` | `Identifier` | NBT de verdad, posiciones, texto, utilidades compartidas |
+| `mc-world` | `BlockPos` y un almacén en memoria | Chunks, luz, fluido, ticks, el mundo que hoy guarda `mc-network` |
+| `mc-commands` | Un dispatcher vacío de juego | Los comandos que hoy parsea `mc-network` a mano |
+| `mc-registry` | Un registro de tags de juguete | Los registros y tags que hoy carga `mc-network` |
+| `mc-progress` | Un tipo `Advancement` | Logros, estadísticas y libro de recetas |
+| `mc-server` | Enchufa la red, el guardado y el reloj de 20 ticks | El apagado que espera a guardar |
+
+Mientras el juego siga creciendo dentro de la sesión de red, cada sistema nuevo es más difícil de probar. La mudanza a esos crates es una fase propia, no un requisito para el tick.
+
+## Fases
+
+### 1. Un mundo con reloj y con suelo
+
+El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
+
+- Caída, daño de caída y vacío. En creativo, volar sigue sin recibir daño.
+- Inventario completo del jugador: las 36 casillas, armadura y mano secundaria, con el clic del contenedor. Hoy solo se actualiza la barra rápida. La fila que se manda al entrar no se puede mover.
+- Comer. Sin esto el hambre solo baja.
+- Dureza y velocidad reales según la herramienta. Hoy la tierra, la piedra y la obsidiana tienen tiempos fijos y cualquier bloque suelta su objeto aunque la herramienta no corresponda.
+- La cara pulsada orienta escaleras, troncos, antorchas y similares. Hoy salen en el estado por defecto.
+- Al morir, el inventario cae al suelo. Una regla de juego podrá conservarlo.
+- Guardar, sin romper los archivos actuales: vida, hambre, modo, inventario, dificultad, hora y clima. Los objetos del suelo pueden seguir sin guardarse.
+- Escritura atómica del mundo. `fs::write` trunca el archivo; un cierre a medias puede vaciarlo.
+- Apagar el proceso deja el último guardado escrito.
+
+### 2. El mundo reacciona
+
+- La hora avanza sola. `/time set` sigue existiendo y el valor se guarda.
+- Lluvia y tormenta de verdad: se moja el mundo, cambia la luz y se lo contamos a todos. Hoy el paquete de clima solo le llega a quien escribió el comando.
+- Luz de bloques y de cielo, y su actualización al poner o quitar un bloque. Hoy cada sección va a plena luz.
+- Agua y lava: flujo, cubos, ahogarse y quemarse.
+- Arena, grava y yunques que caen.
+- Actualización de vecinos: antorchas que se caen, cultivos que necesitan tierra, puertas que abren.
+- Redstone mínimo: polvo, antorcha, repetidor, comparador, palanca, botón, placa de presión y pistón.
+- Tick aleatorio: hierba, cultivos, hojas, hielo.
+- Fuego y explosiones de TNT.
+
+### 3. Combate y criaturas
+
+- Golpe, enfriamiento, retroceso y animación del brazo.
+- Armadura, mano secundaria, escudo y durabilidad.
+- Experiencia y niveles.
+- Pociones y efectos.
+- Criaturas pasivas, hostiles y neutrales, con ia, spawn y desaparición.
+- Tablas de botín en vez de “un objeto por bloque”.
+- Proyectiles: flecha, bola de nieve, perla, poción.
+- Sonido y partículas de golpear, romper, colocar y herir.
+
+### 4. Un terreno generado
+
+- Generación por ruido: biomas, cuevas, menas, árboles, lagos y estructuras.
+- El suelo de piedra actual sigue siendo el mundo ya guardado. La generación nueva solo rellena columnas que no tengan datos.
+- Formato de chunks por región, o uno propio indexado. Un único texto con cada bloque cambiado no aguanta un mundo generado.
+- Mapas de altura dentro del paquete de chunk.
+- Distancia de visión configurable. Se queda en 2 hasta que el tick y la luz estén medidos: en este PC el panel es de 60 Hz y subir la distancia baja los cuadros.
+- Borde del mundo y protección del spawn.
+
+### 5. Otras dimensiones
+
+- Nether y End, con su tipo de dimensión, su generación y su horario.
+- Portales de obsidiana y del End, y la plataforma de llegada.
+- Ancla de reaparición y cama, para que reaparecer no sea siempre el origen.
+- Perla de ender y fruta chorus como viaje, cuando existan las entidades.
+
+### 6. Progresión
+
+- Mesa de crafteo y la cuadrícula 2×2 del inventario. Recetas del data pack.
+- Horno, ahumador, alto horno, cofre, barril, tolva, dispensador, soltador y vagoneta.
+- Yunque, mesa de encantamientos, soporte de pociones y mesa de herrería.
+- Aldeanos, comercio y saqueos.
+- Logros, estadísticas y libro de recetas, usando `mc-progress`.
+- Encantamientos, nombres, daño y el resto de componentes de objeto. Hoy un objeto es id y cantidad.
+
+### 7. Multijugador de servidor
+
+- Pieles firmadas o el perfil que manda el cliente.
+- Chat firmado, acuses y mensajes de sistema separados del chat del jugador.
+- Lista de jugadores con latencia, modo y nombre mostrado.
+- Operadores, permisos, lista blanca, expulsar y bloquear.
+- Modo aventura y espectador.
+- `/tp` a otro jugador, `/give`, `/gamemode` sobre otro, `/effect`, `/xp`, `/kill`, `/summon`, `/fill`, `/setblock`, `/gamerule`, `/save-all` y `/stop`.
+- Mensajes privados, títulos y barra de jefe.
+- Marcadores y equipos.
+- Anti-trampas mínimo: velocidad, alcance de rotura y alcance de golpe. Hoy el servidor acepta cualquier posición.
+
+### 8. Sacar el juego de la sesión de red
+
+- `mc-world` guarda los chunks, la luz y los ticks.
+- `mc-commands` ejecuta los comandos.
+- `mc-registry` sirve registros, tags y recetas.
+- `mc-network` solo codifica paquetes y mantiene la conexión.
+- `mc-server` arranca el reloj, las conexiones y el guardado.
+- Pruebas de sesión sin un socket real: romper, colocar, hambre, muerte y un tick.
+
+### 9. Protocolo y operación que el cliente ya espera
+
+- Compresión de paquetes.
+- Cifrado y login online, cuando haya cuentas Mojang. El modo offline se queda.
+- Paquete de marca, canales de plugin y paquetes personalizados.
+- Reentrada a configuración.
+- Paquetes de reglas de juego, recetas, borde, sonidos, eventos de nivel y datos de entidad de bloque.
+- Metadatos de entidad genéricos. Hoy solo el objeto del suelo.
+- Timeout de keepalive que expulsa al cliente colgado.
+- Archivo de configuración: puerto, distancia, semilla, modo por defecto, motd y número de jugadores.
+- Query y RCON.
+- Registro de errores y un cierre que no corte un guardado.
+- Integración continua con `cargo +1.97.0 test`. En este PC `stable` no trae `rustc`.
+
+## Inventario de huecos
+
+Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. Esta lista dice el contenido.
+
+### Red
+
+- Compresión, cifrado, cookies y transferencia de servidor.
+- Login online y sesión de Mojang.
+- Paquete de recurso.
+- Reconfiguración a mitad de juego.
+- Chat firmado, acuse, sesión de chat y reporte.
+- Autocompletado de comandos.
+- Clic, cierre y botones de contenedor. Cambio de estado de una casilla.
+- Usar el objeto de la mano. Soltar uno o soltar la pila. Cambiar con la mano secundaria.
+- Atacar e interactuar con una entidad.
+- Comando de jugador: agacharse, esprintar, empezar a saltar, dejar la montura.
+- Entrada de movimiento del cliente, más allá de inferir el esprint por la velocidad.
+- Aceptar el teletransporte que manda el servidor.
+- Confirmación del lote de chunks para ajustar la distancia.
+- Elegir objeto de un bloque o de una entidad.
+- Libro de recetas y logros vistos.
+- Modo creativo fuera de las nueve casillas de la barra.
+- Espectador.
+- Movimiento de vehículo.
+- Golpe de puño y animación.
+- Marca del servidor y canales de plugin.
+- Diálogos y enlaces de servidor que añade esta generación.
+- Estado de tick y paso de tick que el cliente 26.3 entiende.
+- Borde del mundo, sonidos, partículas, eventos de nivel, vibraciones y entidades de bloque.
+- Actualización de luz suelta, sin reenviar el chunk.
+- Información de jugador después del alta: latencia, modo, nombre, piel.
+- Muerte con el paquete de combate, además de poner la vida a cero.
+- Daño, animación de herida y entidades eliminadas en grupo cuando haga falta.
+- Ping de la lista de servidores con la latencia real. Hoy el estado es fijo.
+- Límite de jugadores aplicado. Hoy la constante existe y no expulsa a nadie.
+- Expulsar si el keepalive no vuelve.
+
+### Mundo y simulación
+
+- Generación que no sea un piso de piedra.
+- Biomas distintos de la llanura.
+- Cuevas, menas, árboles, estructuras, lagos y decoración.
+- Luz de bloque y de cielo.
+- Mapas de altura.
+- Agua, lava y otros fluidos.
+- Bloques que caen.
+- Tick programado y tick aleatorio.
+- Redstone y componentes.
+- Fuego, explosiones y daño de área.
+- Vecinos y formas de bloque que no sean un cubo completo.
+- Entidades de bloque: cofre, horno, cartel, cabeza, campana, spawner.
+- Clima que avanza y se guarda. Hoy es un paquete local.
+- Hora que avanza y se guarda. Hoy solo cambia con `/time set` y se olvida al reiniciar.
+- Dificultad guardada y anunciada a quien ya estaba dentro. Hoy vive en memoria y el paquete se lo queda quien ejecutó el comando.
+- Reglas de juego.
+- Borde y protección del spawn.
+- Nether, End y portales.
+- Varias dimensiones a la vez.
+- Formato de región y semilla.
+- Copia de seguridad y guardado atómico.
+- Distancia de simulación distinta de la distancia de visión.
+
+### Jugador
+
+- Inventario de 36 casillas, armadura, mano secundaria y objeto del cursor.
+- Arrastrar, partir pilas, tirar con la tecla y recoger al inventario aunque la barra esté llena. Hoy, si la barra está llena, el objeto se queda en el suelo.
+- Comer, beber y cargar un arco o una ballesta.
+- Herramientas, durabilidad y la tabla completa de dureza. Los bloques que no están en la lista tardan un segundo y medio.
+- Botín correcto, toque de seda y fortuna.
+- Orientación al colocar.
+- Daño de caída, vacío, ahogamiento, fuego, lava, asfixia, veneno y ataque.
+- Armadura y protección.
+- Efectos y pociones.
+- Experiencia.
+- Dormir, cama y ancla como punto de reaparición.
+- Soltar el inventario al morir, o conservarlo con una regla.
+- Agacharse, nadar, escalar, gatear y élitros.
+- Modo aventura y espectador.
+- Atributos: velocidad, alcance, suerte, armadura.
+- Hambre por nadar y por herir, no solo por correr, saltar y picar.
+- Regeneración en pacífico. Hoy el pacífico solo congela el hambre.
+- Operador y permisos por comando.
+- Piel.
+- Datos del jugador por uuid. Hoy la posición se archiva por nombre.
+
+### Entidades
+
+- Sonido al recoger el objeto. La caída, la fusión y el retraso ya están.
+- Marcos, cuadros, soportes de armadura y orbes de experiencia.
+- Vagonetas, barcas y animales montables.
+- Proyectiles y perlas.
+- Criaturas, ia, objetivos, cría y pánico.
+- Aldeanos y gólems.
+- Jefes: Wither y dragón, cuando existan el Nether y el End.
+- Pasajeros, correa y entidad que transporta a otra.
+- Spawn natural, luz de spawn y límite por tipo.
+- Tablas de botín.
+
+### Bloques con uso
+
+- Cofre, cofre doble, cofre de ender, barril y shulker.
+- Horno y variantes. Mesa de crafteo. Yunque. Encantamientos. Pociones. Herrería. Cartografía. Telar. Piedra de afilar. Mesa de flechas.
+- Tolva, dispensador, soltador, compostador.
+- Puerta, trampilla, valla, botón, palanca, placa, repetidor, comparador, polvo y pistón.
+- Cama, ancla, cartel, libro y atril.
+- Notas, caja de música y faro.
+- Bloque de comandos.
+- Spawner y estructuras de generación.
+
+### Progresión y datos
+
+- Recetas del jar 26.3 y desbloqueo.
+- Logros y criterios.
+- Estadísticas.
+- Comercio.
+- Componentes de objeto: nombre, encantamientos, daño, comida, bloque que coloca y datos de bloque.
+- Funciones y datapacks de usuario, más allá de leer el data pack de vanilla para registros y tags.
+- Tablas de botín del data pack.
+
+### Comandos que no existen
+
+`/give`, `/clear`, `/item`, `/enchant`, `/effect`, `/xp`, `/gamemode` sobre otra persona, espectador y aventura, `/tp` a un jugador o con rotación, `/weather` con duración, `/time add` y `/time query`, `/gamerule`, `/difficulty` anunciada a todos, `/seed`, `/fill`, `/setblock`, `/clone`, `/summon`, `/kill`, `/ride`, `/data`, `/execute`, `/function`, `/schedule`, `/scoreboard`, `/team`, `/bossbar`, `/title`, `/tellraw`, `/msg`, `/kick`, `/ban`, `/pardon`, `/op`, `/deop`, `/whitelist`, `/save-all`, `/save-off`, `/stop`, `/reload`, `/datapack`, `/locate`, `/debug`.
+
+Los comandos actuales no tienen permisos: cualquiera puede cambiar la hora, el clima, el modo y la dificultad.
+
+### Arquitectura y calidad
+
+- Mudar el juego fuera de `session.rs` hacia `mc-world`, `mc-commands`, `mc-registry` y `mc-progress`.
+- Un tick testeable sin TCP.
+- Pruebas de los bytes de los paquetes que aún no tienen test: clic de inventario, usar objeto, atacar, luz, metadatos genéricos.
+- El cuadro de crates del `README.md` todavía dice que el juego está pendiente. El detalle vivo es este archivo.
+- Configuración de puerto, semilla, motd, distancia y modo inicial.
+- CI, registro y cierre limpio.
+- Query, RCON y métricas.
+- No subir la distancia de visión hasta medir los cuadros en el cliente de este PC.
+
+## Qué no entra en el camino cercano
+
+Mods, Bukkit, Fabric y un generador de mundo copiado byte a byte del de Mojang. El objetivo es el protocolo 26.3 y un juego reconocible, con los datos oficiales de registros, bloques y recetas. La generación puede ser propia si el cliente recibe chunks válidos.

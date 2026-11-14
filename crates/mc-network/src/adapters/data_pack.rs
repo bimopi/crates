@@ -40,7 +40,15 @@ const SYNCHRONIZED_REGISTRIES: &[&str] = &[
     "worldgen/block_state_provider",
 ];
 
-const UNRESOLVED_TAG_REGISTRIES: &[&str] = &["block", "fluid", "item", "entity_type", "game_event", "potion", "point_of_interest_type"];
+const UNRESOLVED_TAG_REGISTRIES: &[&str] = &[
+    "block",
+    "fluid",
+    "item",
+    "entity_type",
+    "game_event",
+    "potion",
+    "point_of_interest_type",
+];
 
 const MAX_REFERENCE_DEPTH: usize = 32;
 
@@ -63,7 +71,10 @@ fn load_synchronized_registries(data_root: &Path) -> io::Result<Vec<Synchronized
         let mut entry_ids = Vec::new();
         for file in fs::read_dir(&dir)? {
             let file = file?.path();
-            if file.extension().is_some_and(|extension| extension == "json") {
+            if file
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            {
                 if let Some(name) = file.file_stem().and_then(|stem| stem.to_str()) {
                     entry_ids.push(format!("minecraft:{name}"));
                 }
@@ -78,7 +89,10 @@ fn load_synchronized_registries(data_root: &Path) -> io::Result<Vec<Synchronized
     Ok(registries)
 }
 
-fn load_tags(data_root: &Path, registries: &[SynchronizedRegistry]) -> io::Result<Vec<NetworkTagRegistry>> {
+fn load_tags(
+    data_root: &Path,
+    registries: &[SynchronizedRegistry],
+) -> io::Result<Vec<NetworkTagRegistry>> {
     let tags_root = data_root.join("tags");
     let mut files = Vec::new();
     collect_json_files(&tags_root, &mut files)?;
@@ -94,8 +108,12 @@ fn load_tags(data_root: &Path, registries: &[SynchronizedRegistry]) -> io::Resul
             continue;
         };
         let text = fs::read_to_string(&file)?;
-        let json: serde_json::Value = serde_json::from_str(&text)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {error}", file.display())))?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("{}: {error}", file.display()),
+            )
+        })?;
         let values = json["values"]
             .as_array()
             .map(|items| items.iter().filter_map(tag_value).collect())
@@ -105,13 +123,19 @@ fn load_tags(data_root: &Path, registries: &[SynchronizedRegistry]) -> io::Resul
 
     let mut by_registry: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for (registry_key, name) in raw.keys() {
-        by_registry.entry(registry_key.clone()).or_default().push(name.clone());
+        by_registry
+            .entry(registry_key.clone())
+            .or_default()
+            .push(name.clone());
     }
 
     let mut result = Vec::with_capacity(by_registry.len());
     for (key, mut names) in by_registry {
         names.sort();
-        let entries = registries.iter().find(|registry| registry.key == key).map(|registry| registry.entry_ids.as_slice());
+        let entries = registries
+            .iter()
+            .find(|registry| registry.key == key)
+            .map(|registry| registry.entry_ids.as_slice());
         let tags = names
             .into_iter()
             .map(|name| {
@@ -129,7 +153,10 @@ fn collect_json_files(dir: &Path, files: &mut Vec<PathBuf>) -> io::Result<()> {
         let path = entry?.path();
         if path.is_dir() {
             collect_json_files(&path, files)?;
-        } else if path.extension().is_some_and(|extension| extension == "json") {
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             files.push(path);
         }
     }
@@ -141,13 +168,17 @@ fn split_tag_path(relative: &str) -> Option<(String, String)> {
 
     let mut best: Option<&str> = None;
     for &registry in SYNCHRONIZED_REGISTRIES {
-        let matches = path.starts_with(registry) && path.as_bytes().get(registry.len()) == Some(&b'/');
+        let matches =
+            path.starts_with(registry) && path.as_bytes().get(registry.len()) == Some(&b'/');
         if matches && best.is_none_or(|current| registry.len() > current.len()) {
             best = Some(registry);
         }
     }
     if let Some(registry) = best {
-        return Some((format!("minecraft:{registry}"), path[registry.len() + 1..].to_owned()));
+        return Some((
+            format!("minecraft:{registry}"),
+            path[registry.len() + 1..].to_owned(),
+        ));
     }
 
     let (first, rest) = path.split_once('/')?;
@@ -160,7 +191,10 @@ fn split_tag_path(relative: &str) -> Option<(String, String)> {
 fn tag_value(value: &serde_json::Value) -> Option<String> {
     match value {
         serde_json::Value::String(text) => Some(text.clone()),
-        serde_json::Value::Object(object) => object.get("id").and_then(|id| id.as_str()).map(str::to_owned),
+        serde_json::Value::Object(object) => object
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_owned),
         _ => None,
     }
 }
@@ -181,7 +215,13 @@ fn resolve_tag(
     let mut ids = Vec::new();
     for value in values {
         if let Some(reference) = value.strip_prefix('#') {
-            ids.extend(resolve_tag(raw, entries, registry_key, reference, depth + 1));
+            ids.extend(resolve_tag(
+                raw,
+                entries,
+                registry_key,
+                reference,
+                depth + 1,
+            ));
         } else if let Some(entries) = entries {
             if let Some(index) = entries.iter().position(|entry| entry == value) {
                 ids.push(index as i32);
