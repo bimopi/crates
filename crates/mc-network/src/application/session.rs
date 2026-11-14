@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::io;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
@@ -8,7 +9,8 @@ use crate::domain::block_items;
 use crate::domain::block_palette::{self, HOTBAR_MENU_START, HOTBAR_SIZE};
 use crate::domain::command::{self, Command};
 use crate::domain::flat_world::{
-    BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
+    chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY, FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME,
+    VIEW_RADIUS,
 };
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::{
@@ -105,6 +107,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     player_name: String,
     chat_rx: Option<Receiver<Vec<u8>>>,
     subscription: Option<u64>,
+    loaded_chunks: HashSet<(i32, i32)>,
+    chunk_center: Option<(i32, i32)>,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -158,6 +162,8 @@ where
             player_name: String::new(),
             chat_rx: None,
             subscription: None,
+            loaded_chunks: HashSet::new(),
+            chunk_center: None,
         }
     }
 
@@ -370,6 +376,7 @@ where
             ServerboundPacket::MovePlayer { position, rotation } => {
                 if let Some((x, y, z)) = position {
                     self.entities.update_position(self.entity_id, x, y, z);
+                    self.ensure_chunks(x, z)?;
                 }
                 if let Some((yaw, pitch)) = rotation {
                     self.entities.update_rotation(self.entity_id, yaw, pitch);
@@ -414,6 +421,45 @@ where
             name: self.player_name.clone(),
             game_mode: if self.creative { 1 } else { 0 },
         }
+    }
+
+    fn ensure_chunks(&mut self, x: f64, z: f64) -> Result<(), SessionError> {
+        let center = (chunk_coord(x), chunk_coord(z));
+        if self.chunk_center == Some(center) {
+            return Ok(());
+        }
+        let desired = chunks_around(center.0, center.1, VIEW_RADIUS);
+        let desired_set: HashSet<(i32, i32)> = desired.iter().copied().collect();
+        let entered: Vec<(i32, i32)> = desired.into_iter().filter(|chunk| !self.loaded_chunks.contains(chunk)).collect();
+        let left: Vec<(i32, i32)> = self.loaded_chunks.iter().copied().filter(|chunk| !desired_set.contains(chunk)).collect();
+
+        self.send(&ClientboundPacket::SetChunkCacheCenter { x: center.0, z: center.1 })?;
+        if !entered.is_empty() {
+            let batch_size = entered.len() as i32;
+            let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
+            self.send(&ClientboundPacket::ChunkBatchStart)?;
+            for (chunk_x, chunk_z) in entered {
+                let block_states = self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .chunk_block_states(chunk_x, chunk_z);
+                self.send(&ClientboundPacket::LevelChunkWithLight {
+                    x: chunk_x,
+                    z: chunk_z,
+                    biome_id,
+                    block_states,
+                })?;
+                self.loaded_chunks.insert((chunk_x, chunk_z));
+            }
+            self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
+        }
+        for (chunk_x, chunk_z) in left {
+            self.send(&ClientboundPacket::ForgetLevelChunk { x: chunk_x, z: chunk_z })?;
+            self.loaded_chunks.remove(&(chunk_x, chunk_z));
+        }
+        self.chunk_center = Some(center);
+        Ok(())
     }
 
     fn held_state(&self) -> Option<i32> {
@@ -555,6 +601,7 @@ where
     }
 
     fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+        self.ensure_chunks(x, z)?;
         self.teleport_id += 1;
         self.send(&ClientboundPacket::PlayerPosition {
             teleport_id: self.teleport_id,
@@ -642,7 +689,6 @@ where
         self.entity_id = self.entities.allocate_entity_id();
         self.joined = true;
         let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
-        let biome_id = self.registry_index(BIOME_REGISTRY, PLAINS_BIOME)?;
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
@@ -656,27 +702,8 @@ where
         self.send_inventory()?;
         let time = self.world.lock().unwrap_or_else(PoisonError::into_inner).time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
-        self.send(&ClientboundPacket::ChunkBatchStart)?;
-        let mut batch_size = 0;
-        for x in -VIEW_RADIUS..=VIEW_RADIUS {
-            for z in -VIEW_RADIUS..=VIEW_RADIUS {
-                let block_states = self
-                    .world
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .chunk_block_states(x, z);
-                self.send(&ClientboundPacket::LevelChunkWithLight {
-                    x,
-                    z,
-                    biome_id,
-                    block_states,
-                })?;
-                batch_size += 1;
-            }
-        }
-        self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
-        self.send(&ClientboundPacket::SetChunkCacheCenter { x: 0, z: 0 })?;
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) = self.spawn_position();
+        self.ensure_chunks(spawn_x, spawn_z)?;
         self.send(&ClientboundPacket::PlayerPosition {
             teleport_id: PLAYER_ENTITY_ID,
             x: spawn_x,

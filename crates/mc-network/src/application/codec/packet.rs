@@ -264,6 +264,11 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             varint::write(&mut out, *x);
             varint::write(&mut out, *z);
         }
+        ClientboundPacket::ForgetLevelChunk { x, z } => {
+            varint::write(&mut out, 0x26);
+            let packed = (*x as u32 as u64) | ((*z as u32 as u64) << 32);
+            out.extend_from_slice(&packed.to_be_bytes());
+        }
         ClientboundPacket::PlayerPosition { teleport_id, x, y, z } => {
             varint::write(&mut out, 0x49);
             varint::write(&mut out, *teleport_id);
@@ -447,6 +452,9 @@ mod tests {
     fn held_slot_and_creative_slot_use_the_26_3_ids() {
         let encoded = encode_clientbound(&ClientboundPacket::SetHeldSlot { slot: 3 }, &UnusedEncoder).unwrap();
         assert_eq!(encoded, vec![0x6b, 3]);
+
+        let forget = encode_clientbound(&ClientboundPacket::ForgetLevelChunk { x: 1, z: -1 }, &UnusedEncoder).unwrap();
+        assert_eq!(forget, vec![0x26, 0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x01]);
 
         let decoded = decode_serverbound(ProtocolState::Play, &[0x36, 0x00, 0x04]).unwrap();
         assert_eq!(decoded, Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 }));

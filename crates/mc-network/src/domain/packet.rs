@@ -79,6 +79,7 @@ pub enum ClientboundPacket {
     ChunkBatchFinished { batch_size: i32 },
     LevelChunkWithLight { x: i32, z: i32, biome_id: i32, block_states: Vec<i32> },
     SetChunkCacheCenter { x: i32, z: i32 },
+    ForgetLevelChunk { x: i32, z: i32 },
     PlayerPosition { teleport_id: i32, x: f64, y: f64, z: f64 },
     KeepAlive { id: i64 },
     BlockUpdate { position: BlockCoord, state: i32 },
