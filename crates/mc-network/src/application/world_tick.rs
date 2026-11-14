@@ -1,7 +1,8 @@
 use std::sync::{Mutex, PoisonError};
 
 use crate::application::codec::{frame, packet};
-use crate::domain::flat_world::BLOCK_STATE_AIR;
+use crate::domain::flat_world::{chunk_coord, BLOCK_STATE_AIR};
+use crate::domain::light;
 use crate::domain::redstone;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
@@ -92,11 +93,40 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             },
         );
     }
-    for (position, state) in updates {
+    for (position, state) in &updates {
         send(
             broadcaster,
             encoder,
-            &ClientboundPacket::BlockUpdate { position, state },
+            &ClientboundPacket::BlockUpdate {
+                position: *position,
+                state: *state,
+            },
+        );
+    }
+    // Un aviso de luz por cada chunk que la explosión tocó, sin repetir.
+    let mut light_chunks: Vec<(i32, i32)> = Vec::new();
+    for (position, _) in &updates {
+        let chunk = (
+            chunk_coord(f64::from(position.x)),
+            chunk_coord(f64::from(position.z)),
+        );
+        if !light_chunks.contains(&chunk) {
+            light_chunks.push(chunk);
+        }
+    }
+    for (chunk_x, chunk_z) in light_chunks {
+        let light = {
+            let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            light::compute(chunk_x, chunk_z, |p| guard.block_state(p))
+        };
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::LightUpdate {
+                x: chunk_x,
+                z: chunk_z,
+                light,
+            },
         );
     }
     if !detonating.is_empty() {

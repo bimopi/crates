@@ -325,9 +325,16 @@ pub fn encode_clientbound<E: JsonEncoder>(
             z,
             biome_id,
             block_states,
+            light,
         } => {
             varint::write(&mut out, 0x2e);
-            chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states)?;
+            chunk::write_chunk(&mut out, *x, *z, *biome_id, block_states, light)?;
+        }
+        ClientboundPacket::LightUpdate { x, z, light } => {
+            varint::write(&mut out, 0x31);
+            varint::write(&mut out, *x);
+            varint::write(&mut out, *z);
+            chunk::write_light(&mut out, light);
         }
         ClientboundPacket::SetChunkCacheCenter { x, z } => {
             varint::write(&mut out, 0x60);
@@ -919,6 +926,38 @@ mod tests {
         )
         .unwrap();
         assert_eq!(encoded, vec![0x6e, 40, 1, 2, 0, 0]);
+    }
+
+    #[test]
+    fn light_update_writes_the_four_masks_and_only_the_sky_data() {
+        use crate::domain::light::{ChunkLight, LIGHT_SECTIONS};
+
+        let light = ChunkLight {
+            sky: vec![[0xff; 2048]; LIGHT_SECTIONS],
+            block: vec![[0; 2048]; LIGHT_SECTIONS],
+        };
+        let encoded = encode_clientbound(
+            &ClientboundPacket::LightUpdate { x: 0, z: 0, light },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        // id 0x31, x y z en VarInt, y las cuatro máscaras: cielo lleno, bloque
+        // vacío, cielo vacío vacío y bloque vacío con las 26 secciones.
+        let prefix = [
+            0x31, 0x00, 0x00, 0x04, 0xff, 0xff, 0xff, 0x03, 0x00, 0x00, 0x04, 0xff, 0xff, 0xff,
+            0x03, 0x1a,
+        ];
+        assert_eq!(&encoded[..prefix.len()], &prefix);
+        assert_eq!(encoded.len(), prefix.len() + LIGHT_SECTIONS * (2 + 2048) + 1);
+        let mut at = prefix.len();
+        for _ in 0..LIGHT_SECTIONS {
+            // varint(2048) y los 2048 bytes de la sección de cielo.
+            assert_eq!(&encoded[at..at + 2], &[0x80, 0x10]);
+            assert!(encoded[at + 2..at + 2 + 2048].iter().all(|byte| *byte == 0xff));
+            at += 2 + 2048;
+        }
+        // La lista de bloque va vacía.
+        assert_eq!(encoded[at], 0x00);
     }
 
     #[test]

@@ -16,6 +16,7 @@ use crate::domain::flat_world::{
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
 use crate::domain::inventory::{self, ContainerInput, Inventory};
+use crate::domain::light::{self, ChunkLight};
 use crate::domain::redstone;
 use crate::domain::survival::{self, Vitals};
 use crate::domain::tnt;
@@ -646,11 +647,13 @@ where
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .chunk_block_states(chunk_x, chunk_z);
+                let light = self.chunk_light(chunk_x, chunk_z);
                 self.send(&ClientboundPacket::LevelChunkWithLight {
                     x: chunk_x,
                     z: chunk_z,
                     biome_id,
                     block_states,
+                    light,
                 })?;
                 self.loaded_chunks.insert((chunk_x, chunk_z));
             }
@@ -1126,6 +1129,7 @@ where
             self.broadcaster.broadcast(frame::encode(&payload));
             self.refresh_redstone(position)?;
             self.ignite_nearby_tnt(&[position])?;
+            self.update_light(position)?;
         }
         Ok(changed)
     }
@@ -1148,7 +1152,22 @@ where
                 })?;
             }
         }
-        self.ignite_nearby_tnt(&written)
+        self.ignite_nearby_tnt(&written)?;
+        // Un aviso de luz por cada chunk que la redstone tocó, sin repetir.
+        let mut chunks = Vec::new();
+        for position in &written {
+            let chunk = (
+                chunk_coord(f64::from(position.x)),
+                chunk_coord(f64::from(position.z)),
+            );
+            if !chunks.contains(&chunk) {
+                chunks.push(chunk);
+            }
+        }
+        for (chunk_x, chunk_z) in chunks {
+            self.broadcast_light(chunk_x, chunk_z)?;
+        }
+        Ok(())
     }
 
     /// Enciende los TNT alimentados junto a `origins` (y los que están en ellos).
@@ -1184,6 +1203,7 @@ where
                 position,
                 state: BLOCK_STATE_AIR,
             })?;
+            self.update_light(position)?;
         }
         self.broadcast_packet(&tnt::add_entity_packet(entity_id, position))
     }
@@ -1193,6 +1213,35 @@ where
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .block_state(position)
+    }
+
+    /// Calcula la luz de cielo y de bloque de un chunk desde el mundo actual.
+    fn chunk_light(&self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
+        // Un chunk sin ediciones es plano y ya está bien con la luz por defecto;
+        // calcularla sólo donde hay cambios evita 441 cálculos al entrar.
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        if world.chunk_is_edited(chunk_x, chunk_z) {
+            light::compute(chunk_x, chunk_z, |p| world.block_state(p))
+        } else {
+            light::default_light()
+        }
+    }
+
+    /// Recalcula y anuncia la luz del chunk que contiene `position`.
+    fn update_light(&mut self, position: BlockCoord) -> Result<(), SessionError> {
+        let chunk_x = chunk_coord(f64::from(position.x));
+        let chunk_z = chunk_coord(f64::from(position.z));
+        self.broadcast_light(chunk_x, chunk_z)
+    }
+
+    /// Calcula la luz de un chunk y la manda a todos los clientes.
+    fn broadcast_light(&mut self, chunk_x: i32, chunk_z: i32) -> Result<(), SessionError> {
+        let light = self.chunk_light(chunk_x, chunk_z);
+        self.broadcast_packet(&ClientboundPacket::LightUpdate {
+            x: chunk_x,
+            z: chunk_z,
+            light,
+        })
     }
 
     fn difficulty(&self) -> i32 {

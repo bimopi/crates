@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. La hora avanza sola y se guarda. La lluvia y la tormenta también: el clima cambia por su cuenta con duraciones parecidas a vanilla, el cambio se anuncia a todos y quien entra lo ve. Lo siguiente es la luz de bloques y de cielo. Pendiente además: daño de la explosión a los jugadores, objetos que suelta un bloque destruido, lámparas, repetidores y la arena que cae.
+La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. La hora, la lluvia y la luz de bloques y de cielo ya están. Lo siguiente es el agua y la lava: flujo, cubos, ahogarse y quemarse. Pendiente además: daño de la explosión a los jugadores, objetos que suelta un bloque destruido, lámparas, repetidores y la arena que cae.
 
 Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de las TNT encendidas por una explosión es aleatorio (10–30 tics) y la onda las empuja; aquí es fijo (1 s) y se quedan quietas. Por revisar también: el orden exacto en que se encienden y explotan las de la cadena.
 
@@ -24,6 +24,8 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 - Guardado: `players.txt` guarda por jugador posición, modo, vida, hambre e inventario de las 46 casillas; `world-overrides.txt` empieza con la hora, la dificultad y el clima y sigue con los bloques. Los dos formatos antiguos se siguen leyendo.
 - Escritura atómica: `world-overrides.txt` y `players.txt` se escriben en un temporal del mismo directorio, se bajan a disco y se renombran, así que un cierre a medias no los vacía.
 - Cierre limpio: Ctrl+C guarda el mundo antes de salir, y cada jugador se guarda cada 2 segundos, así que apagar el proceso deja el último guardado escrito.
+- Hora y clima: el reloj avanza solo (20 tics por segundo) y la lluvia y la tormenta cambian por su cuenta con duraciones parecidas a vanilla; todo se anuncia a los jugadores y quien entra lo ve. Se guardan.
+- Luz de bloques y de cielo: cada chunk lleva su luz real (el aire y el cielo a 15, la piedra a 0, las antorchas y el glowstone emiten). Al poner o quitar un bloque se recalcula el chunk y se manda una actualización de luz, sin reenviar el chunk. Los chunks sin ediciones usan una luz por defecto para no calcular 441 al entrar.
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
@@ -54,9 +56,6 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 ### 2. El mundo reacciona
 
-- La hora avanza sola. `/time set` sigue existiendo y el valor se guarda.
-- Luz de bloques y de cielo, y su actualización al poner o quitar un bloque. Hoy cada sección va a plena luz. (La lluvia ya avanza sola, se anuncia a todos y se ve al entrar; oscurecer el cielo en el servidor necesita esta luz.)
-- Luz de bloques y de cielo, y su actualización al poner o quitar un bloque. Hoy cada sección va a plena luz.
 - Agua y lava: flujo, cubos, ahogarse y quemarse.
 - Arena, grava y yunques que caen.
 - Actualización de vecinos: antorchas que se caen, cultivos que necesitan tierra, puertas que abren.

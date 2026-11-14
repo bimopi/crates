@@ -1,4 +1,5 @@
-use crate::domain::flat_world::{BLOCK_STATE_AIR, LIGHT_SECTION_COUNT, SECTION_COUNT};
+use crate::domain::flat_world::{BLOCK_STATE_AIR, SECTION_COUNT};
+use crate::domain::light::ChunkLight;
 
 use super::error::CodecError;
 use super::varint;
@@ -6,6 +7,7 @@ use super::varint;
 const SECTION_CELLS: usize = 4096;
 const MIN_INDIRECT_BITS: u32 = 4;
 const MAX_INDIRECT_BITS: u32 = 8;
+const LIGHT_SECTION_BYTES: usize = 2048;
 
 pub fn write_chunk(
     out: &mut Vec<u8>,
@@ -13,6 +15,7 @@ pub fn write_chunk(
     z: i32,
     biome_id: i32,
     block_states: &[i32],
+    light: &ChunkLight,
 ) -> Result<(), CodecError> {
     out.extend_from_slice(&x.to_be_bytes());
     out.extend_from_slice(&z.to_be_bytes());
@@ -21,7 +24,7 @@ pub fn write_chunk(
     varint::write(out, sections.len() as i32);
     out.extend_from_slice(&sections);
     varint::write(out, 0);
-    write_light(out);
+    write_light(out, light);
     Ok(())
 }
 
@@ -86,18 +89,42 @@ fn write_block_container(out: &mut Vec<u8>, cells: &[i32]) -> Result<(), CodecEr
     Ok(())
 }
 
-fn write_light(out: &mut Vec<u8>) {
-    let all_sections: Vec<usize> = (0..LIGHT_SECTION_COUNT).collect();
-    write_bit_set(out, &all_sections);
-    write_bit_set(out, &[]);
-    write_bit_set(out, &[]);
-    write_bit_set(out, &[]);
-    varint::write(out, LIGHT_SECTION_COUNT as i32);
-    for _ in 0..LIGHT_SECTION_COUNT {
-        varint::write(out, 2048);
-        out.extend(std::iter::repeat_n(0xff, 2048));
+/// Escribe la luz de un chunk: cuatro máscaras y las secciones con datos.
+/// `skyYMask`, `blockYMask`, `emptySkyYMask` y `emptyBlockYMask`; después las
+/// listas de arrays de 2048 bytes de las secciones que sí llevan datos.
+pub(crate) fn write_light(out: &mut Vec<u8>, light: &ChunkLight) {
+    let (sky_data, empty_sky) = split_sections(&light.sky);
+    let (block_data, empty_block) = split_sections(&light.block);
+    write_bit_set(out, &sky_data);
+    write_bit_set(out, &block_data);
+    write_bit_set(out, &empty_sky);
+    write_bit_set(out, &empty_block);
+    write_section_list(out, &light.sky, &sky_data);
+    write_section_list(out, &light.block, &block_data);
+}
+
+/// Separa las secciones que tienen algún byte distinto de cero de las vacías.
+fn split_sections(sections: &[[u8; LIGHT_SECTION_BYTES]]) -> (Vec<usize>, Vec<usize>) {
+    let mut data = Vec::new();
+    let mut empty = Vec::new();
+    for (index, section) in sections.iter().enumerate() {
+        if section.iter().any(|byte| *byte != 0) {
+            data.push(index);
+        } else {
+            empty.push(index);
+        }
     }
-    varint::write(out, 0);
+    (data, empty)
+}
+
+/// Escribe la lista de secciones con datos: cuántas, y por cada una su longitud
+/// (2048) y sus bytes.
+fn write_section_list(out: &mut Vec<u8>, sections: &[[u8; LIGHT_SECTION_BYTES]], data: &[usize]) {
+    varint::write(out, data.len() as i32);
+    for index in data {
+        varint::write(out, LIGHT_SECTION_BYTES as i32);
+        out.extend_from_slice(&sections[*index]);
+    }
 }
 
 fn write_bit_set(out: &mut Vec<u8>, bits: &[usize]) {

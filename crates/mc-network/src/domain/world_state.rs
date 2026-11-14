@@ -392,6 +392,13 @@ impl WorldState {
             .map(|(position, state)| (*position, *state))
     }
 
+    /// ¿El chunk tiene algún bloque cambiado? Sólo esos necesitan calcular su luz.
+    pub fn chunk_is_edited(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.overrides.keys().any(|position| {
+            position.x >> 4 == chunk_x && position.z >> 4 == chunk_z
+        })
+    }
+
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }

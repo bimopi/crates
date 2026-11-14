@@ -2,6 +2,15 @@ use super::{
     BlockCoord, ClientIntent, ItemStack, KnownPack, NetworkTagRegistry, PlayerProfile,
     ServerStatus, Uuid,
 };
+use super::light::ChunkLight;
+
+/// La luz de un chunk se compara por sus bytes: lo necesitan los paquetes para
+/// poder compararse entre sí.
+impl PartialEq for ChunkLight {
+    fn eq(&self, other: &Self) -> bool {
+        self.sky == other.sky && self.block == other.block
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerboundPacket {
@@ -142,6 +151,12 @@ pub enum ClientboundPacket {
         z: i32,
         biome_id: i32,
         block_states: Vec<i32>,
+        light: ChunkLight,
+    },
+    LightUpdate {
+        x: i32,
+        z: i32,
+        light: ChunkLight,
     },
     SetChunkCacheCenter {
         x: i32,
