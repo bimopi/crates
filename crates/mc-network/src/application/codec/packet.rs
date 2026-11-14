@@ -64,6 +64,9 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
             }
             ServerboundPacket::ConfigSelectKnownPacks { packs }
         }
+        (ProtocolState::Play, 0x0c) => ServerboundPacket::ClientCommand {
+            action: reader.read_varint()?,
+        },
         (ProtocolState::Play, 0x29) => {
             let action = reader.read_varint()?;
             let position = position::unpack(reader.read_i64()?);
@@ -462,6 +465,47 @@ pub fn encode_clientbound<E: JsonEncoder>(packet: &ClientboundPacket, encoder: &
             out.push(0);
             item::write(&mut out, *stack);
         }
+        ClientboundPacket::SetHealth { health, food, saturation } => {
+            varint::write(&mut out, 0x6a);
+            entity::write_f32(&mut out, *health);
+            varint::write(&mut out, *food);
+            entity::write_f32(&mut out, *saturation);
+        }
+        ClientboundPacket::AddEntity {
+            entity_id,
+            uuid,
+            entity_type,
+            x,
+            y,
+            z,
+        } => {
+            varint::write(&mut out, 0x01);
+            varint::write(&mut out, *entity_id);
+            writer::write_uuid(&mut out, *uuid);
+            varint::write(&mut out, *entity_type);
+            entity::write_f64(&mut out, *x);
+            entity::write_f64(&mut out, *y);
+            entity::write_f64(&mut out, *z);
+            out.push(0);
+            out.push(0);
+            out.push(0);
+            out.push(0);
+            varint::write(&mut out, 0);
+        }
+        ClientboundPacket::SetItemEntity { entity_id, item: stack } => {
+            varint::write(&mut out, 0x65);
+            varint::write(&mut out, *entity_id);
+            out.push(8);
+            varint::write(&mut out, 7);
+            item::write(&mut out, *stack);
+            out.push(0xff);
+        }
+        ClientboundPacket::TakeItem { item_id, player_id, amount } => {
+            varint::write(&mut out, 0x7f);
+            varint::write(&mut out, *item_id);
+            varint::write(&mut out, *player_id);
+            varint::write(&mut out, *amount);
+        }
         ClientboundPacket::ChangeDifficulty { level, locked } => {
             varint::write(&mut out, 0x0a);
             varint::write(&mut out, *level);
@@ -562,6 +606,31 @@ mod tests {
         )
         .unwrap();
         assert_eq!(equipped, vec![0x68, 5, 0, 64, 2, 0, 0]);
+
+        let health = encode_clientbound(
+            &ClientboundPacket::SetHealth {
+                health: 20.0,
+                food: 20,
+                saturation: 5.0,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        let mut expected_health = vec![0x6a];
+        expected_health.extend_from_slice(&20.0f32.to_be_bytes());
+        expected_health.push(20);
+        expected_health.extend_from_slice(&5.0f32.to_be_bytes());
+        assert_eq!(health, expected_health);
+
+        let shown = encode_clientbound(
+            &ClientboundPacket::SetItemEntity {
+                entity_id: 5,
+                item: ItemStack::one(2),
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(shown, vec![0x65, 5, 8, 7, 1, 2, 0, 0, 0xff]);
 
         let decoded = decode_serverbound(ProtocolState::Play, &[0x36, 0x00, 0x04]).unwrap();
         assert_eq!(decoded, Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 4 }));

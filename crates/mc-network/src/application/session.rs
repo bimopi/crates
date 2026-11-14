@@ -13,9 +13,10 @@ use crate::domain::flat_world::{
     VIEW_RADIUS,
 };
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use crate::domain::survival::{self, Vitals};
 use crate::domain::{
-    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot, ProtocolState,
-    RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
+    BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry, PlayerSnapshot,
+    ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState, is_valid_player_name,
 };
 use crate::ports::transport::Received;
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource, StoredPosition, Transport};
@@ -116,6 +117,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     sent_pitch: f32,
     sent_on_ground: bool,
     sent_ready: bool,
+    vitals: Vitals,
+    vitals_at: Instant,
+    dead: bool,
+    breaking: Option<(BlockCoord, Instant)>,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -178,6 +183,10 @@ where
             sent_pitch: 0.0,
             sent_on_ground: true,
             sent_ready: false,
+            vitals: Vitals::FULL,
+            vitals_at: Instant::now(),
+            dead: false,
+            breaking: None,
         }
     }
 
@@ -195,6 +204,7 @@ where
                 Received::Closed => return Ok(()),
                 Received::Idle => {
                     self.flush_outgoing()?;
+                    self.tick_survival()?;
                     self.keep_alive_if_due()?;
                 }
                 Received::Bytes(read) => {
@@ -211,6 +221,7 @@ where
                         }
                     }
                     self.flush_outgoing()?;
+                    self.tick_survival()?;
                     self.keep_alive_if_due()?;
                 }
             }
@@ -342,9 +353,7 @@ where
                 position,
                 sequence,
             } => {
-                if action <= BLOCK_ACTION_STOP_DESTROY {
-                    self.change_block(position, BLOCK_STATE_AIR)?;
-                }
+                self.handle_dig(action, position)?;
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
@@ -353,10 +362,17 @@ where
                 direction,
                 sequence,
             } => {
-                if let (Some(offset), Some(state)) = (offset_for(direction), self.held_state()) {
-                    self.change_block(position.offset(offset), state)?;
-                }
+                self.handle_place(position, direction)?;
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
+                Ok(true)
+            }
+            ServerboundPacket::ClientCommand { action } => {
+                if action == 0 && self.dead {
+                    self.dead = false;
+                    self.vitals = Vitals::FULL;
+                    self.send_health()?;
+                    self.teleport(0.5, f64::from(FLOOR_TOP_Y + 1), 0.5)?;
+                }
                 Ok(true)
             }
             ServerboundPacket::SetCarriedItem { slot } => {
@@ -393,9 +409,22 @@ where
                 rotation,
                 on_ground,
             } => {
+                if self.dead {
+                    return Ok(true);
+                }
+                let previous = self
+                    .entities
+                    .snapshot()
+                    .into_iter()
+                    .find(|player| player.entity_id == self.entity_id)
+                    .map(|player| (player.x, player.y, player.z));
                 if let Some((x, y, z)) = position {
                     self.entities.update_position(self.entity_id, x, y, z);
                     self.ensure_chunks(x, z)?;
+                    if let Some(previous) = previous {
+                        self.exhaust_from_move(previous, (x, y, z))?;
+                    }
+                    self.collect_drops(x, y, z)?;
                 }
                 if let Some((yaw, pitch)) = rotation {
                     self.entities.update_rotation(self.entity_id, yaw, pitch);
@@ -535,11 +564,16 @@ where
             Command::GameMode { creative } => {
                 self.creative = creative;
                 self.flying = false;
+                if creative {
+                    self.dead = false;
+                    self.vitals = Vitals::FULL;
+                }
                 self.send(&ClientboundPacket::GameEvent {
                     event: 3,
                     param: if creative { 1.0 } else { 0.0 },
                 })?;
                 self.send_abilities()?;
+                self.send_health()?;
                 self.message_local(if creative { "Modo creativo" } else { "Modo supervivencia" })
             }
             Command::List => {
@@ -581,6 +615,7 @@ where
                 self.broadcast_system(format!("Clima: {}", if thunder { "tormenta" } else if rain { "lluvia" } else { "despejado" }))
             }
             Command::Difficulty { level } => {
+                self.world.lock().unwrap_or_else(PoisonError::into_inner).set_difficulty(level);
                 self.send(&ClientboundPacket::ChangeDifficulty { level, locked: false })?;
                 self.message_local(&format!("Dificultad: {}", difficulty_name(level)))
             }
@@ -759,7 +794,7 @@ where
         Ok(())
     }
 
-    fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<(), SessionError> {
+    fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<bool, SessionError> {
         let changed = self
             .world
             .lock()
@@ -770,7 +805,294 @@ where
             let payload = packet::encode_clientbound(&ClientboundPacket::BlockUpdate { position, state }, self.encoder)?;
             self.broadcaster.broadcast(frame::encode(&payload));
         }
+        Ok(changed)
+    }
+
+    fn block_state(&self, position: BlockCoord) -> i32 {
+        self.world.lock().unwrap_or_else(PoisonError::into_inner).block_state(position)
+    }
+
+    fn difficulty(&self) -> i32 {
+        self.world.lock().unwrap_or_else(PoisonError::into_inner).difficulty()
+    }
+
+    fn handle_dig(&mut self, action: i32, position: BlockCoord) -> Result<(), SessionError> {
+        if self.dead {
+            return Ok(());
+        }
+        if self.creative {
+            if action == 0 || action == BLOCK_ACTION_STOP_DESTROY {
+                self.break_block(position)?;
+            }
+            return Ok(());
+        }
+        match action {
+            0 => {
+                if survival::break_time(self.block_state(position)).is_some() {
+                    self.breaking = Some((position, Instant::now()));
+                } else {
+                    self.breaking = None;
+                    self.resend_block(position)?;
+                }
+            }
+            2 => {
+                if self.breaking.is_some_and(|(started, _)| started == position) {
+                    self.breaking = None;
+                }
+                self.resend_block(position)?;
+            }
+            BLOCK_ACTION_STOP_DESTROY => {
+                let state = self.block_state(position);
+                let ready = self.breaking.is_some_and(|(started, at)| {
+                    started == position && survival::break_time(state).is_some_and(|time| at.elapsed() >= time)
+                });
+                self.breaking = None;
+                if ready {
+                    self.break_block(position)?;
+                } else {
+                    self.resend_block(position)?;
+                }
+            }
+            _ => {}
+        }
         Ok(())
+    }
+
+    fn handle_place(&mut self, position: BlockCoord, direction: i32) -> Result<(), SessionError> {
+        if self.dead {
+            return Ok(());
+        }
+        let Some(offset) = offset_for(direction) else {
+            return Ok(());
+        };
+        let Some(state) = self.held_state() else {
+            return Ok(());
+        };
+        if !self.creative && self.hotbar[self.selected_slot].is_empty() {
+            return Ok(());
+        }
+        if self.change_block(position.offset(offset), state)? && !self.creative {
+            self.consume_held()?;
+        }
+        Ok(())
+    }
+
+    fn break_block(&mut self, position: BlockCoord) -> Result<(), SessionError> {
+        let state = self.block_state(position);
+        if !self.creative && survival::break_time(state).is_none() {
+            return self.resend_block(position);
+        }
+        if self.change_block(position, BLOCK_STATE_AIR)? && !self.creative {
+            if let Some(item_id) = survival::dropped_item(state) {
+                self.spawn_drop(position, ItemStack::one(item_id))?;
+                self.note_exhaustion(0.005)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn resend_block(&mut self, position: BlockCoord) -> Result<(), SessionError> {
+        let state = self.block_state(position);
+        self.send(&ClientboundPacket::BlockUpdate { position, state })
+    }
+
+    fn consume_held(&mut self) -> Result<(), SessionError> {
+        let index = self.selected_slot;
+        let stack = &mut self.hotbar[index];
+        if stack.is_empty() {
+            return Ok(());
+        }
+        stack.count -= 1;
+        if stack.count <= 0 {
+            self.hotbar[index] = ItemStack::empty();
+            self.hotbar_state[index] = None;
+        }
+        let item = self.hotbar[index];
+        let state_id = self.next_inventory_state();
+        let slot = (HOTBAR_MENU_START + index) as i16;
+        self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item })?;
+        self.sync_held()
+    }
+
+    fn give_item(&mut self, mut stack: ItemStack) -> Result<bool, SessionError> {
+        if stack.is_empty() {
+            return Ok(true);
+        }
+        let mut changed = Vec::new();
+        for (index, slot) in self.hotbar.iter_mut().enumerate() {
+            if stack.is_empty() {
+                break;
+            }
+            if slot.is_empty() || slot.item_id != stack.item_id || slot.count >= 64 {
+                continue;
+            }
+            let room = 64 - slot.count;
+            let moved = room.min(stack.count);
+            slot.count += moved;
+            stack.count -= moved;
+            changed.push(index);
+        }
+        if !stack.is_empty() {
+            if let Some(index) = self.hotbar.iter().position(|slot| slot.is_empty()) {
+                self.hotbar[index] = stack;
+                self.hotbar_state[index] = block_items::state_for_item(stack.item_id);
+                stack = ItemStack::empty();
+                changed.push(index);
+            }
+        }
+        let stored = stack.is_empty();
+        for index in changed {
+            let item = self.hotbar[index];
+            let state_id = self.next_inventory_state();
+            let slot = (HOTBAR_MENU_START + index) as i16;
+            self.send(&ClientboundPacket::SetContainerSlot { state_id, slot, item })?;
+            if index == self.selected_slot {
+                self.sync_held()?;
+            }
+        }
+        Ok(stored)
+    }
+
+    fn spawn_drop(&mut self, position: BlockCoord, stack: ItemStack) -> Result<(), SessionError> {
+        let entity_id = self.entities.allocate_entity_id();
+        let drop = GroundDrop::new(
+            entity_id,
+            Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
+            f64::from(position.x) + 0.5,
+            f64::from(position.y) + 0.5,
+            f64::from(position.z) + 0.5,
+            stack,
+        );
+        self.world.lock().unwrap_or_else(PoisonError::into_inner).spawn_drop(drop);
+        self.broadcast_drop(drop)
+    }
+
+    fn broadcast_drop(&mut self, drop: GroundDrop) -> Result<(), SessionError> {
+        self.broadcast_packet(&ClientboundPacket::AddEntity {
+            entity_id: drop.entity_id,
+            uuid: drop.uuid,
+            entity_type: survival::ITEM_ENTITY_TYPE,
+            x: drop.x,
+            y: drop.y,
+            z: drop.z,
+        })?;
+        self.broadcast_packet(&ClientboundPacket::SetItemEntity {
+            entity_id: drop.entity_id,
+            item: drop.stack,
+        })
+    }
+
+    fn send_existing_drops(&mut self) -> Result<(), SessionError> {
+        let drops = self.world.lock().unwrap_or_else(PoisonError::into_inner).drops().to_vec();
+        for drop in drops {
+            self.send(&ClientboundPacket::AddEntity {
+                entity_id: drop.entity_id,
+                uuid: drop.uuid,
+                entity_type: survival::ITEM_ENTITY_TYPE,
+                x: drop.x,
+                y: drop.y,
+                z: drop.z,
+            })?;
+            self.send(&ClientboundPacket::SetItemEntity {
+                entity_id: drop.entity_id,
+                item: drop.stack,
+            })?;
+        }
+        Ok(())
+    }
+
+    fn collect_drops(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
+        let near = self.world.lock().unwrap_or_else(PoisonError::into_inner).drops_near(x, y, z);
+        for drop in near {
+            if !self.give_item(drop.stack)? {
+                continue;
+            }
+            self.world.lock().unwrap_or_else(PoisonError::into_inner).remove_drop(drop.entity_id);
+            self.broadcast_packet(&ClientboundPacket::TakeItem {
+                item_id: drop.entity_id,
+                player_id: self.entity_id,
+                amount: drop.stack.count,
+            })?;
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids: vec![drop.entity_id] })?;
+        }
+        Ok(())
+    }
+
+    fn exhaust_from_move(&mut self, from: (f64, f64, f64), to: (f64, f64, f64)) -> Result<(), SessionError> {
+        if self.creative || self.flying {
+            return Ok(());
+        }
+        let horizontal = (to.0 - from.0).hypot(to.2 - from.2).min(1.0);
+        let mut amount = if horizontal > 0.23 { horizontal * 0.1 } else { 0.0 };
+        let rise = to.1 - from.1;
+        if (0.25..1.25).contains(&rise) {
+            amount += if horizontal > 0.23 { 0.2 } else { 0.05 };
+        }
+        self.note_exhaustion(amount as f32)
+    }
+
+    fn note_exhaustion(&mut self, amount: f32) -> Result<(), SessionError> {
+        if self.creative || amount <= 0.0 {
+            return Ok(());
+        }
+        let difficulty = self.difficulty();
+        let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
+        survival::add_exhaustion(&mut self.vitals, amount, difficulty);
+        if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
+            self.send_health()?;
+        }
+        if self.vitals.health <= 0.0 {
+            self.die()?;
+        }
+        Ok(())
+    }
+
+    fn tick_survival(&mut self) -> Result<(), SessionError> {
+        if !self.joined {
+            return Ok(());
+        }
+        let removed = self.world.lock().unwrap_or_else(PoisonError::into_inner).age_drops(Instant::now());
+        if !removed.is_empty() {
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids: removed })?;
+        }
+        if self.creative || self.dead {
+            self.vitals_at = Instant::now();
+            return Ok(());
+        }
+        let elapsed = self.vitals_at.elapsed();
+        self.vitals_at = Instant::now();
+        let ticks = i32::try_from(elapsed.as_millis() / 50).unwrap_or(40).min(40);
+        if ticks <= 0 {
+            return Ok(());
+        }
+        let difficulty = self.difficulty();
+        let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
+        survival::tick_vitals(&mut self.vitals, ticks, difficulty);
+        if self.vitals.health <= 0.0 {
+            self.die()?;
+        } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
+            self.send_health()?;
+        }
+        Ok(())
+    }
+
+    fn die(&mut self) -> Result<(), SessionError> {
+        if self.dead {
+            return Ok(());
+        }
+        self.dead = true;
+        self.vitals.health = 0.0;
+        self.send_health()?;
+        self.broadcast_system(format!("{} murió", self.player_name))
+    }
+
+    fn send_health(&mut self) -> Result<(), SessionError> {
+        let (health, food, saturation) = if self.creative {
+            (Vitals::FULL.health, Vitals::FULL.food, Vitals::FULL.saturation)
+        } else {
+            (self.vitals.health, self.vitals.food, self.vitals.saturation)
+        };
+        self.send(&ClientboundPacket::SetHealth { health, food, saturation })
     }
 
     fn leave(&mut self) {
@@ -831,10 +1153,12 @@ where
         })?;
         self.send_abilities()?;
         self.send_inventory()?;
+        self.send_health()?;
         let time = self.world.lock().unwrap_or_else(PoisonError::into_inner).time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) = self.spawn_position();
         self.ensure_chunks(spawn_x, spawn_z)?;
+        self.send_existing_drops()?;
         self.send(&ClientboundPacket::PlayerPosition {
             teleport_id: PLAYER_ENTITY_ID,
             x: spawn_x,

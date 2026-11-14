@@ -15,6 +15,10 @@ impl ItemStack {
         Self { count: 64, item_id }
     }
 
+    pub const fn one(item_id: i32) -> Self {
+        Self { count: 1, item_id }
+    }
+
     pub const fn is_empty(self) -> bool {
         self.count <= 0
     }

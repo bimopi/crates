@@ -187,6 +187,10 @@ pub fn state_for_item(item_id: i32) -> Option<i32> {
         .map(|index| ITEM_STATES[index].1)
 }
 
+pub fn item_for_state(state: i32) -> Option<i32> {
+    ITEM_STATES.iter().find(|row| row.1 == state).map(|row| row.0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,6 +206,8 @@ mod tests {
     #[test]
     fn unknown_items_do_not_place_a_block() {
         assert_eq!(state_for_item(0), None);
+        assert_eq!(item_for_state(1), Some(2));
+        assert_eq!(item_for_state(0), None);
     }
 
     #[test]

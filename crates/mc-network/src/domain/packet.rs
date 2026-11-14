@@ -52,6 +52,9 @@ pub enum ServerboundPacket {
         slot: i16,
         item: ItemStack,
     },
+    ClientCommand {
+        action: i32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,4 +111,8 @@ pub enum ClientboundPacket {
     SetContainerContent { state_id: i32, slots: Vec<ItemStack> },
     SetContainerSlot { state_id: i32, slot: i16, item: ItemStack },
     SetHeldSlot { slot: i32 },
+    SetHealth { health: f32, food: i32, saturation: f32 },
+    AddEntity { entity_id: i32, uuid: Uuid, entity_type: i32, x: f64, y: f64, z: f64 },
+    SetItemEntity { entity_id: i32, item: ItemStack },
+    TakeItem { item_id: i32, player_id: i32, amount: i32 },
 }
