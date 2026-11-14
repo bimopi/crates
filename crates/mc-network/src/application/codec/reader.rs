@@ -54,6 +54,10 @@ impl<'a> Reader<'a> {
         Ok(self.take(1)?[0])
     }
 
+    pub fn read_i8(&mut self) -> Result<i8, CodecError> {
+        Ok(self.read_u8()? as i8)
+    }
+
     pub fn skip(&mut self, count: usize) -> Result<(), CodecError> {
         self.take(count).map(|_| ())
     }

@@ -146,6 +146,20 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
             slot: reader.read_i16()?,
             item: item::read(&mut reader)?,
         },
+        (ProtocolState::Play, 0x11) => ServerboundPacket::ContainerButtonClick {
+            container_id: reader.read_varint()?,
+            button_id: reader.read_varint()?,
+        },
+        (ProtocolState::Play, 0x12) => ServerboundPacket::ContainerClick {
+            container_id: reader.read_varint()?,
+            state_id: reader.read_varint()?,
+            slot: reader.read_i16()?,
+            button: reader.read_i8()?,
+            click_type: reader.read_varint()?,
+        },
+        (ProtocolState::Play, 0x13) => ServerboundPacket::ContainerClose {
+            container_id: reader.read_varint()?,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
             return Ok(Decoded::Unknown { id })
         }
@@ -491,14 +505,17 @@ pub fn encode_clientbound<E: JsonEncoder>(
             entity::write_f32(&mut out, *pitch);
             out.push(u8::from(*on_ground));
         }
-        ClientboundPacket::SetEquipment {
-            entity_id,
-            item: stack,
-        } => {
+        ClientboundPacket::SetEquipment { entity_id, slots } => {
             varint::write(&mut out, 0x68);
             varint::write(&mut out, *entity_id);
-            out.push(0);
-            item::write(&mut out, *stack);
+            for (index, (ordinal, stack)) in slots.iter().enumerate() {
+                out.push(if index + 1 == slots.len() {
+                    *ordinal
+                } else {
+                    *ordinal | 0x80
+                });
+                item::write(&mut out, *stack);
+            }
         }
         ClientboundPacket::SetHealth {
             health,
@@ -591,6 +608,15 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x6b);
             varint::write(&mut out, *slot);
         }
+        ClientboundPacket::SetCursorItem { item } => {
+            varint::write(&mut out, 0x62);
+            item::write(&mut out, *item);
+        }
+        ClientboundPacket::SetPlayerInventory { slot, item } => {
+            varint::write(&mut out, 0x6e);
+            varint::write(&mut out, *slot);
+            item::write(&mut out, *item);
+        }
     }
     Ok(out)
 }
@@ -666,7 +692,7 @@ mod tests {
         let equipped = encode_clientbound(
             &ClientboundPacket::SetEquipment {
                 entity_id: 5,
-                item: ItemStack::of(2),
+                slots: vec![(0, ItemStack::of(2))],
             },
             &UnusedEncoder,
         )
@@ -714,5 +740,69 @@ mod tests {
                 item: ItemStack::of(2),
             })
         );
+    }
+
+    #[test]
+    fn container_click_decodes_its_five_fields() {
+        let payload = [0x12, 0x00, 0x07, 0x00, 0x24, 0x00, 0x00];
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::ContainerClick {
+                container_id: 0,
+                state_id: 7,
+                slot: 36,
+                button: 0,
+                click_type: 0,
+            })
+        );
+    }
+
+    #[test]
+    fn container_close_decodes_its_container_id() {
+        let decoded = decode_serverbound(ProtocolState::Play, &[0x13, 0x00]).unwrap();
+        assert_eq!(
+            decoded,
+            Decoded::Packet(ServerboundPacket::ContainerClose { container_id: 0 })
+        );
+    }
+
+    #[test]
+    fn cursor_item_uses_the_26_3_id() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::SetCursorItem {
+                item: ItemStack::of(2),
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded, vec![0x62, 64, 2, 0, 0]);
+    }
+
+    #[test]
+    fn player_inventory_uses_the_26_3_id() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::SetPlayerInventory {
+                slot: 40,
+                item: ItemStack::one(2),
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded, vec![0x6e, 40, 1, 2, 0, 0]);
+    }
+
+    #[test]
+    fn equipment_slots_set_the_continuation_bit() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::SetEquipment {
+                entity_id: 5,
+                slots: vec![(0, ItemStack::of(2)), (1, ItemStack::one(3))],
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded[2] & 0x80, 0x80);
+        assert_eq!(encoded, vec![0x68, 5, 0x80, 64, 2, 0, 0, 1, 1, 3, 0, 0]);
     }
 }

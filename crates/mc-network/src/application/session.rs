@@ -5,7 +5,7 @@ use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use crate::domain::block_items;
-use crate::domain::block_palette::{self, HOTBAR_MENU_START, HOTBAR_SIZE};
+use crate::domain::block_palette;
 use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
@@ -13,6 +13,7 @@ use crate::domain::flat_world::{
     FLOOR_TOP_Y, OVERWORLD_DIMENSION_TYPE, PLAINS_BIOME, VIEW_RADIUS,
 };
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::survival::{self, Vitals};
 use crate::domain::{
     is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket, ConfigurationStage,
@@ -41,27 +42,6 @@ fn difficulty_name(level: i32) -> &'static str {
         2 => "normal",
         _ => "difícil",
     }
-}
-
-fn initial_hotbar() -> [ItemStack; HOTBAR_SIZE] {
-    let mut hotbar = [ItemStack::empty(); HOTBAR_SIZE];
-    for (index, stack) in block_palette::starting_slots()
-        .into_iter()
-        .skip(HOTBAR_MENU_START)
-        .take(HOTBAR_SIZE)
-        .enumerate()
-    {
-        hotbar[index] = stack;
-    }
-    hotbar
-}
-
-fn initial_hotbar_state() -> [Option<i32>; HOTBAR_SIZE] {
-    let mut states = [None; HOTBAR_SIZE];
-    for (index, block) in block_palette::BLOCKS.iter().take(HOTBAR_SIZE).enumerate() {
-        states[index] = Some(block.state);
-    }
-    states
 }
 
 #[derive(Debug)]
@@ -105,9 +85,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     teleport_id: i32,
     creative: bool,
     flying: bool,
-    selected_slot: usize,
-    hotbar: [ItemStack; HOTBAR_SIZE],
-    hotbar_state: [Option<i32>; HOTBAR_SIZE],
+    inventory: Inventory,
     inventory_state: i32,
     player_name: String,
     chat_rx: Option<Receiver<Vec<u8>>>,
@@ -172,9 +150,7 @@ where
             teleport_id: 0,
             creative: true,
             flying: false,
-            selected_slot: 0,
-            hotbar: initial_hotbar(),
-            hotbar_state: initial_hotbar_state(),
+            inventory: Inventory::starting(),
             inventory_state: 0,
             player_name: String::new(),
             chat_rx: None,
@@ -388,18 +364,31 @@ where
                 Ok(true)
             }
             ServerboundPacket::SetCarriedItem { slot } => {
-                if (0..HOTBAR_SIZE as i16).contains(&slot) {
-                    self.selected_slot = slot as usize;
-                    self.sync_held()?;
+                if let Ok(index) = usize::try_from(slot) {
+                    if self.inventory.set_selected(index) {
+                        self.sync_equipment()?;
+                    }
                 }
                 Ok(true)
             }
             ServerboundPacket::SetCreativeSlot { slot, item } => {
-                if self.creative && self.apply_creative_slot(slot, item) {
-                    self.sync_held()?;
+                if self.creative {
+                    self.handle_creative_slot(slot, item)?;
                 }
                 Ok(true)
             }
+            ServerboundPacket::ContainerClick {
+                container_id,
+                state_id,
+                slot,
+                button,
+                click_type,
+            } => {
+                self.handle_container_click(container_id, state_id, slot, button, click_type)?;
+                Ok(true)
+            }
+            ServerboundPacket::ContainerButtonClick { .. } => Ok(true),
+            ServerboundPacket::ContainerClose { .. } => Ok(true),
             ServerboundPacket::Chat { message } => {
                 let text = format!("<{}> {}", self.player_name, message);
                 println!("[chat] {text}");
@@ -533,7 +522,12 @@ where
     }
 
     fn held_state(&self) -> Option<i32> {
-        self.hotbar_state[self.selected_slot]
+        let held = self.inventory.held();
+        if held.is_empty() {
+            None
+        } else {
+            block_items::state_for_item(held.item_id)
+        }
     }
 
     fn next_inventory_state(&mut self) -> i32 {
@@ -545,53 +539,125 @@ where
         let state_id = self.next_inventory_state();
         self.send(&ClientboundPacket::SetContainerContent {
             state_id,
-            slots: block_palette::starting_slots(),
+            slots: self.inventory.menu_slots(),
         })?;
         self.send(&ClientboundPacket::SetHeldSlot {
-            slot: self.selected_slot as i32,
+            slot: self.inventory.selected() as i32,
+        })?;
+        self.send(&ClientboundPacket::SetCursorItem {
+            item: self.inventory.carried(),
         })
     }
 
-    fn apply_creative_slot(&mut self, slot: i16, item: ItemStack) -> bool {
-        let Ok(slot) = usize::try_from(slot) else {
-            return false;
-        };
-        if !(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot) || item.count > 99
+    /// Casilla de menú `SetCreativeSlot` de vanilla: `1..=45`, pila vacía o `count <= 64`.
+    /// `slot < 0` tira la pila a los pies del jugador.
+    fn handle_creative_slot(&mut self, slot: i16, item: ItemStack) -> Result<(), SessionError> {
+        if !item.is_empty() && item.count > inventory::MAX_STACK {
+            return Ok(());
+        }
+        if slot < 0 {
+            if !item.is_empty() {
+                if let Some(position) = self.feet_block() {
+                    self.spawn_drop(position, item)?;
+                }
+            }
+            return Ok(());
+        }
+        let menu_slot = slot as usize;
+        if !(1..=45).contains(&menu_slot) {
+            return Ok(());
+        }
+        self.inventory.set_slot(menu_slot, item);
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot,
+            item,
+        })?;
+        self.sync_equipment()
+    }
+
+    /// Clic del menú del jugador (contenedor 0). Reenvía lo que cambió o resincroniza
+    /// entero si el cliente manda un `state_id` viejo, y suelta las pilas tiradas.
+    fn handle_container_click(
+        &mut self,
+        container_id: i32,
+        state_id: i32,
+        slot: i16,
+        button: i8,
+        click_type: i32,
+    ) -> Result<(), SessionError> {
+        if container_id != 0 || self.dead {
+            return Ok(());
+        }
+        let input = ContainerInput::from_id(click_type);
+        let outcome = self.inventory.click(slot, button, input, self.creative);
+        if outcome.changed.is_empty()
+            && outcome.dropped.is_empty()
+            && !outcome.carried_changed
+            && !outcome.held_changed
         {
-            return false;
+            return Ok(());
         }
-        let index = slot - HOTBAR_MENU_START;
-        if item.is_empty() {
-            self.hotbar[index] = ItemStack::empty();
-            self.hotbar_state[index] = None;
+        if state_id != self.inventory_state {
+            self.send_inventory()?;
         } else {
-            self.hotbar_state[index] = block_items::state_for_item(item.item_id);
-            self.hotbar[index] = item;
+            let state_id = self.next_inventory_state();
+            for menu_slot in &outcome.changed {
+                let item = self.inventory.slot(*menu_slot);
+                self.send(&ClientboundPacket::SetContainerSlot {
+                    state_id,
+                    slot: *menu_slot as i16,
+                    item,
+                })?;
+            }
+            if outcome.carried_changed {
+                self.send(&ClientboundPacket::SetCursorItem {
+                    item: self.inventory.carried(),
+                })?;
+            }
+            if outcome.held_changed {
+                self.send(&ClientboundPacket::SetHeldSlot {
+                    slot: self.inventory.selected() as i32,
+                })?;
+            }
         }
-        index == self.selected_slot
+        if let Some(position) = self.feet_block() {
+            for stack in outcome.dropped {
+                self.spawn_drop(position, stack)?;
+            }
+        }
+        let touches_equipment = outcome
+            .changed
+            .iter()
+            .any(|menu_slot| (5..=8).contains(menu_slot) || *menu_slot == 45);
+        if outcome.held_changed || touches_equipment {
+            self.sync_equipment()?;
+        }
+        Ok(())
+    }
+
+    fn feet_block(&self) -> Option<BlockCoord> {
+        self.feet()
+            .map(|(x, y, z)| BlockCoord::new(x as i32, y as i32, z as i32))
     }
 
     fn select_block(&mut self, block: &block_palette::PaletteBlock) -> Result<(), SessionError> {
-        if let Some(index) = self
-            .hotbar
-            .iter()
-            .position(|stack| !stack.is_empty() && stack.item_id == block.item_id)
-        {
-            self.selected_slot = index;
+        if let Some(index) = self.inventory.hotbar_index_of(block.item_id) {
+            self.inventory.set_selected(index);
             self.send(&ClientboundPacket::SetHeldSlot { slot: index as i32 })?;
         } else {
             let stack = ItemStack::of(block.item_id);
+            let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+            self.inventory.set_slot(menu_slot, stack);
             let state_id = self.next_inventory_state();
-            let slot = (HOTBAR_MENU_START + self.selected_slot) as i16;
-            self.hotbar[self.selected_slot] = stack;
-            self.hotbar_state[self.selected_slot] = Some(block.state);
             self.send(&ClientboundPacket::SetContainerSlot {
                 state_id,
-                slot,
+                slot: menu_slot as i16,
                 item: stack,
             })?;
         }
-        self.sync_held()?;
+        self.sync_equipment()?;
         self.message_local(&format!("Ahora colocas: {}", block.name))
     }
 
@@ -715,13 +781,31 @@ where
         }
     }
 
-    fn sync_held(&mut self) -> Result<(), SessionError> {
-        let item = self.hotbar[self.selected_slot];
-        self.entities.update_held(self.entity_id, item);
+    /// Guarda la equipación en el registro y la anuncia a los demás con los seis
+    /// ordinales de `EquipmentSlot`: 0 mano, 1 mano secundaria, 2 pies, 3 piernas,
+    /// 4 pecho y 5 cabeza.
+    fn sync_equipment(&mut self) -> Result<(), SessionError> {
+        let held = self.inventory.held();
+        let offhand = self.inventory.offhand();
+        let armor = [
+            self.inventory.armor(0),
+            self.inventory.armor(1),
+            self.inventory.armor(2),
+            self.inventory.armor(3),
+        ];
+        self.entities.update_held(self.entity_id, held);
+        self.entities.update_equipment(self.entity_id, offhand, armor);
         if self.sent_ready {
             self.broadcast_except(&ClientboundPacket::SetEquipment {
                 entity_id: self.entity_id,
-                item,
+                slots: vec![
+                    (0, held),
+                    (1, offhand),
+                    (2, armor[0]),
+                    (3, armor[1]),
+                    (4, armor[2]),
+                    (5, armor[3]),
+                ],
             })?;
         }
         Ok(())
@@ -986,7 +1070,7 @@ where
         let Some(state) = self.held_state() else {
             return Ok(());
         };
-        if !self.creative && self.hotbar[self.selected_slot].is_empty() {
+        if !self.creative && self.inventory.held().is_empty() {
             return Ok(());
         }
         let target = position.offset(offset);
@@ -1019,68 +1103,47 @@ where
     }
 
     fn consume_held(&mut self) -> Result<(), SessionError> {
-        let index = self.selected_slot;
-        let stack = &mut self.hotbar[index];
+        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        let stack = self.inventory.slot(menu_slot);
         if stack.is_empty() {
             return Ok(());
         }
-        stack.count -= 1;
-        if stack.count <= 0 {
-            self.hotbar[index] = ItemStack::empty();
-            self.hotbar_state[index] = None;
-        }
-        let item = self.hotbar[index];
+        let item = if stack.count <= 1 {
+            ItemStack::empty()
+        } else {
+            ItemStack {
+                count: stack.count - 1,
+                item_id: stack.item_id,
+            }
+        };
+        self.inventory.set_slot(menu_slot, item);
         let state_id = self.next_inventory_state();
-        let slot = (HOTBAR_MENU_START + index) as i16;
         self.send(&ClientboundPacket::SetContainerSlot {
             state_id,
-            slot,
+            slot: menu_slot as i16,
             item,
         })?;
-        self.sync_held()
+        self.sync_equipment()
     }
 
-    fn give_item(&mut self, mut stack: ItemStack) -> Result<bool, SessionError> {
+    fn give_item(&mut self, stack: ItemStack) -> Result<bool, SessionError> {
         if stack.is_empty() {
             return Ok(true);
         }
-        let mut changed = Vec::new();
-        for (index, slot) in self.hotbar.iter_mut().enumerate() {
-            if stack.is_empty() {
-                break;
-            }
-            if slot.is_empty() || slot.item_id != stack.item_id || slot.count >= 64 {
-                continue;
-            }
-            let room = 64 - slot.count;
-            let moved = room.min(stack.count);
-            slot.count += moved;
-            stack.count -= moved;
-            changed.push(index);
-        }
-        if !stack.is_empty() {
-            if let Some(index) = self.hotbar.iter().position(|slot| slot.is_empty()) {
-                self.hotbar[index] = stack;
-                self.hotbar_state[index] = block_items::state_for_item(stack.item_id);
-                stack = ItemStack::empty();
-                changed.push(index);
-            }
-        }
-        let stored = stack.is_empty();
-        for index in changed {
-            let item = self.hotbar[index];
+        let outcome = self.inventory.give(stack);
+        for menu_slot in outcome.changed {
+            let item = self.inventory.slot(menu_slot);
             let state_id = self.next_inventory_state();
-            let slot = (HOTBAR_MENU_START + index) as i16;
             self.send(&ClientboundPacket::SetContainerSlot {
                 state_id,
-                slot,
+                slot: menu_slot as i16,
                 item,
             })?;
-            if index == self.selected_slot {
-                self.sync_held()?;
-            }
         }
-        Ok(stored)
+        if outcome.held_changed {
+            self.sync_equipment()?;
+        }
+        Ok(outcome.stored)
     }
 
     fn spawn_drop(&mut self, position: BlockCoord, stack: ItemStack) -> Result<(), SessionError> {
@@ -1330,11 +1393,35 @@ where
         if self.dead {
             return Ok(());
         }
+        self.drop_inventory()?;
         self.dead = true;
         self.vitals.health = 0.0;
         self.fall_distance = 0.0;
         self.send_health()?;
         self.broadcast_system(text)
+    }
+
+    /// Al morir cae todo: armadura, inventario principal, barra rápida y mano
+    /// secundaria (casillas de menú 5..=45). El cursor no se toca.
+    fn drop_inventory(&mut self) -> Result<(), SessionError> {
+        let Some(position) = self.feet_block() else {
+            return Ok(());
+        };
+        let mut dropped = false;
+        for menu_slot in 5..=45 {
+            let stack = self.inventory.slot(menu_slot);
+            if stack.is_empty() {
+                continue;
+            }
+            self.inventory.set_slot(menu_slot, ItemStack::empty());
+            self.spawn_drop(position, stack)?;
+            dropped = true;
+        }
+        if dropped {
+            self.send_inventory()?;
+            self.sync_equipment()?;
+        }
+        Ok(())
     }
 
     fn send_health(&mut self) -> Result<(), SessionError> {
@@ -1449,7 +1536,14 @@ where
             z: spawn_z,
             yaw: spawn_yaw,
             pitch: spawn_pitch,
-            held: self.hotbar[self.selected_slot],
+            held: self.inventory.held(),
+            offhand: self.inventory.offhand(),
+            armor: [
+                self.inventory.armor(0),
+                self.inventory.armor(1),
+                self.inventory.armor(2),
+                self.inventory.armor(3),
+            ],
         });
         self.send(&ClientboundPacket::PlayerInfoAdd {
             entries: vec![self.info_entry()],
@@ -1476,7 +1570,14 @@ where
                 })?;
                 self.send(&ClientboundPacket::SetEquipment {
                     entity_id: player.entity_id,
-                    item: player.held,
+                    slots: vec![
+                        (0, player.held),
+                        (1, player.offhand),
+                        (2, player.armor[0]),
+                        (3, player.armor[1]),
+                        (4, player.armor[2]),
+                        (5, player.armor[3]),
+                    ],
                 })?;
             }
         }
@@ -1510,7 +1611,7 @@ where
         self.sent_pitch = spawn_pitch;
         self.sent_on_ground = true;
         self.sent_ready = true;
-        self.sync_held()?;
+        self.sync_equipment()?;
         let text = format!("{} se unió al juego", self.player_name);
         self.broadcast_system(text)?;
         Ok(())

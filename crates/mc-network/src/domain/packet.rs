@@ -55,6 +55,20 @@ pub enum ServerboundPacket {
         slot: i16,
         item: ItemStack,
     },
+    ContainerClick {
+        container_id: i32,
+        state_id: i32,
+        slot: i16,
+        button: i8,
+        click_type: i32,
+    },
+    ContainerButtonClick {
+        container_id: i32,
+        button_id: i32,
+    },
+    ContainerClose {
+        container_id: i32,
+    },
     ClientCommand {
         action: i32,
     },
@@ -211,7 +225,7 @@ pub enum ClientboundPacket {
     },
     SetEquipment {
         entity_id: i32,
-        item: ItemStack,
+        slots: Vec<(u8, ItemStack)>,
     },
     ChangeDifficulty {
         level: i32,
@@ -231,6 +245,13 @@ pub enum ClientboundPacket {
     },
     SetHeldSlot {
         slot: i32,
+    },
+    SetCursorItem {
+        item: ItemStack,
+    },
+    SetPlayerInventory {
+        slot: i32,
+        item: ItemStack,
     },
     SetHealth {
         health: f32,

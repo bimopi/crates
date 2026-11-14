@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-El cuerpo ya recibe daño de caída y el vacío mata. Lo siguiente es el inventario completo: las 36 casillas, la armadura y la mano secundaria, con el clic del contenedor.
+El inventario completo ya está: 36 casillas, armadura, mano secundaria y el clic del contenedor. Lo siguiente es comer, porque hoy el hambre solo baja.
 
 ## Ya está
 
@@ -15,6 +15,7 @@ El cuerpo ya recibe daño de caída y el vacío mata. Lo siguiente es el inventa
 - Los bloques cambiados se guardan en `world-overrides.txt` cada 2 segundos, solo si hubo un cambio real. La posición de salida se guarda en `players.txt`.
 - Creativo: vuelo, rotura instantánea, cualquier bloque del registro se coloca con su estado por defecto, sin gastar el objeto.
 - Supervivencia: vida, saturación, hambre, tiempos de rotura aproximados, el bloque suelta su objeto, colocarlo gasta uno, el hambre mata en difícil y reaparecer llena la vida en el origen.
+- Inventario completo: las 36 casillas, la armadura y la mano secundaria, con el objeto del cursor y el clic del contenedor (coger, soltar, apilar, partir con el botón derecho, mayús-clic, tecla numérica, tirar y clonar en creativo). La armadura y la mano secundaria se ven en los demás jugadores. Al morir, el inventario cae al suelo.
 - Reloj de 20 ticks, aparte del socket. El hambre usa el tiempo de cada jugador. Un silencio largo no simula más de 20 ticks de objetos ni más de 40 de vida.
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
@@ -43,11 +44,9 @@ Mientras el juego siga creciendo dentro de la sesión de red, cada sistema nuevo
 
 El jugador deja de atravesar el escenario y el servidor simula aunque nadie mande paquetes.
 
-- Inventario completo del jugador: las 36 casillas, armadura y mano secundaria, con el clic del contenedor. Hoy solo se actualiza la barra rápida. La fila que se manda al entrar no se puede mover.
 - Comer. Sin esto el hambre solo baja.
 - Dureza y velocidad reales según la herramienta. Hoy la tierra, la piedra y la obsidiana tienen tiempos fijos y cualquier bloque suelta su objeto aunque la herramienta no corresponda.
 - La cara pulsada orienta escaleras, troncos, antorchas y similares. Hoy salen en el estado por defecto.
-- Al morir, el inventario cae al suelo. Una regla de juego podrá conservarlo.
 - Guardar, sin romper los archivos actuales: vida, hambre, modo, inventario, dificultad, hora y clima. Los objetos del suelo pueden seguir sin guardarse.
 - Escritura atómica del mundo. `fs::write` trunca el archivo; un cierre a medias puede vaciarlo.
 - Apagar el proceso deja el último guardado escrito.
@@ -199,8 +198,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 
 ### Jugador
 
-- Inventario de 36 casillas, armadura, mano secundaria y objeto del cursor.
-- Arrastrar, partir pilas, tirar con la tecla y recoger al inventario aunque la barra esté llena. Hoy, si la barra está llena, el objeto se queda en el suelo.
+- Arrastrar pilas con el clic mantenido (clic rápido). Hoy el clic simple, el botón derecho, el mayús-clic, la tecla numérica y tirar ya funcionan, y recoger usa las 36 casillas.
 - Comer, beber y cargar un arco o una ballesta.
 - Herramientas, durabilidad y la tabla completa de dureza. Los bloques que no están en la lista tardan un segundo y medio.
 - Botín correcto, toque de seda y fortuna.
@@ -210,7 +208,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 - Efectos y pociones.
 - Experiencia.
 - Dormir, cama y ancla como punto de reaparición.
-- Soltar el inventario al morir, o conservarlo con una regla.
+- Regla de juego para conservar el inventario al morir. Hoy siempre cae al suelo.
 - Agacharse, nadar, escalar, gatear y élitros.
 - Modo aventura y espectador.
 - Atributos: velocidad, alcance, suerte, armadura.

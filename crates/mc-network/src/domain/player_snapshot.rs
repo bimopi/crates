@@ -11,6 +11,9 @@ pub struct PlayerSnapshot {
     pub yaw: f32,
     pub pitch: f32,
     pub held: ItemStack,
+    pub offhand: ItemStack,
+    /// Armadura en orden pies, piernas, pecho, cabeza.
+    pub armor: [ItemStack; 4],
 }
 
 impl PlayerSnapshot {

@@ -67,6 +67,18 @@ impl PlayerRegistry for InMemoryPlayers {
         }
     }
 
+    fn update_equipment(&self, entity_id: i32, offhand: ItemStack, armor: [ItemStack; 4]) {
+        if let Some(player) = self
+            .players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&entity_id)
+        {
+            player.offhand = offhand;
+            player.armor = armor;
+        }
+    }
+
     fn snapshot(&self) -> Vec<PlayerSnapshot> {
         self.players
             .lock()
