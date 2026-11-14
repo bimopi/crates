@@ -14,11 +14,10 @@ fn fluid_neighbours(position: BlockCoord) -> [BlockCoord; 6] {
 }
 
 impl WorldState {
-    /// Marca `position` y sus seis vecinas como celdas a revisar por el flujo.
-    /// Se llama tras cambiar un bloque y desde el propio paso de fluidos.
+    /// Marca los fluidos en `position` y sus seis vecinas para revisar su flujo.
     pub fn wake_fluid(&mut self, position: BlockCoord) {
         for cell in std::iter::once(position).chain(fluid_neighbours(position)) {
-            if self.fluid_pending.insert(cell) {
+            if fluid::is_fluid(self.block_state(cell)) && self.fluid_pending.insert(cell) {
                 self.fluids.push(cell);
             }
         }
@@ -32,10 +31,13 @@ impl WorldState {
     pub fn step_fluids(&mut self) -> Vec<(BlockCoord, i32)> {
         let pending = std::mem::take(&mut self.fluids);
         self.fluid_pending.clear();
+        let mut pending = pending.into_iter();
+        let batch: Vec<_> = pending.by_ref().take(MAX_FLUID_UPDATES).collect();
+        self.fluids.extend(pending);
+        self.fluid_pending.extend(self.fluids.iter().copied());
         let mut changes = Vec::new();
-        let mut wakes = Vec::new();
         let mut written: HashSet<BlockCoord> = HashSet::new();
-        for position in pending.into_iter().take(MAX_FLUID_UPDATES) {
+        for position in batch {
             if written.contains(&position) {
                 continue;
             }
@@ -50,11 +52,10 @@ impl WorldState {
                 self.block_state(position.offset((-1, 0, 0))),
                 self.block_state(position.offset((1, 0, 0))),
             ];
-            match fluid::settle(state, above, sides) {
+            let settled_state = match fluid::settle(state, above, sides) {
                 None => {
                     if self.set_block_state(position, BLOCK_STATE_AIR) {
                         changes.push((position, BLOCK_STATE_AIR));
-                        wakes.push(position);
                         written.insert(position);
                     }
                     // Una celda seca ya no derrama.
@@ -63,13 +64,13 @@ impl WorldState {
                 Some(next) => {
                     if next != state && self.set_block_state(position, next) {
                         changes.push((position, next));
-                        wakes.push(position);
                         written.insert(position);
                     }
+                    next
                 }
-            }
+            };
             let below = self.block_state(position.offset((0, -1, 0)));
-            for (index, new_state) in fluid::spread(state, below, sides) {
+            for (index, new_state) in fluid::spread(settled_state, below, sides) {
                 let cell = match index {
                     0 => position.offset((0, -1, 0)),
                     1 => position.offset((0, 0, -1)),
@@ -79,13 +80,9 @@ impl WorldState {
                 };
                 if self.set_block_state(cell, new_state) {
                     changes.push((cell, new_state));
-                    wakes.push(cell);
                     written.insert(cell);
                 }
             }
-        }
-        for cell in wakes {
-            self.wake_fluid(cell);
         }
         changes
     }

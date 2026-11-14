@@ -38,18 +38,8 @@ where
             self.ignite_nearby_tnt(&[position])?;
             self.update_light(position)?;
             self.settle_gravity(position)?;
-            // Un bloque que cambia puede dar paso (o cortar) al flujo de agua o lava.
-            self.wake_fluid_at(position);
         }
         Ok(changed)
-    }
-
-    /// Marca `position` (y sus vecinas) como celdas a revisar por el flujo.
-    fn wake_fluid_at(&mut self, position: BlockCoord) {
-        self.world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .wake_fluid(position);
     }
 
     /// Tras cambiar `position`, suelta los bloques que caen que se quedaron sin
@@ -258,7 +248,6 @@ where
             if self.change_block(position, BLOCK_STATE_AIR)? {
                 self.replace_held(full)?;
             }
-            self.wake_fluid_at(position);
             return Ok(());
         }
         let source = if item_id == WATER_BUCKET {
@@ -277,7 +266,6 @@ where
         if self.change_block(target, source)? {
             self.replace_held(EMPTY_BUCKET)?;
         }
-        self.wake_fluid_at(target);
         Ok(())
     }
 

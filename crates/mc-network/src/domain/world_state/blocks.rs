@@ -15,6 +15,7 @@ impl WorldState {
         }
         self.overrides.insert(position, state);
         self.dirty = true;
+        self.wake_fluid(position);
         true
     }
 
@@ -23,6 +24,7 @@ impl WorldState {
             return false;
         }
         self.overrides.insert(position, state);
+        self.wake_fluid(position);
         true
     }
 

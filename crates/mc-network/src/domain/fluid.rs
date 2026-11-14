@@ -31,6 +31,18 @@ pub fn is_fluid(state: i32) -> bool {
     is_water(state) || is_lava(state)
 }
 
+/// Pérdida de nivel al fluir horizontalmente en el Overworld.
+/// El agua baja un nivel y la lava, dos, como `WaterFluid` y `LavaFluid`.
+pub fn drop_off(state: i32) -> i32 {
+    if is_water(state) {
+        1
+    } else if is_lava(state) {
+        2
+    } else {
+        0
+    }
+}
+
 /// Base del fluido (89 agua, 105 lava), o 0 si no es un fluido.
 pub fn base(state: i32) -> i32 {
     if is_water(state) {
@@ -79,6 +91,7 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
         return Some(state);
     }
     let fluid = base(state);
+    let drop_off = drop_off(state);
     let mut feed = 8;
     let mut falling = false;
     if is_fluid(above) && base(above) == fluid {
@@ -87,7 +100,7 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     }
     for side in sides {
         if is_fluid(side) && base(side) == fluid {
-            feed = feed.min(level(side) + 1);
+            feed = feed.min(level(side) + drop_off);
         }
     }
     if feed > 7 {
@@ -106,12 +119,13 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
     if below == BLOCK_STATE_AIR {
         out.push((0, with_level(state, 0, true)));
     }
-    // Las laterales solo bajan un nivel más, hasta el 7.
+    // Las laterales pierden nivel según el tipo de fluido, hasta el 7.
     let current = level(state);
-    if current < 7 {
+    let drop_off = if is_falling(state) { 1 } else { drop_off(state) };
+    if current + drop_off <= 7 {
         for (index, side) in sides.iter().enumerate() {
             if *side == BLOCK_STATE_AIR {
-                out.push((index + 1, with_level(state, current + 1, false)));
+                out.push((index + 1, with_level(state, current + drop_off, false)));
             }
         }
     }
@@ -158,7 +172,7 @@ mod tests {
     #[test]
     fn a_flowing_block_next_to_a_source_settles_to_level_one() {
         assert_eq!(settle(WATER + 3, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(WATER + 1));
-        assert_eq!(settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]), Some(LAVA + 1));
+        assert_eq!(settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]), Some(LAVA + 2));
         // Con el mismo fluido encima, cae con nivel 0.
         assert_eq!(settle(WATER + 3, WATER, [0, 0, 0, 0]), Some(WATER + 8));
     }
