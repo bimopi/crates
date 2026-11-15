@@ -129,7 +129,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 ### 9. Protocolo y operación que el cliente ya espera
 
 - Compresión de paquetes: hecha (zlib desde 256 bytes, como vanilla). Pendiente: revisar el umbral y el nivel de compresión con clientes reales.
-- Generación de vanilla, etapas 1 a 3: la aleatoriedad (Xoroshiro), el ruido (Perlin, NormalNoise), el árbol de funciones de densidad, el evaluador del overworld (splines, interpolación, terreno antiguo) y la elección de biomas multi-ruido coinciden bit a bit con el servidor 26.3, comprobado con oráculos en Java 25 (17 funciones × 9 puntos y 24 posiciones de bioma). Falta conectarlo al juego: reglas de superficie y generación de chunks por celdas.
+- Generación de vanilla, etapas 1 a 4: la aleatoriedad, el ruido, el árbol de funciones de densidad, el evaluador del overworld, la elección de biomas multi-ruido y las reglas de superficie (`material_rule` + `material_condition`) están portadas. Ruido, densidad y biomas coinciden bit a bit con el servidor 26.3, con oráculos en Java 25. Las reglas de superficie cargan y resuelven el árbol completo del overworld; su evaluación aún no se ha verificado contra el oráculo. Falta conectarlo todo al juego: generación de chunks por celdas (item 2) e integración en el mundo (item 3).
 - Cifrado y login online, cuando haya cuentas Mojang. El modo offline se queda.
 - Paquete de marca, canales de plugin y paquetes personalizados.
 - Reentrada a configuración.

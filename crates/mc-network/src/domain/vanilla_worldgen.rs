@@ -293,6 +293,15 @@ impl VanillaWorldgen {
     }
 
     /// Ruido normalizado de un nombre, creado una sola vez y compartido.
+    pub fn noise(&self, name: &str) -> Rc<NormalNoise> {
+        self.noise_for(name)
+    }
+
+    /// La fuente posicional del mundo, para derivar fuentes nuevas (bandas, vetas).
+    pub fn positional_state(&self) -> XoroshiroPositionalFactory {
+        self.state
+    }
+
     fn noise_for(&self, name: &str) -> Rc<NormalNoise> {
         let mut noises = self.noises.borrow_mut();
         if let Some(noise) = noises.get(name) {
