@@ -129,6 +129,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 ### 9. Protocolo y operación que el cliente ya espera
 
 - Compresión de paquetes: hecha (zlib desde 256 bytes, como vanilla). Pendiente: revisar el umbral y el nivel de compresión con clientes reales.
+- Generación de vanilla, rendimiento: la superficie era el cuello (reevaluaba el clima por bloque); memoizando el bioma por celda 4x4x4 y las esquinas de interpolación, un chunk pasa de 2,7 s a 0,2 s y la entrada de 441 chunks de 1265 s a 146 s. Sigue lenta: falta repartir la generación entre núcleos.
 - Generación de vanilla, etapas 1 a 4: la aleatoriedad, el ruido, el árbol de funciones de densidad, el evaluador del overworld, la elección de biomas multi-ruido y las reglas de superficie (`material_rule` + `material_condition`) están portadas. Ruido, densidad y biomas coinciden bit a bit con el servidor 26.3, con oráculos en Java 25. Las reglas de superficie cargan y resuelven el árbol completo del overworld; su evaluación aún no se ha verificado contra el oráculo. La generación de chunks por celdas (item 2) y su integración en el mundo (item 3) están hechas; falta optimizarla (hoy es por bloque).
 - Cifrado y login online, cuando haya cuentas Mojang. El modo offline se queda.
 - Paquete de marca, canales de plugin y paquetes personalizados.

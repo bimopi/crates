@@ -151,6 +151,7 @@ impl VanillaChunkGen {
             prelims,
             sampler: &self.sampler,
             biomes: &self.biomes,
+            biome_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
         };
         self.surface.build_surface(&self.rule, &mut world);
 
@@ -225,6 +226,8 @@ struct ChunkWorld<'a> {
     prelims: [i32; 256],
     sampler: &'a ClimateSampler,
     biomes: &'a ParameterList,
+    /// Bioma ya resuelto por celda de 4×4×4, que es la resolución del bioma en vanilla.
+    biome_cache: std::cell::RefCell<std::collections::HashMap<(i32, i32, i32), String>>,
 }
 
 impl ChunkWorld<'_> {
@@ -284,8 +287,15 @@ impl SurfaceWorld for ChunkWorld<'_> {
     }
 
     fn biome_name(&self, x: i32, y: i32, z: i32) -> String {
-        let target = self.sampler.target_at(x, y, z);
-        self.biomes.find_value(&target).to_owned()
+        // El bioma de vanilla vive en celdas de 4×4×4 y se muestrea en su origen.
+        let key = (x.div_euclid(4), y.div_euclid(4), z.div_euclid(4));
+        if let Some(name) = self.biome_cache.borrow().get(&key) {
+            return name.clone();
+        }
+        let target = self.sampler.target_at(key.0 * 4, key.1 * 4, key.2 * 4);
+        let name = self.biomes.find_value(&target).to_owned();
+        self.biome_cache.borrow_mut().insert(key, name.clone());
+        name
     }
 
     fn preliminary_surface_level(&self, x: i32, z: i32) -> i32 {
@@ -345,6 +355,19 @@ mod tests {
             }
         }
         panic!("no se encontró un chunk de {biome}");
+    }
+
+    #[test]
+    #[ignore]
+    fn timing_a_single_chunk() {
+        let mut generator = generator!(WORLD_SEED);
+        let started = std::time::Instant::now();
+        let chunk = generator.generate(0, 0).expect("chunk (0,0)");
+        println!(
+            "CHUNK_TIMING un_chunk={:?} no_aire={}",
+            started.elapsed(),
+            chunk.block_states.iter().filter(|state| **state != BLOCK_STATE_AIR).count()
+        );
     }
 
     #[test]

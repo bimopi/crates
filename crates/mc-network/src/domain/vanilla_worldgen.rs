@@ -176,6 +176,9 @@ impl BlendedFbm {
     }
 }
 
+/// Clave de una muestra en las cachés: el nodo (por dirección) y la posición.
+type SampleKey = (usize, i32, i32, i32);
+
 /// El generador de un mundo: árboles resueltos, parámetros de ruido y semilla.
 pub struct VanillaWorldgen {
     functions: HashMap<String, Rc<Density>>,
@@ -186,7 +189,11 @@ pub struct VanillaWorldgen {
     state: XoroshiroPositionalFactory,
     noises: RefCell<HashMap<String, Rc<NormalNoise>>>,
     blended: RefCell<HashMap<usize, BlendedFbm>>,
-    cache: RefCell<HashMap<(usize, i32, i32, i32), f32>>,
+    cache: RefCell<HashMap<SampleKey, f32>>,
+    /// Esquinas ya calculadas de cada celda de interpolación, por nodo y esquina.
+    /// Vanilla muestrea una celda una vez y luego interpola; sin esto cada bloque
+    /// repetiría el recorrido del árbol para sus ocho esquinas.
+    interpolated: RefCell<HashMap<SampleKey, [f32; 8]>>,
 }
 
 /// El router del overworld: clima (por columna) y densidad final (por bloque).
@@ -275,6 +282,7 @@ impl VanillaWorldgen {
             noises: RefCell::new(HashMap::new()),
             blended: RefCell::new(HashMap::new()),
             cache: RefCell::new(HashMap::new()),
+            interpolated: RefCell::new(HashMap::new()),
         })
     }
 
@@ -549,19 +557,29 @@ impl VanillaWorldgen {
         let alpha_x = (in_cell_x as f32) / (cell_xz as f32);
         let alpha_y = (in_cell_y as f32) / (cell_y as f32);
         let alpha_z = (in_cell_z as f32) / (cell_xz as f32);
-        lerp3(
-            [alpha_x, alpha_y, alpha_z],
-            [
-                self.eval(input, base_x, base_y, base_z),
-                self.eval(input, next_x, base_y, base_z),
-                self.eval(input, base_x, next_y, base_z),
-                self.eval(input, next_x, next_y, base_z),
-                self.eval(input, base_x, base_y, next_z),
-                self.eval(input, next_x, base_y, next_z),
-                self.eval(input, base_x, next_y, next_z),
-                self.eval(input, next_x, next_y, next_z),
-            ],
-        )
+        // Las ocho esquinas de la celda se calculan una sola vez y se reutilizan en
+        // todos los bloques de la celda, como hace `InterpolatedFunction` de vanilla.
+        let key = (input as *const Density as usize, base_x, base_y, base_z);
+        // Se suelta el préstamo antes de calcular: `eval` vuelve a entrar aquí.
+        let cached = self.interpolated.borrow().get(&key).copied();
+        let corners = match cached {
+            Some(corners) => corners,
+            None => {
+                let corners = [
+                    self.eval(input, base_x, base_y, base_z),
+                    self.eval(input, next_x, base_y, base_z),
+                    self.eval(input, base_x, next_y, base_z),
+                    self.eval(input, next_x, next_y, base_z),
+                    self.eval(input, base_x, base_y, next_z),
+                    self.eval(input, next_x, base_y, next_z),
+                    self.eval(input, base_x, next_y, next_z),
+                    self.eval(input, next_x, next_y, next_z),
+                ];
+                self.interpolated.borrow_mut().insert(key, corners);
+                corners
+            }
+        };
+        lerp3([alpha_x, alpha_y, alpha_z], corners)
     }
 
     /// Valor de un spline en la posición del bloque: la coordenada es otra función.
