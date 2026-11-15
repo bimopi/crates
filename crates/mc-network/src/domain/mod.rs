@@ -36,6 +36,7 @@ pub mod survival;
 pub mod synchronized_registry;
 pub mod terrain;
 pub mod tnt;
+pub mod vanilla_random;
 pub mod uuid;
 pub mod weather;
 pub mod world_state;
