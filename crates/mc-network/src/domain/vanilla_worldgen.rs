@@ -4,10 +4,10 @@
 //! operaciones que Java. Port de `DensityFunctions`, `NoiseChunk` (evaluación por
 //! bloque), `BlendedNoise`, `SmearedPerlinNoise` y `CubicSpline`.
 
-use std::cell::RefCell;
+use std::sync::{Mutex, PoisonError};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::vanilla_density::{parse, Axis, BinaryOp, Density, RoundOp, Simple, Spline, SplinePoint, UnaryOp};
 use super::vanilla_noise::{lerp3, wrap_coordinate, NoiseParameters, Normalization, NormalNoise, PerlinNoise};
@@ -181,37 +181,37 @@ type SampleKey = (usize, i32, i32, i32);
 
 /// El generador de un mundo: árboles resueltos, parámetros de ruido y semilla.
 pub struct VanillaWorldgen {
-    functions: HashMap<String, Rc<Density>>,
+    functions: HashMap<String, Arc<Density>>,
     /// Las funciones sin resolver, para árboles definidos dentro de los ajustes.
     parsed: HashMap<String, Density>,
     noise_params: HashMap<String, NoiseParameters>,
     data_root: PathBuf,
     state: XoroshiroPositionalFactory,
-    noises: RefCell<HashMap<String, Rc<NormalNoise>>>,
-    blended: RefCell<HashMap<usize, BlendedFbm>>,
-    cache: RefCell<HashMap<SampleKey, f32>>,
+    noises: Mutex<HashMap<String, Arc<NormalNoise>>>,
+    blended: Mutex<HashMap<usize, BlendedFbm>>,
+    cache: Mutex<HashMap<SampleKey, f32>>,
     /// Esquinas ya calculadas de cada celda de interpolación, por nodo y esquina.
     /// Vanilla muestrea una celda una vez y luego interpola; sin esto cada bloque
     /// repetiría el recorrido del árbol para sus ocho esquinas.
-    interpolated: RefCell<HashMap<SampleKey, [f32; 8]>>,
+    interpolated: Mutex<HashMap<SampleKey, [f32; 8]>>,
 }
 
 /// El router del overworld: clima (por columna) y densidad final (por bloque).
 pub struct Router {
-    world: Rc<VanillaWorldgen>,
-    pub temperature: Rc<Density>,
-    pub vegetation: Rc<Density>,
-    pub continents: Rc<Density>,
-    pub erosion: Rc<Density>,
-    pub depth: Rc<Density>,
-    pub ridges: Rc<Density>,
-    pub chunk_surface_level: Rc<Density>,
-    pub final_density: Rc<Density>,
+    world: Arc<VanillaWorldgen>,
+    pub temperature: Arc<Density>,
+    pub vegetation: Arc<Density>,
+    pub continents: Arc<Density>,
+    pub erosion: Arc<Density>,
+    pub depth: Arc<Density>,
+    pub ridges: Arc<Density>,
+    pub chunk_surface_level: Arc<Density>,
+    pub final_density: Arc<Density>,
 }
 
 impl Router {
     /// Crea el router de un conjunto de ajustes (`overworld`, `nether`, ...).
-    pub fn build(world: &Rc<VanillaWorldgen>, settings: &str) -> Result<Router, String> {
+    pub fn build(world: &Arc<VanillaWorldgen>, settings: &str) -> Result<Router, String> {
         let path = world
             .data_root
             .join(format!("worldgen/noise_settings/{settings}.json"));
@@ -222,7 +222,7 @@ impl Router {
         let router = value
             .get("noise_router")
             .ok_or("noise_settings sin noise_router")?;
-        let resolve = |field: &str| -> Result<Rc<Density>, String> {
+        let resolve = |field: &str| -> Result<Arc<Density>, String> {
             let value = router
                 .get(field)
                 .ok_or_else(|| format!("noise_router sin \"{field}\""))?;
@@ -266,7 +266,7 @@ impl VanillaWorldgen {
     /// Carga los registros de `worldgen` del data pack y fija la semilla del mundo.
     pub fn load(data_root: &Path, seed: i64) -> Result<Self, String> {
         let parsed = load_density_functions(&data_root.join("worldgen/density_function"))?;
-        let mut functions: HashMap<String, Rc<Density>> = HashMap::new();
+        let mut functions: HashMap<String, Arc<Density>> = HashMap::new();
         for (name, node) in &parsed {
             let resolved = resolve_node(node, &parsed, &mut Vec::new())?;
             functions.insert(name.clone(), resolved);
@@ -279,21 +279,21 @@ impl VanillaWorldgen {
             noise_params,
             data_root: data_root.to_path_buf(),
             state,
-            noises: RefCell::new(HashMap::new()),
-            blended: RefCell::new(HashMap::new()),
-            cache: RefCell::new(HashMap::new()),
-            interpolated: RefCell::new(HashMap::new()),
+            noises: Mutex::new(HashMap::new()),
+            blended: Mutex::new(HashMap::new()),
+            cache: Mutex::new(HashMap::new()),
+            interpolated: Mutex::new(HashMap::new()),
         })
     }
 
     /// Resuelve un árbol definido dentro de un ajuste (no del registro de funciones).
-    pub fn resolve_inline(&self, value: &serde_json::Value) -> Result<Rc<Density>, String> {
+    pub fn resolve_inline(&self, value: &serde_json::Value) -> Result<Arc<Density>, String> {
         let node = parse(value)?;
         resolve_node(&node, &self.parsed, &mut Vec::new())
     }
 
     /// El árbol resuelto de una función del registro, o error si no existe.
-    pub fn resolved(&self, name: &str) -> Result<Rc<Density>, String> {
+    pub fn resolved(&self, name: &str) -> Result<Arc<Density>, String> {
         self.functions
             .get(name)
             .cloned()
@@ -301,7 +301,7 @@ impl VanillaWorldgen {
     }
 
     /// Ruido normalizado de un nombre, creado una sola vez y compartido.
-    pub fn noise(&self, name: &str) -> Rc<NormalNoise> {
+    pub fn noise(&self, name: &str) -> Arc<NormalNoise> {
         self.noise_for(name)
     }
 
@@ -314,11 +314,11 @@ impl VanillaWorldgen {
     /// solo se descarta la memoización por coordenada, que sin esto crece con el mundo
     /// entero. Se llama entre chunks, cuando ya nadie lee los valores guardados.
     pub fn clear_caches(&self) {
-        self.cache.borrow_mut().clear();
+        self.cache.lock().unwrap_or_else(PoisonError::into_inner).clear();
     }
 
-    fn noise_for(&self, name: &str) -> Rc<NormalNoise> {
-        let mut noises = self.noises.borrow_mut();
+    fn noise_for(&self, name: &str) -> Arc<NormalNoise> {
+        let mut noises = self.noises.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(noise) = noises.get(name) {
             return noise.clone();
         }
@@ -328,7 +328,7 @@ impl VanillaWorldgen {
             .cloned()
             .unwrap_or_else(|| NoiseParameters::new(0, 1));
         let mut source = self.state.from_hash_of(name);
-        let noise = Rc::new(NormalNoise::new(&parameters, &mut source));
+        let noise = Arc::new(NormalNoise::new(&parameters, &mut source));
         noises.insert(name.to_owned(), noise.clone());
         noise
     }
@@ -343,7 +343,7 @@ impl VanillaWorldgen {
         y_factor: f64,
         smear_scale_multiplier: f64,
     ) -> BlendedFbm {
-        if let Some(existing) = self.blended.borrow().get(&id) {
+        if let Some(existing) = self.blended.lock().unwrap_or_else(PoisonError::into_inner).get(&id) {
             return existing.clone();
         }
         let mut source = self.state.from_hash_of(TERRAIN_SEED_NAME);
@@ -355,7 +355,7 @@ impl VanillaWorldgen {
             smear_scale_multiplier,
             &mut source,
         );
-        self.blended.borrow_mut().insert(id, fbm.clone());
+        self.blended.lock().unwrap_or_else(PoisonError::into_inner).insert(id, fbm.clone());
         fbm
     }
 
@@ -363,11 +363,11 @@ impl VanillaWorldgen {
     pub fn eval(&self, node: &Density, x: i32, y: i32, z: i32) -> f32 {
         if let Density::Cache(inner) = node {
             let key = (node as *const Density as usize, x, y, z);
-            if let Some(value) = self.cache.borrow().get(&key) {
+            if let Some(value) = self.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
                 return *value;
             }
             let value = self.eval(inner, x, y, z);
-            self.cache.borrow_mut().insert(key, value);
+            self.cache.lock().unwrap_or_else(PoisonError::into_inner).insert(key, value);
             return value;
         }
         match node {
@@ -561,7 +561,7 @@ impl VanillaWorldgen {
         // todos los bloques de la celda, como hace `InterpolatedFunction` de vanilla.
         let key = (input as *const Density as usize, base_x, base_y, base_z);
         // Se suelta el préstamo antes de calcular: `eval` vuelve a entrar aquí.
-        let cached = self.interpolated.borrow().get(&key).copied();
+        let cached = self.interpolated.lock().unwrap_or_else(PoisonError::into_inner).get(&key).copied();
         let corners = match cached {
             Some(corners) => corners,
             None => {
@@ -575,7 +575,7 @@ impl VanillaWorldgen {
                     self.eval(input, base_x, next_y, next_z),
                     self.eval(input, next_x, next_y, next_z),
                 ];
-                self.interpolated.borrow_mut().insert(key, corners);
+                self.interpolated.lock().unwrap_or_else(PoisonError::into_inner).insert(key, corners);
                 corners
             }
         };
@@ -664,7 +664,7 @@ fn resolve_node(
     node: &Density,
     parsed: &HashMap<String, Density>,
     stack: &mut Vec<String>,
-) -> Result<Rc<Density>, String> {
+) -> Result<Arc<Density>, String> {
     let mut boxed = |input: &Density| -> Result<Box<Density>, String> {
         resolve_node(input, parsed, stack).map(|tree| Box::new((*tree).clone()))
     };
@@ -681,39 +681,39 @@ fn resolve_node(
             stack.pop();
             return Ok(tree);
         }
-        Density::Unary { op, input } => Rc::new(Density::Unary {
+        Density::Unary { op, input } => Arc::new(Density::Unary {
             op: *op,
             input: boxed(input)?,
         }),
-        Density::Round { op, input, multiple } => Rc::new(Density::Round {
+        Density::Round { op, input, multiple } => Arc::new(Density::Round {
             op: *op,
             input: boxed(input)?,
             multiple: boxed(multiple)?,
         }),
-        Density::Binary { op, left, right } => Rc::new(Density::Binary {
+        Density::Binary { op, left, right } => Arc::new(Density::Binary {
             op: *op,
             left: boxed(left)?,
             right: boxed(right)?,
         }),
-        Density::Clamp { input, min, max } => Rc::new(Density::Clamp {
+        Density::Clamp { input, min, max } => Arc::new(Density::Clamp {
             input: boxed(input)?,
             min: *min,
             max: *max,
         }),
-        Density::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => Rc::new(Density::Noise {
+        Density::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => Arc::new(Density::Noise {
             noise: noise.clone(),
             xz_scale: *xz_scale,
             y_scale: *y_scale,
             shift_x: boxed(shift_x)?,
             shift_z: boxed(shift_z)?,
         }),
-        Density::Lerp { alpha, first, second } => Rc::new(Density::Lerp {
+        Density::Lerp { alpha, first, second } => Arc::new(Density::Lerp {
             alpha: boxed(alpha)?,
             first: boxed(first)?,
             second: boxed(second)?,
         }),
         Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
-            Rc::new(Density::RangeChoice {
+            Arc::new(Density::RangeChoice {
                 input: boxed(input)?,
                 min_inclusive: *min_inclusive,
                 max_exclusive: *max_exclusive,
@@ -721,7 +721,7 @@ fn resolve_node(
                 when_out_of_range: boxed(when_out_of_range)?,
             })
         }
-        Density::IntervalSelect { input, thresholds, functions } => Rc::new(Density::IntervalSelect {
+        Density::IntervalSelect { input, thresholds, functions } => Arc::new(Density::IntervalSelect {
             input: boxed(input)?,
             thresholds: thresholds.clone(),
             functions: functions
@@ -732,34 +732,34 @@ fn resolve_node(
                 .map(|boxed_tree| *boxed_tree)
                 .collect(),
         }),
-        Density::Cache(input) => Rc::new(Density::Cache(boxed(input)?)),
-        Density::BlendDensity(input) => Rc::new(Density::BlendDensity(boxed(input)?)),
-        Density::Interpolated { input, cell_size_xz, cell_size_y } => Rc::new(Density::Interpolated {
+        Density::Cache(input) => Arc::new(Density::Cache(boxed(input)?)),
+        Density::BlendDensity(input) => Arc::new(Density::BlendDensity(boxed(input)?)),
+        Density::Interpolated { input, cell_size_xz, cell_size_y } => Arc::new(Density::Interpolated {
             input: boxed(input)?,
             cell_size_xz: *cell_size_xz,
             cell_size_y: *cell_size_y,
         }),
-        Density::Slice { axis, coordinate, input } => Rc::new(Density::Slice {
+        Density::Slice { axis, coordinate, input } => Arc::new(Density::Slice {
             axis: *axis,
             coordinate: *coordinate,
             input: boxed(input)?,
         }),
         Density::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
-            Rc::new(Density::FindTopSurface {
+            Arc::new(Density::FindTopSurface {
                 density: boxed(density)?,
                 upper_bound: boxed(upper_bound)?,
                 lower_bound: *lower_bound,
                 cell_height: *cell_height,
             })
         }
-        Density::Spline(spline) => Rc::new(Density::Spline(resolve_spline(spline, parsed, stack)?)),
+        Density::Spline(spline) => Arc::new(Density::Spline(resolve_spline(spline, parsed, stack)?)),
         leaf @ (Density::Constant(_)
         | Density::ShiftA(_)
         | Density::ShiftB(_)
         | Density::Gradient { .. }
         | Density::OldBlendedNoise { .. }
         | Density::Simple(_)
-        | Density::Other(_)) => Rc::new(leaf.clone()),
+        | Density::Other(_)) => Arc::new(leaf.clone()),
     };
     Ok(tree)
 }
@@ -937,7 +937,7 @@ mod tests {
             eprintln!("sin MC_DATA_DIR: prueba omitida");
             return;
         };
-        let world = Rc::new(
+        let world = Arc::new(
             VanillaWorldgen::load(&root, 12_345)
                 .expect("no se pudo cargar el generador de vanilla"),
         );
@@ -973,7 +973,7 @@ mod tests {
             eprintln!("sin MC_DATA_DIR: prueba omitida");
             return;
         };
-        let world = Rc::new(
+        let world = Arc::new(
             VanillaWorldgen::load(&root, 7)
                 .expect("no se pudo cargar el generador de vanilla"),
         );

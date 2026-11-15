@@ -109,9 +109,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     /// Dónde está el data pack del juego y con qué semilla se genera el terreno.
     data_root: PathBuf,
     seed: i64,
-    /// Generador de vanilla de esta conexión. Se carga al primer chunk que hace falta
-    /// y se queda para el resto de la sesión; el mundo recuerda los chunks ya hechos.
-    generator: Option<VanillaChunkGen>,
+    /// Generadores de vanilla de esta conexión, uno por núcleo: así el reparto de
+    /// chunks no depende del candado del mundo y todos los núcleos trabajan. Se cargan
+    /// al primer chunk que hace falta; el mundo recuerda los chunks ya hechos.
+    generators: Vec<VanillaChunkGen>,
     entity_id: i32,
     uuid: Uuid,
     joined: bool,
@@ -191,7 +192,7 @@ where
             player_store,
             data_root,
             seed,
-            generator: None,
+            generators: Vec::new(),
             entity_id: 0,
             uuid: Uuid::from_be_bytes([0; 16]),
             joined: false,

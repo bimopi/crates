@@ -1,7 +1,8 @@
-/// Chunks que se generan, se calculan y se mandan de una vez. Es pequeño a propósito:
-/// mientras el generador de vanilla no está optimizado, cada chunk de esta zona cuesta
-/// unos 3 s, y el cliente corta si pasan diez segundos sin recibir nada.
-const CHUNK_BATCH: usize = 2;
+/// Chunks que se generan, se calculan y se mandan de una vez. Con la generación
+/// repartida entre núcleos cada lote tarda poco, y así el cliente no corta.
+const CHUNK_BATCH: usize = 64;
+/// Núcleos que como mucho se usan para generar un lote de chunks.
+const MAX_CHUNK_WORKERS: usize = 8;
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
@@ -37,20 +38,27 @@ where
         Ok(())
     }
 
-    /// Carga el generador de vanilla de esta sesión la primera vez que se necesita.
-    /// Cada conexión tiene el suyo: así el cerrojo del mundo no se queda cogido
-    /// durante los minutos que tarda una entrada.
+    /// Carga un generador de vanilla por núcleo la primera vez que hace falta. Cada
+    /// conexión tiene los suyos: así el candado del mundo no se queda cogido durante
+    /// la generación y todos los núcleos reparten el trabajo.
     fn load_generator(&mut self) -> Result<(), SessionError> {
-        if self.generator.is_none() {
-            let generator = VanillaChunkGen::new(&self.data_root, self.seed)
-                .map_err(SessionError::Worldgen)?;
-            self.generator = Some(generator);
+        if self.generators.is_empty() {
+            let workers = std::thread::available_parallelism()
+                .map(|count| count.get())
+                .unwrap_or(1)
+                .min(MAX_CHUNK_WORKERS);
+            for _ in 0..workers {
+                let generator = VanillaChunkGen::new(&self.data_root, self.seed)
+                    .map_err(SessionError::Worldgen)?;
+                self.generators.push(generator);
+            }
+            println!("[mundo] generador de terreno listo con {workers} hilos");
         }
         Ok(())
     }
 
-    /// Genera los chunks que falten y los guarda en el mundo, sin tener el mundo
-    /// bloqueado mientras se genera.
+    /// Genera los chunks que falten repartidos entre los generadores (uno por núcleo)
+    /// y los guarda en el mundo, sin tener el mundo bloqueado mientras se genera.
     fn generate_chunks(&mut self, chunks: &[(i32, i32)]) -> Result<(), SessionError> {
         let mut missing: Vec<(i32, i32)> = {
             let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
@@ -66,17 +74,33 @@ where
             return Ok(());
         }
         self.load_generator()?;
-        let generator = self.generator.as_mut().expect("generador cargado");
-        let mut generated = Vec::with_capacity(missing.len());
-        for (chunk_x, chunk_z) in missing {
-            let chunk = generator
-                .generate(chunk_x, chunk_z)
-                .map_err(SessionError::Worldgen)?;
-            // La memoria por bloque del generador se vacía entre chunks: si no, crece
-            // con el mundo entero.
-            generator.clear_caches();
-            generated.push(((chunk_x, chunk_z), chunk));
-        }
+        let workers = self.generators.len().min(missing.len()).max(1);
+        let per_worker = missing.len().div_ceil(workers);
+        let generated = std::thread::scope(|scope| {
+            let mut handles = Vec::new();
+            for (generator, part) in self.generators.iter_mut().zip(missing.chunks(per_worker)) {
+                handles.push(scope.spawn(move || {
+                    let mut out = Vec::with_capacity(part.len());
+                    for &(chunk_x, chunk_z) in part {
+                        let chunk = generator.generate(chunk_x, chunk_z)?;
+                        // La memoria por bloque se vacía entre chunks: si no, crece con el mundo.
+                        generator.clear_caches();
+                        out.push(((chunk_x, chunk_z), chunk));
+                    }
+                    Ok::<_, String>(out)
+                }));
+            }
+            let mut all = Vec::with_capacity(missing.len());
+            for handle in handles {
+                match handle.join() {
+                    Ok(Ok(part)) => all.extend(part),
+                    Ok(Err(error)) => return Err(error),
+                    Err(_) => return Err("un hilo de generación se cayó".to_owned()),
+                }
+            }
+            Ok(all)
+        })
+        .map_err(SessionError::Worldgen)?;
         let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         for ((chunk_x, chunk_z), chunk) in generated {
             world.insert_terrain(chunk_x, chunk_z, chunk);

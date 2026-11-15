@@ -10,7 +10,7 @@
 //! el nivel del mar, y el bloque sólido es siempre piedra (sin la capa de pizarra).
 
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::flat_world::{
     BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y, SECTION_COUNT, WORLD_HEIGHT,
@@ -56,20 +56,20 @@ pub struct GeneratedChunk {
 
 /// Generador de chunks del overworld: densidad, biomas y superficie.
 pub struct VanillaChunkGen {
-    worldgen: Rc<VanillaWorldgen>,
-    router: Rc<Router>,
+    worldgen: Arc<VanillaWorldgen>,
+    router: Arc<Router>,
     biomes: ParameterList,
     sampler: ClimateSampler,
     surface: SurfaceSystem,
     rule: Rule,
-    preliminary_surface: Rc<Density>,
+    preliminary_surface: Arc<Density>,
 }
 
 impl VanillaChunkGen {
     /// Carga todos los registros del data pack y fija la semilla del mundo.
     pub fn new(data_root: &Path, seed: i64) -> Result<Self, String> {
-        let worldgen = Rc::new(VanillaWorldgen::load(data_root, seed)?);
-        let router = Rc::new(Router::build(&worldgen, OVERWORLD_SETTINGS)?);
+        let worldgen = Arc::new(VanillaWorldgen::load(data_root, seed)?);
+        let router = Arc::new(Router::build(&worldgen, OVERWORLD_SETTINGS)?);
         let blocks = BlockStates::load(&data_root.join(BLOCKS_JSON))?;
         let biomes = ParameterList::load(&data_root.join(BIOME_PARAMETERS))?;
         let sampler = ClimateSampler::new(router.clone());
@@ -360,11 +360,17 @@ mod tests {
     #[test]
     #[ignore]
     fn timing_a_single_chunk() {
-        let mut generator = generator!(WORLD_SEED);
+        let Some(root) = game_data_dir() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
+        let started = std::time::Instant::now();
+        let mut generator = VanillaChunkGen::new(&root, WORLD_SEED).expect("generador");
+        let buildup = started.elapsed();
         let started = std::time::Instant::now();
         let chunk = generator.generate(0, 0).expect("chunk (0,0)");
         println!(
-            "CHUNK_TIMING un_chunk={:?} no_aire={}",
+            "CHUNK_TIMING construccion={buildup:?} un_chunk={:?} no_aire={}",
             started.elapsed(),
             chunk.block_states.iter().filter(|state| **state != BLOCK_STATE_AIR).count()
         );

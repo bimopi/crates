@@ -5,7 +5,7 @@
 
 use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::vanilla_worldgen::Router;
 
@@ -413,11 +413,11 @@ fn find_leaf(node: &Node, index: usize) -> Option<&Node> {
 
 /// El clima de una posición en cuartos de bloque, con el sampler del overworld.
 pub struct ClimateSampler {
-    world: Rc<Router>,
+    world: Arc<Router>,
 }
 
 impl ClimateSampler {
-    pub fn new(router: Rc<Router>) -> Self {
+    pub fn new(router: Arc<Router>) -> Self {
         Self { world: router }
     }
 
@@ -504,11 +504,11 @@ mod tests {
             eprintln!("sin MC_DATA_DIR: prueba omitida");
             return;
         };
-        let world = std::rc::Rc::new(
+        let world = std::sync::Arc::new(
             super::super::vanilla_worldgen::VanillaWorldgen::load(&root, 12_345)
                 .expect("no se pudo cargar el generador de vanilla"),
         );
-        let router = std::rc::Rc::new(
+        let router = std::sync::Arc::new(
             Router::build(&world, "overworld").expect("router del overworld"),
         );
         let list = ParameterList::load(&root.join("worldgen/biome_parameters/overworld.json"))

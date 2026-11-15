@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use super::vanilla_density::Density;
 use super::vanilla_noise::NormalNoise;
@@ -192,9 +192,9 @@ pub enum Rule {
         raw_ore_block: i32,
         filler_block: i32,
         raw_ore_chance: f32,
-        density: Rc<Density>,
-        richness: Rc<Density>,
-        filler_gap: Rc<Density>,
+        density: Arc<Density>,
+        richness: Arc<Density>,
+        filler_gap: Arc<Density>,
     },
 }
 
@@ -574,7 +574,7 @@ impl Resolver<'_> {
         })
     }
 
-    fn density(&self, value: &serde_json::Value) -> Result<Rc<Density>, String> {
+    fn density(&self, value: &serde_json::Value) -> Result<Arc<Density>, String> {
         self.worldgen.resolve_inline(value)
     }
 }
@@ -809,13 +809,13 @@ impl PositionalRandom {
 
 /// El sistema de superficie: sus ruidos, las bandas de arcilla y el recorrido de columnas.
 pub struct SurfaceSystem {
-    worldgen: Rc<VanillaWorldgen>,
+    worldgen: Arc<VanillaWorldgen>,
     min_y: i32,
     max_y: i32,
     sea_level: i32,
-    surface_noise: Rc<NormalNoise>,
-    surface_secondary_noise: Rc<NormalNoise>,
-    clay_offset_noise: Rc<NormalNoise>,
+    surface_noise: Arc<NormalNoise>,
+    surface_secondary_noise: Arc<NormalNoise>,
+    clay_offset_noise: Arc<NormalNoise>,
     clay_bands: [i32; 192],
     noise_random: XoroshiroPositionalFactory,
     ore_random: XoroshiroPositionalFactory,
@@ -824,7 +824,7 @@ pub struct SurfaceSystem {
 impl SurfaceSystem {
     /// Crea el sistema con la semilla del mundo y el registro de bloques.
     pub fn new(
-        worldgen: Rc<VanillaWorldgen>,
+        worldgen: Arc<VanillaWorldgen>,
         blocks: &BlockStates,
         min_y: i32,
         max_y: i32,
