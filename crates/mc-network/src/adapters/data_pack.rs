@@ -52,6 +52,20 @@ const UNRESOLVED_TAG_REGISTRIES: &[&str] = &[
 
 const MAX_REFERENCE_DEPTH: usize = 32;
 
+/// La carpeta `data/minecraft` del juego. No se apunta a ninguna instalación concreta:
+/// se toma de la variable de entorno `MC_DATA_DIR`, y si no está, de `data/minecraft`
+/// dentro del proyecto. Devuelve `None` si no hay datos (el llamante decide qué hacer).
+pub fn game_data_dir() -> Option<std::path::PathBuf> {
+    if let Some(dir) = std::env::var_os("MC_DATA_DIR") {
+        let path = std::path::PathBuf::from(dir);
+        if path.is_dir() {
+            return Some(path);
+        }
+    }
+    let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/minecraft");
+    local.is_dir().then_some(local)
+}
+
 pub fn load_catalog(data_root: &Path) -> io::Result<RegistryCatalog> {
     let registries = load_synchronized_registries(data_root)?;
     let tags = load_tags(data_root, &registries)?;

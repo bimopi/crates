@@ -1030,14 +1030,18 @@ fn make_bands(random: &mut XoroshiroRandomSource, bands: &mut [i32; 192], base_w
 mod tests {
     use super::*;
 
-    fn data_root() -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../server/minecraft-26.3/data/minecraft")
+    /// La carpeta de datos del juego, o `None` si no hay ninguna configurada.
+    fn data_root() -> Option<std::path::PathBuf> {
+        crate::adapters::data_pack::game_data_dir()
     }
 
     #[test]
     fn block_states_resolve_with_and_without_properties() {
-        let blocks = BlockStates::load(&data_root().join("blocks.json")).expect("registro de bloques");
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
+        let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         assert_eq!(blocks.resolve("minecraft:stone").unwrap(), 1);
         assert_eq!(blocks.resolve("minecraft:grass_block").unwrap(), 9);
         assert_eq!(blocks.resolve("minecraft:grass_block[snowy=true]").unwrap(), 8);
@@ -1047,7 +1051,10 @@ mod tests {
 
     #[test]
     fn the_overworld_surface_tree_resolves() {
-        let root = data_root();
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
         let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         let worldgen = VanillaWorldgen::load(&root, 12_345).expect("generador de vanilla");
         let rules = SurfaceRules::load(&root, "overworld", &blocks, &worldgen).expect("reglas del overworld");
@@ -1056,7 +1063,11 @@ mod tests {
 
     #[test]
     fn the_clay_bands_are_deterministic() {
-        let blocks = BlockStates::load(&data_root().join("blocks.json")).expect("registro de bloques");
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
+        let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         let factory = XoroshiroRandomSource::new(99).fork_positional();
         let first = generate_bands(&mut factory.from_hash_of("minecraft:clay_bands"), &blocks).unwrap();
         let factory = XoroshiroRandomSource::new(99).fork_positional();

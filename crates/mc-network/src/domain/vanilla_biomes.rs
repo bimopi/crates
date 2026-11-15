@@ -438,9 +438,9 @@ impl ClimateSampler {
 mod tests {
     use super::*;
 
-    fn parameters_path() -> std::path::PathBuf {
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../../server/minecraft-26.3/data/minecraft/worldgen/biome_parameters/overworld.json")
+    /// La carpeta de datos del juego, o `None` si no hay ninguna configurada.
+    fn data_root() -> Option<std::path::PathBuf> {
+        crate::adapters::data_pack::game_data_dir()
     }
 
     const POINTS: [(i32, i32, i32); 24] = [
@@ -500,18 +500,19 @@ mod tests {
 
     #[test]
     fn the_biome_choice_matches_vanilla() {
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
         let world = std::rc::Rc::new(
-            super::super::vanilla_worldgen::VanillaWorldgen::load(
-                &std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../../server/minecraft-26.3/data/minecraft"),
-                12_345,
-            )
-            .expect("no se pudo cargar el generador de vanilla"),
+            super::super::vanilla_worldgen::VanillaWorldgen::load(&root, 12_345)
+                .expect("no se pudo cargar el generador de vanilla"),
         );
         let router = std::rc::Rc::new(
             Router::build(&world, "overworld").expect("router del overworld"),
         );
-        let list = ParameterList::load(&parameters_path()).expect("lista de biomas");
+        let list = ParameterList::load(&root.join("worldgen/biome_parameters/overworld.json"))
+            .expect("lista de biomas");
         let sampler = ClimateSampler::new(router);
         let mut failures = Vec::new();
         for (point, expected) in POINTS.iter().zip(EXPECTED) {

@@ -806,8 +806,9 @@ fn load_noise_parameters(dir: &Path) -> Result<HashMap<String, NoiseParameters>,
 mod tests {
     use super::*;
 
-    fn data_root() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../server/minecraft-26.3/data/minecraft")
+    /// La carpeta de datos del juego, o `None` si no hay ninguna configurada.
+    fn data_root() -> Option<PathBuf> {
+        crate::adapters::data_pack::game_data_dir()
     }
 
     const POINTS: [(i32, i32, i32); 9] = [
@@ -907,8 +908,12 @@ mod tests {
 
     #[test]
     fn the_overworld_router_matches_vanilla_bit_for_bit() {
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
         let world = Rc::new(
-            VanillaWorldgen::load(&data_root(), 12_345)
+            VanillaWorldgen::load(&root, 12_345)
                 .expect("no se pudo cargar el generador de vanilla"),
         );
         let router = Router::build(&world, "overworld").expect("router del overworld");
@@ -939,8 +944,12 @@ mod tests {
 
     #[test]
     fn every_noise_setting_router_resolves() {
+        let Some(root) = data_root() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
         let world = Rc::new(
-            VanillaWorldgen::load(&data_root(), 7)
+            VanillaWorldgen::load(&root, 7)
                 .expect("no se pudo cargar el generador de vanilla"),
         );
         // Los ajustes con el mismo formato de clima que el overworld.

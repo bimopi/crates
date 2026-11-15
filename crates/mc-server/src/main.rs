@@ -1,10 +1,10 @@
 use std::net::TcpListener;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mc_network::adapters::data_pack::load_catalog;
+use mc_network::adapters::data_pack::{game_data_dir, load_catalog};
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
@@ -64,12 +64,20 @@ mod shutdown {
 
 fn main() -> std::io::Result<()> {
     let address = "0.0.0.0:25565";
-    let data_root = std::env::var("MC_DATA_DIR")
-        .unwrap_or_else(|_| "../server/minecraft-26.3/data/minecraft".to_owned());
+    let data_root = match game_data_dir() {
+        Some(dir) => dir,
+        None => {
+            eprintln!(
+                "No encuentro los datos del juego. Define MC_DATA_DIR con la carpeta \
+                 `data/minecraft` de tu copia, o ponla en `data/minecraft` junto al proyecto."
+            );
+            std::process::exit(1);
+        }
+    };
     let world_path = PathBuf::from(
         std::env::var("MC_WORLD_FILE").unwrap_or_else(|_| "world-overrides.txt".to_owned()),
     );
-    let catalog = load_catalog(Path::new(&data_root))?;
+    let catalog = load_catalog(&data_root)?;
     let world = Mutex::new(world_file::load(&world_path)?);
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();

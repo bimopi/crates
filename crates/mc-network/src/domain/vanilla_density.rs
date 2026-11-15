@@ -389,8 +389,9 @@ mod tests {
     use super::*;
     use std::path::{Path, PathBuf};
 
-    fn worldgen_dir() -> PathBuf {
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../../server/minecraft-26.3/data/minecraft/worldgen")
+    /// La carpeta `worldgen` del juego, o `None` si no hay datos configurados.
+    fn worldgen_dir() -> Option<PathBuf> {
+        crate::adapters::data_pack::game_data_dir().map(|root| root.join("worldgen"))
     }
 
     fn json_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -409,8 +410,12 @@ mod tests {
 
     #[test]
     fn every_overworld_density_function_parses() {
-        let dir = worldgen_dir().join("density_function");
-        assert!(dir.is_dir(), "no encuentro los datos de vanilla en {}", dir.display());
+        let Some(worldgen) = worldgen_dir() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
+        let dir = worldgen.join("density_function");
+        assert!(dir.is_dir(), "no encuentro {}", dir.display());
         let mut files = Vec::new();
         json_files(&dir, &mut files);
         assert!(files.len() >= 50, "pocos archivos: {}", files.len());
