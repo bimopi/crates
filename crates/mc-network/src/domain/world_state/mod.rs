@@ -10,7 +10,7 @@ use super::flat_world::{
 use super::fluid;
 use super::light::{self, ChunkLight};
 use super::mobs::{self, Mob, MobEvents, MobKind, MobStats};
-use super::terrain::{self, block_in_column, Biome, Column, GRASS_BLOCK};
+use super::terrain::{self, block_at, Biome, Column, GRASS_BLOCK};
 use super::tnt::{self, PrimedBody};
 use super::{weather, BlockCoord, ItemStack, Uuid};
 

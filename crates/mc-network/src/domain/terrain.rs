@@ -10,9 +10,16 @@ const SEED: u64 = 0x5EED_0C0F_FEE1_2026;
 const BASE_HEIGHT: i32 = FLOOR_TOP_Y + 1;
 /// Nivel del mar. El agua de océanos y ríos llega hasta aquí.
 pub const SEA_LEVEL: i32 = FLOOR_TOP_Y;
-/// Por debajo de esta altura todo es piedra. El suelo de los océanos queda encima,
-/// así una sección entera bajo este valor se puede rellenar de piedra de un golpe.
+/// Por debajo de esta altura, y por encima de la pizarra, el interior es piedra.
+/// El suelo de los océanos queda encima, así una sección entera de ese tramo
+/// se puede rellenar de piedra de un golpe.
 pub const DEEP_STONE_TOP: i32 = 47;
+/// Última capa que todavía puede ser bedrock. La de y = -64 es maciza.
+pub const BEDROCK_SPIKE_TOP: i32 = MIN_Y + 4;
+/// Hasta aquí la pizarra es maciza. Entre esta altura y `DEEPSLATE_FADE_TOP` se mezcla con piedra.
+pub const DEEPSLATE_SOLID_TOP: i32 = 0;
+/// Por encima de esta altura ya no hay pizarra.
+pub const DEEPSLATE_FADE_TOP: i32 = 7;
 /// Radio, en bloques, de la llanura de aparición. Ahí nacen el jugador y las criaturas.
 const SPAWN_RADIUS: i64 = 64;
 /// Hasta esta distancia el mar se levanta hacia la orilla para no abrir un acantilado.
@@ -35,6 +42,10 @@ pub const SAND: i32 = 121;
 pub const RED_SAND: i32 = 126;
 pub const GRAVEL: i32 = 127;
 pub const MUD: i32 = 33772;
+/// Bedrock, un solo estado. Es la capa del fondo del mundo.
+pub const BEDROCK: i32 = 88;
+/// Pizarra profunda con el eje vertical, el estado por defecto de 26.3.
+pub const DEEPSLATE: i32 = 33774;
 pub const MYCELIUM: i32 = 10653;
 pub const SNOW_BLOCK: i32 = 8598;
 pub const ICE: i32 = 8597;
@@ -397,6 +408,12 @@ pub fn column(x: i32, z: i32) -> Column {
 /// Estado de un bloque dentro de su columna, sin árboles ni plantas.
 /// Esas van en la decoración del chunk y no se guardan como cambios del jugador.
 pub fn block_in_column(column: Column, y: i32) -> i32 {
+    block_at(column, 0, y, 0)
+}
+
+/// Igual que `block_in_column`, con la posición horizontal: la bedrock y la pizarra
+/// no son una lámina plana, dependen de la columna.
+pub fn block_at(column: Column, x: i32, y: i32, z: i32) -> i32 {
     if !(MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y) {
         return BLOCK_STATE_AIR;
     }
@@ -409,6 +426,14 @@ pub fn block_in_column(column: Column, y: i32) -> i32 {
         } else {
             BLOCK_STATE_AIR
         };
+    }
+    // Bedrock en las cinco capas del fondo, maciza en la última. Encima, pizarra
+    // hasta y = 0 y una mezcla con piedra hasta y = 8. El resto del interior es piedra.
+    if gradient(x, y, z, MIN_Y, BEDROCK_SPIKE_TOP + 1, 11) {
+        return BEDROCK;
+    }
+    if gradient(x, y, z, DEEPSLATE_SOLID_TOP, DEEPSLATE_FADE_TOP + 1, 12) {
+        return DEEPSLATE;
     }
     if y <= DEEP_STONE_TOP {
         return default_block_state(y);
@@ -463,6 +488,20 @@ pub(crate) fn mix(x: i32, z: i32, salt: u64) -> u64 {
     hash = (hash ^ (hash >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     hash = (hash ^ (hash >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
     hash ^ (hash >> 31)
+}
+
+/// Gradiente vertical del overworld: seguro por debajo de `true_at`, imposible
+/// desde `false_at`, y entre medias cada vez menos probable.
+fn gradient(x: i32, y: i32, z: i32, true_at: i32, false_at: i32, salt: u64) -> bool {
+    if y <= true_at {
+        return true;
+    }
+    if y >= false_at {
+        return false;
+    }
+    let span = (false_at - true_at) as u64;
+    let toward_true = (false_at - y) as u64;
+    mix(x, z, salt ^ u64::from(y as u32).wrapping_mul(0x9E37_79B9)) % span < toward_true
 }
 
 fn dist2(x: i32, z: i32) -> i64 {
@@ -738,7 +777,20 @@ mod tests {
         assert_eq!(block_in_column(plains, 66), BLOCK_STATE_STONE);
         assert_eq!(block_in_column(plains, 71), BLOCK_STATE_AIR);
         assert_eq!(block_in_column(plains, 63), BLOCK_STATE_STONE);
-        assert_eq!(block_in_column(plains, -64), BLOCK_STATE_STONE);
+        assert_eq!(block_in_column(plains, -64), BEDROCK);
+        assert_eq!(block_in_column(plains, 0), DEEPSLATE);
+        assert_eq!(block_in_column(plains, 8), BLOCK_STATE_STONE);
+        assert_eq!(block_in_column(plains, -59), DEEPSLATE);
+        let mut bedrock = 0;
+        let mut deepslate = 0;
+        for x in 0..200 {
+            match block_at(plains, x, -60, 3) {
+                BEDROCK => bedrock += 1,
+                DEEPSLATE => deepslate += 1,
+                other => panic!("capa de bedrock inesperada {other}"),
+            }
+        }
+        assert!(bedrock > 0 && deepslate > 0, "bedrock {bedrock}, pizarra {deepslate}");
     }
 
     #[test]

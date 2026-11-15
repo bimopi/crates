@@ -74,7 +74,12 @@ impl WorldState {
         if let Some(state) = self.decor_at(position) {
             return state;
         }
-        block_in_column(self.column_at(position.x, position.z), position.y)
+        block_at(
+            self.column_at(position.x, position.z),
+            position.x,
+            position.y,
+            position.z,
+        )
     }
 
     fn decor_at(&self, position: BlockCoord) -> Option<i32> {
@@ -286,7 +291,10 @@ mod generation_tests {
         assert_eq!(world.block_state(top), terrain::GRASS_BLOCK);
         assert!(world.set_block_state(top, BLOCK_STATE_STONE));
         assert_eq!(world.block_state(top), BLOCK_STATE_STONE);
-        assert_eq!(world.block_state(BlockCoord::new(0, 0, 0)), BLOCK_STATE_STONE);
+        // El interior no se reescribe: piedra, pizarra y la bedrock del fondo siguen en su etapa.
+        assert_eq!(world.block_state(BlockCoord::new(0, 20, 0)), BLOCK_STATE_STONE);
+        assert_eq!(world.block_state(BlockCoord::new(0, 0, 0)), terrain::DEEPSLATE);
+        assert_eq!(world.block_state(BlockCoord::new(0, MIN_Y, 0)), terrain::BEDROCK);
     }
 
     #[test]

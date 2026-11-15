@@ -206,7 +206,13 @@ impl WorldState {
             let cells = section * 4096..(section + 1) * 4096;
             // Las secciones enteras bajo la piedra profunda y las enteras sobre la
             // copa más alta son aire (ya inicializado): no hace falta recorrerlas.
-            if base_y + 15 <= terrain::DEEP_STONE_TOP {
+            // Pizarra maciza, por encima de la bedrock y hasta y = 0.
+            if base_y > terrain::BEDROCK_SPIKE_TOP && base_y + 15 <= terrain::DEEPSLATE_SOLID_TOP {
+                states[cells].fill(terrain::DEEPSLATE);
+                continue;
+            }
+            // Piedra, por encima de la mezcla con pizarra y hasta la capa profunda.
+            if base_y > terrain::DEEPSLATE_FADE_TOP && base_y + 15 <= terrain::DEEP_STONE_TOP {
                 states[cells].fill(BLOCK_STATE_STONE);
                 continue;
             }
@@ -217,7 +223,9 @@ impl WorldState {
                 let y = base_y + local_y;
                 let row = section * 4096 + local_y as usize * 256;
                 for (cell, column) in columns.iter().enumerate() {
-                    states[row + cell] = block_in_column(*column, y);
+                    let x = chunk_x * 16 + (cell % 16) as i32;
+                    let z = chunk_z * 16 + (cell / 16) as i32;
+                    states[row + cell] = block_at(*column, x, y, z);
                 }
             }
         }
