@@ -1,110 +1,153 @@
-/// Columnas de un chunk y su vegetación. La vegetación no es un cambio del jugador.
+use super::vanilla_chunk::GeneratedChunk;
+
+/// Terreno generado de un chunk: los bloques, los biomas de sus 16 celdas de 4×4 y
+/// dos alturas por columna. Lo llena el generador de vanilla cuando el chunk entra en
+/// juego; el mundo solo guarda encima los cambios del jugador.
 #[derive(Debug)]
-struct ChunkTerrain {
-    columns: Box<[Column; 256]>,
-    decor: HashMap<(u8, i32), i32>,
+pub(crate) struct ChunkTerrain {
+    /// Estados de bloque en el orden del paquete: `sección·4096 + y_local·256 + z·16 + x`.
+    pub(crate) block_states: Vec<i32>,
+    /// Nombre del bioma de cada celda de 4×4, en orden de filas de z.
+    pub(crate) biomes: [String; 16],
+    /// `y` del bloque no aire más alto de cada columna, índice `z·16 + x`. Es el techo
+    /// que tapa el cielo, para la luz de los chunks sin ediciones.
+    sky_tops: [i32; 256],
+    /// `y` del bloque sólido (sin fluidos) más alto de cada columna, o `MIN_Y` si no hay.
+    heights: [i32; 256],
+}
+
+impl ChunkTerrain {
+    /// Terreno a partir del chunk que da el generador de vanilla. Las dos alturas se
+    /// calculan de una pasada por columna.
+    fn from_generated(chunk: GeneratedChunk) -> Self {
+        let block_states = chunk.block_states;
+        let mut sky_tops = [MIN_Y; 256];
+        let mut heights = [MIN_Y; 256];
+        for local_z in 0..16i32 {
+            for local_x in 0..16i32 {
+                let column = (local_z * 16 + local_x) as usize;
+                for y in (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).rev() {
+                    let state = block_states[chunk_local_index(BlockCoord::new(local_x, y, local_z))];
+                    if state != BLOCK_STATE_AIR {
+                        if sky_tops[column] == MIN_Y {
+                            sky_tops[column] = y;
+                        }
+                        if heights[column] == MIN_Y && !fluid::is_fluid(state) {
+                            heights[column] = y;
+                        }
+                        if heights[column] != MIN_Y {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Self {
+            block_states,
+            biomes: chunk.biomes,
+            sky_tops,
+            heights,
+        }
+    }
+
+    /// El suelo plano de las pruebas: piedra hasta `FLOOR_TOP_Y` y aire encima.
+    #[cfg(test)]
+    fn flat() -> Self {
+        let mut block_states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
+        for y in MIN_Y..=super::flat_world::FLOOR_TOP_Y {
+            for local_z in 0..16i32 {
+                for local_x in 0..16i32 {
+                    block_states[chunk_local_index(BlockCoord::new(local_x, y, local_z))] =
+                        BLOCK_STATE_STONE;
+                }
+            }
+        }
+        Self {
+            block_states,
+            biomes: std::array::from_fn(|_| super::flat_world::PLAINS_BIOME.to_owned()),
+            sky_tops: [super::flat_world::FLOOR_TOP_Y; 256],
+            heights: [super::flat_world::FLOOR_TOP_Y; 256],
+        }
+    }
+
+    /// Estado de bloque de una posición del chunk. Fuera del mundo, aire.
+    pub(crate) fn block(&self, position: BlockCoord) -> i32 {
+        if !is_in_world(position.y) {
+            return BLOCK_STATE_AIR;
+        }
+        self.block_states[chunk_local_index(position)]
+    }
+
+    /// La columna de una posición del chunk: altura sólida, bioma y techo de cielo.
+    fn column(&self, x: i32, z: i32) -> Column {
+        let local_x = x.rem_euclid(16);
+        let local_z = z.rem_euclid(16);
+        let column = (local_z * 16 + local_x) as usize;
+        let cell = ((local_z / 4) * 4 + (local_x / 4)) as usize;
+        let biome =
+            Biome::from_registry_name(&self.biomes[cell]).unwrap_or(Biome::StonyPeaks);
+        Column {
+            height: self.heights[column],
+            biome,
+            sky_top: self.sky_tops[column],
+        }
+    }
+
+    /// Techo de cielo de las 256 columnas, en orden `z·16 + x`.
+    fn sky_tops(&self) -> [i32; 256] {
+        self.sky_tops
+    }
 }
 
 impl WorldState {
-    /// Terreno de una columna: el de la caché si su chunk ya se preparó, o el del ruido.
+    /// Columna de una posición: el terreno generado si su chunk ya está en la caché.
+    /// Un chunk que aún no se ha generado se trata como vacío.
     pub fn column_at(&self, x: i32, z: i32) -> Column {
         let chunk = (x.div_euclid(16), z.div_euclid(16));
         match self.terrain.get(&chunk) {
-            Some(terrain) => terrain.columns[(z.rem_euclid(16) * 16 + x.rem_euclid(16)) as usize],
-            None => terrain::column(x, z),
+            Some(terrain) => terrain.column(x, z),
+            None => Column {
+                height: MIN_Y,
+                biome: Biome::StonyPeaks,
+                sky_top: MIN_Y,
+            },
         }
     }
 
-    /// Calcula y guarda el terreno de los chunks que aún no lo tienen, repartiendo el
-    /// trabajo entre los núcleos: el ruido por columna es lo más caro de entrar.
-    pub fn prepare_terrain(&mut self, chunks: &[(i32, i32)]) {
-        let mut missing: Vec<(i32, i32)> = chunks
-            .iter()
-            .copied()
-            .filter(|chunk| !self.terrain.contains_key(chunk))
-            .collect();
-        missing.sort_unstable();
-        missing.dedup();
-        if missing.is_empty() {
-            return;
-        }
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get())
-            .unwrap_or(1)
-            .min(missing.len());
-        let per_thread = missing.len().div_ceil(threads);
-        let min_chunk = (
-            missing.iter().map(|chunk| chunk.0).min().unwrap_or(0),
-            missing.iter().map(|chunk| chunk.1).min().unwrap_or(0),
-        );
-        let max_chunk = (
-            missing.iter().map(|chunk| chunk.0).max().unwrap_or(0),
-            missing.iter().map(|chunk| chunk.1).max().unwrap_or(0),
-        );
-        // Un lote disperso no comparte una zona enorme: cada chunk calcula la suya.
-        let wide = (max_chunk.0 - min_chunk.0).max(max_chunk.1 - min_chunk.1) > 48;
-        let shared = (!wide).then(|| ColumnGrid::build(min_chunk, max_chunk));
-        let shared = shared.as_ref();
-        let computed: Vec<((i32, i32), ChunkTerrain)> = std::thread::scope(|scope| {
-            let handles: Vec<_> = missing
-                .chunks(per_thread)
-                .map(|part| {
-                    scope.spawn(move || {
-                        part.iter()
-                            .map(|&chunk| {
-                                let own = wide.then(|| ColumnGrid::build(chunk, chunk));
-                                let grid = own.as_ref().or(shared).expect("zona de columnas");
-                                (chunk, generate_terrain(chunk, grid))
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().unwrap_or_default())
-                .collect()
-        });
-        self.terrain.extend(computed);
+    /// ¿Está ya en la caché el terreno de este chunk?
+    pub fn has_terrain(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.terrain.contains_key(&(chunk_x, chunk_z))
     }
 
-    /// Estado de un bloque según el terreno generado, sin contar los cambios de jugadores.
-    /// La vegetación del chunk, si ya se preparó, tapa al suelo.
+    /// Guarda el terreno generado de un chunk.
+    pub fn insert_terrain(&mut self, chunk_x: i32, chunk_z: i32, generated: GeneratedChunk) {
+        self.terrain
+            .insert((chunk_x, chunk_z), ChunkTerrain::from_generated(generated));
+    }
+
+    /// Estado de un bloque según el terreno generado, sin contar los cambios del jugador.
     pub fn terrain_block(&self, position: BlockCoord) -> i32 {
-        if let Some(state) = self.decor_at(position) {
-            return state;
-        }
-        block_at(
-            self.column_at(position.x, position.z),
-            position.x,
-            position.y,
-            position.z,
-        )
-    }
-
-    fn decor_at(&self, position: BlockCoord) -> Option<i32> {
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
-        let local = (position.z.rem_euclid(16) * 16 + position.x.rem_euclid(16)) as u8;
-        self.terrain.get(&chunk)?.decor.get(&(local, position.y)).copied()
+        match self.terrain.get(&chunk) {
+            Some(terrain) => terrain.block(position),
+            None => BLOCK_STATE_AIR,
+        }
     }
 
-    /// Columnas de un chunk, en orden z·16 + x.
-    pub fn chunk_columns(&self, chunk_x: i32, chunk_z: i32) -> [Column; 256] {
-        std::array::from_fn(|index| {
-            self.column_at(
-                chunk_x * 16 + (index % 16) as i32,
-                chunk_z * 16 + (index / 16) as i32,
-            )
-        })
+    /// Techo de cielo de cada columna de un chunk (`z·16 + x`), para la luz. Un chunk
+    /// sin generar devuelve la altura mínima: su luz sería toda de cielo.
+    pub fn chunk_sky_tops(&self, chunk_x: i32, chunk_z: i32) -> [i32; 256] {
+        self.terrain
+            .get(&(chunk_x, chunk_z))
+            .map_or([MIN_Y; 256], ChunkTerrain::sky_tops)
     }
 
     /// Bioma de cada celda de 4×4 del chunk, en el orden que pide el paquete (fila por z).
-    pub fn chunk_biomes(&self, chunk_x: i32, chunk_z: i32) -> [Biome; 16] {
-        let mut biomes = std::array::from_fn(|cell| {
-            let x = chunk_x * 16 + (cell % 4) as i32 * 4 + 2;
-            let z = chunk_z * 16 + (cell / 4) as i32 * 4 + 2;
-            self.column_at(x, z).biome
-        });
+    pub fn chunk_biomes(&self, chunk_x: i32, chunk_z: i32) -> [String; 16] {
+        let mut biomes = self.terrain.get(&(chunk_x, chunk_z)).map_or_else(
+            || std::array::from_fn(|_| super::flat_world::PLAINS_BIOME.to_owned()),
+            |terrain| terrain.biomes.clone(),
+        );
         // El paquete de chunk admite como mucho 8 biomas distintos en la paleta.
         cap_biome_palette(&mut biomes);
         biomes
@@ -116,9 +159,12 @@ impl WorldState {
     }
 
     /// Altura de pie sobre una columna donde pueden andar criaturas: llanura, con hierba
-    /// a la vista y aire encima. Respeta los bloques que haya puesto un jugador.
+    /// a la vista y aire encima. Respeta los bloques que haya puesto un jugador. Solo
+    /// mira chunks ya generados: no genera al vuelo desde el tic del mundo.
     fn walkable_ground(&self, x: i32, z: i32) -> Option<f64> {
-        let column = self.column_at(x, z);
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        let terrain = self.terrain.get(&chunk)?;
+        let column = terrain.column(x, z);
         if !column.biome.grassy() {
             return None;
         }
@@ -130,143 +176,130 @@ impl WorldState {
 }
 
 /// Si un chunk cae en una esquina de muchos biomas, se queda con los 8 más repetidos.
-fn cap_biome_palette(biomes: &mut [Biome; 16]) {
-    let mut counts: Vec<(Biome, usize)> = Vec::new();
+fn cap_biome_palette(biomes: &mut [String; 16]) {
+    let mut counts: Vec<(String, usize)> = Vec::new();
     for biome in biomes.iter() {
         if let Some(entry) = counts.iter_mut().find(|(known, _)| known == biome) {
             entry.1 += 1;
         } else {
-            counts.push((*biome, 1));
+            counts.push((biome.clone(), 1));
         }
     }
     if counts.len() <= 8 {
         return;
     }
-    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.registry_name().cmp(b.0.registry_name())));
-    let fallback = counts[0].0;
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    let fallback = counts[0].0.clone();
     for biome in biomes.iter_mut() {
         if !counts[..8].iter().any(|(known, _)| known == biome) {
-            *biome = fallback;
+            *biome = fallback.clone();
         }
     }
-}
-
-/// Columnas de una zona rectangular, calculadas una vez para todo un lote de chunks.
-/// La decoración de cada chunk mira hasta un chunk más allá de sus bordes, así que la
-/// zona del lote incluye ese margen. Fuera de ella se calcula al vuelo.
-struct ColumnGrid {
-    min_x: i32,
-    min_z: i32,
-    width_z: i32,
-    width_x: i32,
-    columns: Vec<Column>,
-}
-
-impl ColumnGrid {
-    fn build(min_chunk: (i32, i32), max_chunk: (i32, i32)) -> Self {
-        let min_x = (min_chunk.0 - 1) * 16;
-        let min_z = (min_chunk.1 - 1) * 16;
-        let width_x = (max_chunk.0 - min_chunk.0 + 3) * 16;
-        let width_z = (max_chunk.1 - min_chunk.1 + 3) * 16;
-        let total = (width_x * width_z) as usize;
-        let threads = std::thread::available_parallelism()
-            .map(|count| count.get())
-            .unwrap_or(1)
-            .min(total);
-        let per_thread = total.div_ceil(threads);
-        let columns = std::thread::scope(|scope| {
-            let handles: Vec<_> = (0..threads)
-                .map(|part| {
-                    scope.spawn(move || {
-                        let start = part * per_thread;
-                        let end = (start + per_thread).min(total);
-                        (start..end)
-                            .map(|index| {
-                                let index = index as i32;
-                                terrain::column(min_x + index / width_z, min_z + index % width_z)
-                            })
-                            .collect::<Vec<_>>()
-                    })
-                })
-                .collect();
-            handles
-                .into_iter()
-                .flat_map(|handle| handle.join().unwrap_or_default())
-                .collect()
-        });
-        Self {
-            min_x,
-            min_z,
-            width_z,
-            width_x,
-            columns,
-        }
-    }
-
-    fn column(&self, x: i32, z: i32) -> Column {
-        let (dx, dz) = (x - self.min_x, z - self.min_z);
-        if (0..self.width_x).contains(&dx) && (0..self.width_z).contains(&dz) {
-            self.columns[(dx * self.width_z + dz) as usize]
-        } else {
-            terrain::column(x, z)
-        }
-    }
-}
-
-fn generate_terrain((chunk_x, chunk_z): (i32, i32), grid: &ColumnGrid) -> ChunkTerrain {
-    let mut columns = Box::new(std::array::from_fn(|index| {
-        grid.column(
-            chunk_x * 16 + (index % 16) as i32,
-            chunk_z * 16 + (index / 16) as i32,
-        )
-    }));
-    let (decor, sky) = super::foliage::decorate(chunk_x, chunk_z, &columns, &|x, z| grid.column(x, z));
-    for (column, top) in columns.iter_mut().zip(sky) {
-        column.sky_top = top;
-    }
-    ChunkTerrain { columns, decor }
 }
 
 #[cfg(test)]
 impl WorldState {
     /// Mundo sin relieve, como el suelo plano de antes: piedra hasta 63 y aire encima.
     pub fn flat() -> Self {
-        use super::flat_world::FLOOR_TOP_Y;
-
         let mut world = Self::default();
         for chunk_x in -4..=4 {
             for chunk_z in -4..=4 {
-                world.terrain.insert(
-                    (chunk_x, chunk_z),
-                    ChunkTerrain {
-                        columns: Box::new([Column::new(FLOOR_TOP_Y, Biome::Plains); 256]),
-                        decor: HashMap::new(),
-                    },
-                );
+                world.terrain.insert((chunk_x, chunk_z), ChunkTerrain::flat());
+            }
+        }
+        world
+    }
+
+    /// Suelo plano con hierba en la superficie, para las pruebas de criaturas: piedra
+    /// hasta 63 y hierba en 64, en llanura. No usa el generador de vanilla.
+    pub fn grass_flat() -> Self {
+        let mut world = Self::default();
+        for chunk_x in -4..=4 {
+            for chunk_z in -4..=4 {
+                world.terrain.insert((chunk_x, chunk_z), ChunkTerrain::grass_flat());
             }
         }
         world
     }
 }
 
+/// Terreno plano con hierba de las pruebas de criaturas.
+#[cfg(test)]
+impl ChunkTerrain {
+    fn grass_flat() -> Self {
+        let top = super::flat_world::FLOOR_TOP_Y + 1;
+        let mut terrain = Self::flat();
+        for local_z in 0..16i32 {
+            for local_x in 0..16i32 {
+                terrain.block_states
+                    [chunk_local_index(BlockCoord::new(local_x, top, local_z))] = GRASS_BLOCK;
+            }
+        }
+        terrain.sky_tops = [top; 256];
+        terrain.heights = [top; 256];
+        terrain
+    }
+}
+
 #[cfg(test)]
 mod generation_tests {
+    use super::super::vanilla_chunk::{VanillaChunkGen, WORLD_SEED};
     use super::*;
+    use crate::adapters::data_pack::game_data_dir;
     use crate::domain::flat_world::BLOCK_STATE_STONE;
+    use std::collections::HashSet;
+
+    /// Un generador de vanilla, o `None` si no hay data pack (la prueba se omite).
+    fn generator() -> Option<VanillaChunkGen> {
+        let root = game_data_dir()?;
+        VanillaChunkGen::new(&root, WORLD_SEED).ok()
+    }
+
+    /// Salta la prueba si no hay data pack, como el resto de pruebas de generación.
+    macro_rules! generator {
+        () => {
+            match generator() {
+                Some(generator) => generator,
+                None => {
+                    eprintln!("sin MC_DATA_DIR: prueba omitida");
+                    return;
+                }
+            }
+        };
+    }
+
+    /// Genera un chunk y lo mete en el mundo.
+    fn world_with(mut generator: VanillaChunkGen, chunk_x: i32, chunk_z: i32) -> WorldState {
+        let mut world = WorldState::default();
+        let chunk = generator.generate(chunk_x, chunk_z).expect("chunk generado");
+        generator.clear_caches();
+        world.insert_terrain(chunk_x, chunk_z, chunk);
+        world
+    }
 
     #[test]
     fn the_chunk_states_agree_with_single_block_lookups() {
-        let world = WorldState::default();
+        let world = world_with(generator!(), 3, -2);
         let (chunk_x, chunk_z) = (3, -2);
         let states = world.chunk_block_states(chunk_x, chunk_z);
         for (local_x, local_z, y) in [(0, 0, 63), (5, 9, 64), (15, 15, 70), (7, 2, -64), (1, 1, 200)] {
-            let index = ((y - MIN_Y) / 16) as usize * 4096
-                + ((y - MIN_Y) % 16) as usize * 256
-                + local_z * 16
-                + local_x;
-            let position = BlockCoord::new(chunk_x * 16 + local_x as i32, y, chunk_z * 16 + local_z as i32);
-            assert_eq!(states[index], world.block_state(position), "y={y}");
+            let position = BlockCoord::new(chunk_x * 16 + local_x, y, chunk_z * 16 + local_z);
+            assert_eq!(states[chunk_local_index(position)], world.block_state(position), "y={y}");
         }
+    }
+
+    #[test]
+    fn a_player_block_overrides_the_generated_terrain() {
+        let mut world = world_with(generator!(), 0, 0);
+        let height = world.column_at(0, 0).height;
+        let top = BlockCoord::new(0, height, 0);
+        assert_eq!(world.block_state(top), terrain::GRASS_BLOCK, "el origen no es hierba");
+        assert!(world.set_block_state(top, BLOCK_STATE_STONE));
+        assert_eq!(world.block_state(top), BLOCK_STATE_STONE);
+        // El interior sigue siendo el bloque que puso el generador (sólido, sin aire).
+        assert_ne!(world.block_state(BlockCoord::new(0, 0, 0)), BLOCK_STATE_AIR);
+        assert_ne!(world.block_state(BlockCoord::new(0, MIN_Y, 0)), BLOCK_STATE_AIR);
+        assert_eq!(world.block_state(BlockCoord::new(0, 319, 0)), BLOCK_STATE_AIR);
     }
 
     #[test]
@@ -281,20 +314,6 @@ mod generation_tests {
         world.set_block_state(source, BLOCK_STATE_AIR);
         let dark = block_at(&world.light_for_chunk(1, 0), 0, 70, 5);
         assert_eq!(dark, 0, "la luz sobrevive al quitar la fuente");
-    }
-
-    #[test]
-    fn a_block_placed_on_the_terrain_overrides_it_and_the_floor_stays_stone() {
-        let mut world = WorldState::default();
-        let height = world.column_at(0, 0).height;
-        let top = BlockCoord::new(0, height, 0);
-        assert_eq!(world.block_state(top), terrain::GRASS_BLOCK);
-        assert!(world.set_block_state(top, BLOCK_STATE_STONE));
-        assert_eq!(world.block_state(top), BLOCK_STATE_STONE);
-        // El interior no se reescribe: piedra, pizarra y la bedrock del fondo siguen en su etapa.
-        assert_eq!(world.block_state(BlockCoord::new(0, 20, 0)), BLOCK_STATE_STONE);
-        assert_eq!(world.block_state(BlockCoord::new(0, 0, 0)), terrain::DEEPSLATE);
-        assert_eq!(world.block_state(BlockCoord::new(0, MIN_Y, 0)), terrain::BEDROCK);
     }
 
     #[test]
@@ -317,53 +336,22 @@ mod generation_tests {
     }
 
     #[test]
-    fn forests_grow_trees_and_grass_and_oceans_hold_water() {
-        use super::super::foliage;
-        use super::fluid;
-        let mut world = WorldState::default();
-        let mut forest = None;
-        let mut ocean = None;
-        let mut seen = std::collections::HashSet::new();
-        for x in (-1600..1600).step_by(32) {
-            for z in (-1600..1600).step_by(32) {
-                let column = terrain::column(x, z);
-                seen.insert(column.biome);
-                if forest.is_none() && column.biome == Biome::Forest {
-                    forest = Some((x, z));
-                }
-                if ocean.is_none() && column.biome.oceanic() && column.height < terrain::SEA_LEVEL - 1 {
-                    ocean = Some((x, z));
-                }
-            }
+    fn the_generated_chunk_drives_blocks_biomes_and_light() {
+        let mut world = world_with(generator!(), 0, 0);
+        // Los biomas son nombres del registro y caben en la paleta del paquete.
+        let biomes = world.chunk_biomes(0, 0);
+        for biome in &biomes {
+            assert!(biome.starts_with("minecraft:"), "bioma raro: {biome}");
         }
-        assert!(seen.len() >= 8, "biomas {seen:?}");
-        let (x, z) = ocean.expect("no hay océano");
-        let surface = world.block_state(BlockCoord::new(x, terrain::SEA_LEVEL, z));
-        assert!(
-            surface == fluid::WATER || surface == terrain::ICE,
-            "superficie {surface} en {x},{z}"
-        );
-        assert_eq!(world.block_state(BlockCoord::new(x, 40, z)), BLOCK_STATE_STONE);
-
-        let (x, z) = forest.expect("no hay bosque");
-        let chunk = (x.div_euclid(16), z.div_euclid(16));
-        world.prepare_terrain(&[chunk]);
-        let states = world.chunk_block_states(chunk.0, chunk.1);
-        let leaves = states.iter().filter(|state| foliage::opacity(**state) == 1).count();
-        let grass = states.iter().filter(|state| **state == foliage::SHORT_GRASS).count();
-        assert!(leaves > 20, "hojas {leaves}");
-        assert!(grass > 0, "sin pasto");
-        for section in 0..SECTION_COUNT {
-            let cells = &states[section * 4096..(section + 1) * 4096];
-            let unique = cells.iter().collect::<std::collections::HashSet<_>>().len();
-            assert!(unique <= 256, "sección {section} tiene {unique} estados");
-        }
-        assert!(world.chunk_biomes(chunk.0, chunk.1).iter().collect::<std::collections::HashSet<_>>().len() <= 8);
-        let height = world.column_at(x, z).height;
-        let index = ((height - MIN_Y) / 16) as usize * 4096
-            + ((height - MIN_Y) % 16) as usize * 256
-            + z.rem_euclid(16) as usize * 16
-            + x.rem_euclid(16) as usize;
-        assert_eq!(states[index], world.block_state(BlockCoord::new(x, height, z)));
+        assert!(biomes.iter().collect::<HashSet<_>>().len() <= 8);
+        // El terreno tiene hierba en la superficie (el origen es un bosque) y sólido abajo.
+        let height = world.column_at(8, 8).height;
+        assert_eq!(world.block_state(BlockCoord::new(8, height, 8)), terrain::GRASS_BLOCK);
+        assert_ne!(world.block_state(BlockCoord::new(8, 40, 8)), BLOCK_STATE_AIR);
+        assert_eq!(world.block_state(BlockCoord::new(8, height + 1, 8)), BLOCK_STATE_AIR);
+        // La luz de un chunk sin ediciones no revienta y el cielo llega arriba.
+        let light = world.light_for_chunk(0, 0);
+        assert_eq!(crate::domain::light::sky_at(&light, 8, 319, 8), 15);
+        assert!(world.walkable_ground(8, 8).is_some(), "el origen no es una columna de hierba");
     }
 }

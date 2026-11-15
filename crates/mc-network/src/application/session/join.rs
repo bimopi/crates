@@ -8,13 +8,22 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
-    /// Posición de aparición del jugador guardado, o el punto por defecto. Recibe
-    /// el jugador ya cargado para no volver a leer el almacén.
-    fn spawn_position(player: Option<&StoredPlayer>) -> (f64, f64, f64, f32, f32) {
-        player
-            .map(|player| player.position)
-            .map(|position| (position.x, position.y, position.z, position.yaw, position.pitch))
-            .unwrap_or((0.5, f64::from(terrain::spawn_height()), 0.5, 0.0, 0.0))
+    /// Posición de aparición: la guardada del jugador, o la superficie del origen ya
+    /// generada con el terreno real.
+    fn spawn_position(
+        &mut self,
+        player: Option<&StoredPlayer>,
+    ) -> Result<(f64, f64, f64, f32, f32), SessionError> {
+        match player {
+            Some(player) => {
+                let position = player.position;
+                Ok((position.x, position.y, position.z, position.yaw, position.pitch))
+            }
+            None => {
+                let y = self.spawn_surface()?;
+                Ok((0.5, y, 0.5, 0.0, 0.0))
+            }
+        }
     }
 
     /// Si la posición guardada quedó dentro del terreno (por ejemplo, tras un cambio de
@@ -178,7 +187,7 @@ where
             self.send(&packet)?;
         }
         let (spawn_x, spawn_y, spawn_z, spawn_yaw, spawn_pitch) =
-            Self::spawn_position(stored.as_ref());
+            self.spawn_position(stored.as_ref())?;
         self.view_distance = self.wanted_view_distance();
         self.send(&ClientboundPacket::SetChunkCacheRadius {
             radius: self.view_distance,

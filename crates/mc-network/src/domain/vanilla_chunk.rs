@@ -21,6 +21,11 @@ use super::vanilla_density::Density;
 use super::vanilla_surface::{BlockStates, Rule, SurfaceRules, SurfaceSystem, SurfaceWorld};
 use super::vanilla_worldgen::{Router, VanillaWorldgen};
 
+/// Semilla del mundo mientras no haya archivo de configuración. Es la del generador
+/// de terreno anterior (`terrain::SEED`): con ella el origen (0,0) cae en un bosque
+/// sobre hierba. No se guarda, porque con la misma semilla el terreno sale igual.
+pub const WORLD_SEED: i64 = 0x5EED_0C0F_FEE1_2026;
+
 /// Nivel del mar del overworld (`sea_level` del ajuste de ruido de vanilla).
 pub const SEA_LEVEL: i32 = FLOOR_TOP_Y;
 /// `y` más alta del mundo: la última que cabe en las 24 secciones.
@@ -81,6 +86,13 @@ impl VanillaChunkGen {
             rule,
             preliminary_surface,
         })
+    }
+
+    /// Descarta la memoria por bloque que el generador guarda de cada evaluación
+    /// (`Cache`). Se llama entre chunks: sin esto la memoización crece con el mundo
+    /// entero. Los ruidos ya creados se conservan.
+    pub fn clear_caches(&self) {
+        self.worldgen.clear_caches();
     }
 
     /// Estados de bloque de un chunk (índice = `sección·4096 + y_local·256 + z·16 + x`) y

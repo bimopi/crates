@@ -74,7 +74,10 @@ where
     fn run_command(&mut self, line: &str) -> Result<(), SessionError> {
         match command::parse(line) {
             Command::Help => self.message_local(command::help_text()),
-            Command::Spawn => self.teleport(0.5, f64::from(terrain::spawn_height()), 0.5),
+            Command::Spawn => {
+                let y = self.spawn_surface()?;
+                self.teleport(0.5, y, 0.5)
+            }
             Command::Teleport { x, y, z } => self.teleport(x, y, z),
             Command::GameMode { creative } => {
                 self.creative = creative;

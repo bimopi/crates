@@ -226,6 +226,14 @@ impl Biome {
         }
     }
 
+    /// El bioma del registro `worldgen/biome` con este nombre, o `None` si no está
+    /// en la lista del overworld de este port.
+    pub fn from_registry_name(name: &str) -> Option<Biome> {
+        Self::ALL
+            .into_iter()
+            .find(|biome| biome.registry_name() == name)
+    }
+
     /// Océano o río: el agua llega al nivel del mar y el fondo puede quedar por debajo.
     pub fn oceanic(self) -> bool {
         matches!(

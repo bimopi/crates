@@ -32,7 +32,6 @@ impl WorldState {
             let distance = mobs::SPAWN_MIN_DISTANCE + self.random_unit() * span;
             let x = (px + angle.cos() * distance).floor() as i32;
             let z = (pz + angle.sin() * distance).floor() as i32;
-            self.prepare_terrain(&[(x.div_euclid(16), z.div_euclid(16))]);
             if let Some(y) = self.walkable_ground(x, z) {
                 let kind = MobKind::ALL[self.random_index(MobKind::ALL.len())];
                 let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, y, f64::from(z) + 0.5);
@@ -123,7 +122,6 @@ impl WorldState {
             (mob.x, mob.z)
         };
         let (step_x, step_z) = (next_x.floor() as i32, next_z.floor() as i32);
-        self.prepare_terrain(&[(step_x.div_euclid(16), step_z.div_euclid(16))]);
         match self.walkable_ground(step_x, step_z) {
             Some(next_y) if (next_y - mob.y).abs() <= 1.0 => {
                 if distance > 0.0 {
@@ -172,7 +170,7 @@ mod creature_tests {
 
     #[test]
     fn mobs_appear_on_grass_near_a_player_and_leave_when_it_goes_away() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::grass_flat();
         let mut next_id = 0;
         let player = [(0.0, 0.0)];
         let mut added = 0;
@@ -207,8 +205,8 @@ mod creature_tests {
 
     #[test]
     fn summoned_mobs_stay_put_and_are_counted_per_chunk() {
-        let mut world = WorldState::default();
-        let surface = terrain::column(0, 0).height + 1;
+        let mut world = WorldState::grass_flat();
+        let surface = world.column_at(0, 0).height + 1;
         let mut next_id = 100;
         for _ in 0..5 {
             next_id += 1;
@@ -239,8 +237,8 @@ mod creature_tests {
 
     #[test]
     fn a_summoned_mob_falls_to_the_first_solid_block_below() {
-        let mut world = WorldState::default();
-        let surface = terrain::column(0, 0).height;
+        let mut world = WorldState::grass_flat();
+        let surface = world.column_at(0, 0).height;
         let mob = world.summon_mob(MobKind::Sheep, BlockCoord::new(0, surface + 6, 0), 7);
         assert_eq!(mob.y, f64::from(surface + 1));
     }
@@ -248,7 +246,7 @@ mod creature_tests {
     #[test]
     #[ignore]
     fn a_tick_with_a_full_load_of_mobs_is_cheap() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::grass_flat();
         let mut next_id = 0;
         let players = [(0.0, 0.0), (30.0, 12.0)];
         let mut ids = || {
@@ -268,7 +266,7 @@ mod creature_tests {
 
     #[test]
     fn walking_mobs_stay_on_the_ground_they_stand_on() {
-        let mut world = WorldState::default();
+        let mut world = WorldState::grass_flat();
         let mut next_id = 0;
         let player = [(0.0, 0.0)];
         for _ in 0..20_000 {

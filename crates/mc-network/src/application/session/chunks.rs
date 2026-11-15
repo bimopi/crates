@@ -1,5 +1,7 @@
-/// Chunks que se calculan a la vez antes de mandarlos.
-const CHUNK_BATCH: usize = 32;
+/// Chunks que se generan, se calculan y se mandan de una vez. Es pequeño a propósito:
+/// mientras el generador de vanilla no está optimizado, cada chunk de esta zona cuesta
+/// unos 3 s, y el cliente corta si pasan diez segundos sin recibir nada.
+const CHUNK_BATCH: usize = 2;
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
@@ -35,6 +37,60 @@ where
         Ok(())
     }
 
+    /// Carga el generador de vanilla de esta sesión la primera vez que se necesita.
+    /// Cada conexión tiene el suyo: así el cerrojo del mundo no se queda cogido
+    /// durante los minutos que tarda una entrada.
+    fn load_generator(&mut self) -> Result<(), SessionError> {
+        if self.generator.is_none() {
+            let generator = VanillaChunkGen::new(&self.data_root, self.seed)
+                .map_err(SessionError::Worldgen)?;
+            self.generator = Some(generator);
+        }
+        Ok(())
+    }
+
+    /// Genera los chunks que falten y los guarda en el mundo, sin tener el mundo
+    /// bloqueado mientras se genera.
+    fn generate_chunks(&mut self, chunks: &[(i32, i32)]) -> Result<(), SessionError> {
+        let mut missing: Vec<(i32, i32)> = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            chunks
+                .iter()
+                .copied()
+                .filter(|&(chunk_x, chunk_z)| !world.has_terrain(chunk_x, chunk_z))
+                .collect()
+        };
+        missing.sort_unstable();
+        missing.dedup();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        self.load_generator()?;
+        let generator = self.generator.as_mut().expect("generador cargado");
+        let mut generated = Vec::with_capacity(missing.len());
+        for (chunk_x, chunk_z) in missing {
+            let chunk = generator
+                .generate(chunk_x, chunk_z)
+                .map_err(SessionError::Worldgen)?;
+            // La memoria por bloque del generador se vacía entre chunks: si no, crece
+            // con el mundo entero.
+            generator.clear_caches();
+            generated.push(((chunk_x, chunk_z), chunk));
+        }
+        let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        for ((chunk_x, chunk_z), chunk) in generated {
+            world.insert_terrain(chunk_x, chunk_z, chunk);
+        }
+        Ok(())
+    }
+
+    /// Superficie del origen, ya generada. Es la `y` de aparición por defecto.
+    fn spawn_surface(&mut self) -> Result<f64, SessionError> {
+        self.generate_chunks(&[(0, 0)])?;
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(f64::from(world.column_at(0, 0).sky_top + 1))
+    }
+
     fn ensure_chunks(&mut self, x: f64, z: f64) -> Result<(), SessionError> {
         let center = (chunk_coord(x), chunk_coord(z));
         if self.chunk_center == Some(center) {
@@ -42,7 +98,7 @@ where
         }
         let desired = chunks_around(center.0, center.1, self.view_distance);
         let desired_set: HashSet<(i32, i32)> = desired.iter().copied().collect();
-        let entered: Vec<(i32, i32)> = desired
+        let mut entered: Vec<(i32, i32)> = desired
             .into_iter()
             .filter(|chunk| !self.loaded_chunks.contains(chunk))
             .collect();
@@ -58,27 +114,30 @@ where
             z: center.1,
         })?;
         if !entered.is_empty() {
+            // Se manda antes el chunk que pisa el jugador; el resto, de dentro afuera.
+            entered.sort_by_key(|&(chunk_x, chunk_z)| {
+                (chunk_x - center.0).abs().max((chunk_z - center.1).abs())
+            });
             let batch_size = entered.len() as i32;
             self.send(&ClientboundPacket::ChunkBatchStart)?;
-            // El terreno de los chunks que llegan, y de los vecinos de los editados (su luz
-            // mira a esos vecinos), se calcula antes de codificar.
-            {
-                let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                world.prepare_terrain(&entered);
-                let ring: Vec<(i32, i32)> = entered
-                    .iter()
-                    .filter(|&&(chunk_x, chunk_z)| world.chunk_needs_light(chunk_x, chunk_z))
-                    .flat_map(|&(chunk_x, chunk_z)| {
-                        (-1..=1).flat_map(move |dx| {
-                            (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz))
-                        })
-                    })
-                    .collect();
-                world.prepare_terrain(&ring);
-            }
-            // Por lotes: cada lote se calcula en paralelo y se manda en orden. Así no se
-            // acumulan cientos de chunks en memoria a la vez.
+            // Por lotes: se genera y se manda cada tanda. El mundo no se queda bloqueado
+            // durante toda la entrada y el cliente recibe chunks sin cortar.
             for batch in entered.chunks(CHUNK_BATCH) {
+                self.generate_chunks(batch)?;
+                // La luz de un chunk editado mira a sus ocho vecinos: se generan también.
+                let ring: Vec<(i32, i32)> = {
+                    let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                    batch
+                        .iter()
+                        .filter(|&&(chunk_x, chunk_z)| world.chunk_needs_light(chunk_x, chunk_z))
+                        .flat_map(|&(chunk_x, chunk_z)| {
+                            (-1..=1).flat_map(move |dx| {
+                                (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz))
+                            })
+                        })
+                        .collect()
+                };
+                self.generate_chunks(&ring)?;
                 let payloads = {
                     let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
                     world.prefill_light(batch);
@@ -110,10 +169,10 @@ where
     }
 
     /// Id de registro de cada bioma de las 16 celdas de 4×4 de un chunk.
-    fn biome_ids(&self, biomes: &[Biome; 16]) -> Result<[i32; 16], SessionError> {
+    fn biome_ids(&self, biomes: &[String; 16]) -> Result<[i32; 16], SessionError> {
         let mut ids = [0; 16];
         for (id, biome) in ids.iter_mut().zip(biomes) {
-            *id = self.registry_index(BIOME_REGISTRY, biome.registry_name())?;
+            *id = self.registry_index(BIOME_REGISTRY, biome)?;
         }
         Ok(ids)
     }
@@ -133,9 +192,6 @@ where
             .collect();
         {
             let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-            // Un chunk aún no cargado no tiene árboles en la caché. Si se calcula
-            // su luz antes de generarlo, esa luz se queda guardada sin las copas.
-            world.prepare_terrain(&around);
             world.prefill_light(&around);
         }
         for (x, z) in around {

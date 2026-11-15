@@ -16,6 +16,7 @@ use mc_network::adapters::world_file;
 use mc_network::application::world_tick;
 use mc_network::application::Session;
 use mc_network::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{Players, ServerStatus, Version};
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
@@ -160,6 +161,7 @@ fn main() -> std::io::Result<()> {
                     let encoder = &encoder;
                     let profiles = &profiles;
                     let catalog = &catalog;
+                    let data_root = &data_root;
                     scope.spawn(move || {
                         let peer = stream.peer_addr().ok();
                         let transport = match TcpTransport::new(stream) {
@@ -170,8 +172,17 @@ fn main() -> std::io::Result<()> {
                             }
                         };
                         let mut session = Session::new(
-                            transport, status, encoder, profiles, catalog, world, chat, players,
+                            transport,
+                            status,
+                            encoder,
+                            profiles,
+                            catalog,
+                            world,
+                            chat,
+                            players,
                             positions,
+                            data_root.clone(),
+                            WORLD_SEED,
                         );
                         if let Err(error) = session.run() {
                             eprintln!("conexión {peer:?} terminada con error: {error:?}");

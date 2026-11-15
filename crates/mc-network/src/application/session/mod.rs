@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::io;
+use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -15,7 +16,6 @@ use crate::domain::flat_world::{
     MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE,
 };
 use crate::domain::mobs::{self, MobKind};
-use crate::domain::terrain::{self, Biome};
 use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
@@ -23,6 +23,7 @@ use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
+use crate::domain::vanilla_chunk::VanillaChunkGen;
 use crate::domain::{
     falling_entity_uuid, is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket,
     ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
@@ -79,6 +80,8 @@ pub enum SessionError {
     Io(io::Error),
     Codec(CodecError),
     MissingRegistryEntry { registry: String, entry: String },
+    /// El generador de terreno de vanilla no se pudo cargar o falló.
+    Worldgen(String),
 }
 
 impl From<io::Error> for SessionError {
@@ -103,6 +106,12 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     broadcaster: &'a B,
     entities: &'a D,
     player_store: &'a S,
+    /// Dónde está el data pack del juego y con qué semilla se genera el terreno.
+    data_root: PathBuf,
+    seed: i64,
+    /// Generador de vanilla de esta conexión. Se carga al primer chunk que hace falta
+    /// y se queda para el resto de la sesión; el mundo recuerda los chunks ya hechos.
+    generator: Option<VanillaChunkGen>,
     entity_id: i32,
     uuid: Uuid,
     joined: bool,
@@ -167,6 +176,8 @@ where
         broadcaster: &'a B,
         entities: &'a D,
         player_store: &'a S,
+        data_root: PathBuf,
+        seed: i64,
     ) -> Self {
         Self {
             transport,
@@ -178,6 +189,9 @@ where
             broadcaster,
             entities,
             player_store,
+            data_root,
+            seed,
+            generator: None,
             entity_id: 0,
             uuid: Uuid::from_be_bytes([0; 16]),
             joined: false,
@@ -447,7 +461,8 @@ where
                     self.breath = Breath::FRESH;
                     self.fall_distance = 0.0;
                     self.send_health()?;
-                    self.teleport(0.5, f64::from(terrain::spawn_height()), 0.5)?;
+                    let y = self.spawn_surface()?;
+                    self.teleport(0.5, y, 0.5)?;
                 }
                 Ok(true)
             }

@@ -302,6 +302,13 @@ impl VanillaWorldgen {
         self.state
     }
 
+    /// Vacía la caché por bloque. Los ruidos y el ruido antiguo ya creados se conservan:
+    /// solo se descarta la memoización por coordenada, que sin esto crece con el mundo
+    /// entero. Se llama entre chunks, cuando ya nadie lee los valores guardados.
+    pub fn clear_caches(&self) {
+        self.cache.borrow_mut().clear();
+    }
+
     fn noise_for(&self, name: &str) -> Rc<NormalNoise> {
         let mut noises = self.noises.borrow_mut();
         if let Some(noise) = noises.get(name) {

@@ -1,6 +1,6 @@
 /// Lo que se manda de un chunk al cliente: biomas, bloques y luz.
 pub struct ChunkPayload {
-    pub biomes: [Biome; 16],
+    pub biomes: [String; 16],
     pub block_states: Vec<i32>,
     pub light: ChunkLight,
 }
@@ -105,7 +105,7 @@ impl WorldState {
 
     /// Luz de un chunk sin ediciones a partir de sus bloques ya calculados.
     fn shaded_light(&self, chunk_x: i32, chunk_z: i32, states: &[i32]) -> ChunkLight {
-        let sky_tops = self.chunk_columns(chunk_x, chunk_z).map(|column| column.sky_top);
+        let sky_tops = self.chunk_sky_tops(chunk_x, chunk_z);
         light::shaded_columns(chunk_x, chunk_z, &sky_tops, |position| {
             states[chunk_local_index(position)]
         })
@@ -198,44 +198,12 @@ impl WorldState {
     }
 
     pub fn chunk_block_states(&self, chunk_x: i32, chunk_z: i32) -> Vec<i32> {
-        let columns = self.chunk_columns(chunk_x, chunk_z);
-        let highest = columns.iter().map(|column| column.sky_top).max().unwrap_or(i32::MIN);
-        let mut states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
-        for section in 0..SECTION_COUNT {
-            let base_y = MIN_Y + section as i32 * 16;
-            let cells = section * 4096..(section + 1) * 4096;
-            // Las secciones enteras bajo la piedra profunda y las enteras sobre la
-            // copa más alta son aire (ya inicializado): no hace falta recorrerlas.
-            // Pizarra maciza, por encima de la bedrock y hasta y = 0.
-            if base_y > terrain::BEDROCK_SPIKE_TOP && base_y + 15 <= terrain::DEEPSLATE_SOLID_TOP {
-                states[cells].fill(terrain::DEEPSLATE);
-                continue;
-            }
-            // Piedra, por encima de la mezcla con pizarra y hasta la capa profunda.
-            if base_y > terrain::DEEPSLATE_FADE_TOP && base_y + 15 <= terrain::DEEP_STONE_TOP {
-                states[cells].fill(BLOCK_STATE_STONE);
-                continue;
-            }
-            if base_y > highest {
-                continue;
-            }
-            for local_y in 0..16 {
-                let y = base_y + local_y;
-                let row = section * 4096 + local_y as usize * 256;
-                for (cell, column) in columns.iter().enumerate() {
-                    let x = chunk_x * 16 + (cell % 16) as i32;
-                    let z = chunk_z * 16 + (cell / 16) as i32;
-                    states[row + cell] = block_at(*column, x, y, z);
-                }
-            }
-        }
-        if let Some(generated) = self.terrain.get(&(chunk_x, chunk_z)) {
-            for (&(local, y), &state) in &generated.decor {
-                if let Some(index) = generated_index(local, y) {
-                    states[index] = state;
-                }
-            }
-        }
+        // Los bloques del generador de vanilla, ya en el orden del paquete. Un chunk
+        // sin generar sale como aire: la sesión lo genera antes de pedir la carga.
+        let mut states = match self.terrain.get(&(chunk_x, chunk_z)) {
+            Some(terrain) => terrain.block_states.clone(),
+            None => vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096],
+        };
         if let Some(overrides) = self.chunk_overrides.get(&(chunk_x, chunk_z)) {
             for (&index, &state) in overrides {
                 states[index] = state;
@@ -243,14 +211,4 @@ impl WorldState {
         }
         states
     }
-}
-
-fn generated_index(local: u8, y: i32) -> Option<usize> {
-    let dy = y - MIN_Y;
-    if dy < 0 || dy >= WORLD_HEIGHT as i32 {
-        return None;
-    }
-    let section = (dy / 16) as usize;
-    let local_y = (dy % 16) as usize;
-    Some(section * 4096 + local_y * 256 + local as usize)
 }

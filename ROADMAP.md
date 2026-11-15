@@ -13,7 +13,7 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 ## Ya está
 
 - Handshake, estado, ping, login offline y configuración. Se envían 32 registros y los tags del data pack.
-- Mundo plano: piedra desde y=-64 hasta y=63, aire arriba, bioma llanura, luz al máximo. La ventana es de 5×5 chunks y sigue al jugador y a `/tp`.
+- Mundo generado con el port del generador de vanilla 26.3 (semilla fija `0x5EED_0C0F_FEE1_2026`, `vanilla_chunk::WORLD_SEED`): densidad, biomas multi-ruido y reglas de superficie reales. El spawn (0,0) cae en un bosque sobre hierba. La ventana va del radio que pide el cliente (hasta 10, 21×21) y sigue al jugador y a `/tp`.
 - Los bloques cambiados se guardan en `world-overrides.txt` cada 2 segundos, solo si hubo un cambio real.
 - Creativo: vuelo, rotura instantánea, cualquier bloque del registro se coloca con su estado por defecto, sin gastar el objeto.
 - Supervivencia: vida, saturación, hambre, tiempos de rotura aproximados, el bloque suelta su objeto, colocarlo gasta uno, el hambre mata en difícil y reaparecer llena la vida en el origen.
@@ -32,7 +32,7 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 - Colisión: una posición imposible no se acepta y el cliente vuelve a la última válida. Un bloque no se coloca dentro del cuerpo. Vale también en creativo.
 - Objetos del suelo: salto, gravedad, se paran sobre el bloque, esperan 10 ticks para recogerse y las pilas iguales se fusionan hasta 64.
 - Daño de caída: tres bloques no hacen nada y cada bloque de más quita medio corazón. En creativo o volando no cuenta. Por debajo de y=-128 el vacío quita dos corazones por tick, también en creativo.
-- Terreno generado por ruido determinista (semilla fija): tres biomas (llanura, desierto y llanura nevada) con relieve sobre el suelo de piedra. Los bloques ya guardados siguen valiendo porque el suelo bajo 63 no cambia. Sin árboles, cuevas ni menas todavía.
+- Terreno conectado al juego: cada chunk cargado se genera con el port de vanilla 26.3 y se cachea (bloques y biomas reales); encima mandan las ediciones del jugador. El spawn y `/spawn` usan la superficie real. Pendiente del generador: acuíferos, menas, pizarra profunda y decoración (árboles, pasto); las cuevas que salen del árbol de densidad sí están. La generación por bloque es lenta (~3 s por chunk en esta zona), así que una entrada de 441 chunks tarda unos 21 minutos la primera vez.
 - Criaturas pasivas: vacas, cerdos, ovejas y gallinas que aparecen en la llanura, deambulan por la hierba y desaparecen lejos de los jugadores. No se guardan; se regeneran al reiniciar. Sin combate ni tablas de botín.
 - Otros jugadores: movimiento relativo, giro de la cabeza y objeto en la mano. La piel es la de Steve o Alex.
 - Chat de sistema, keepalive y estos comandos: `/help`, `/spawn`, `/list`, `/say`, `/me`, `/tp`, `/gamemode`, `/weather`, `/difficulty`, `/time`, `/block`.
@@ -129,7 +129,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 ### 9. Protocolo y operación que el cliente ya espera
 
 - Compresión de paquetes: hecha (zlib desde 256 bytes, como vanilla). Pendiente: revisar el umbral y el nivel de compresión con clientes reales.
-- Generación de vanilla, etapas 1 a 4: la aleatoriedad, el ruido, el árbol de funciones de densidad, el evaluador del overworld, la elección de biomas multi-ruido y las reglas de superficie (`material_rule` + `material_condition`) están portadas. Ruido, densidad y biomas coinciden bit a bit con el servidor 26.3, con oráculos en Java 25. Las reglas de superficie cargan y resuelven el árbol completo del overworld; su evaluación aún no se ha verificado contra el oráculo. Falta conectarlo todo al juego: generación de chunks por celdas (item 2) e integración en el mundo (item 3).
+- Generación de vanilla, etapas 1 a 4: la aleatoriedad, el ruido, el árbol de funciones de densidad, el evaluador del overworld, la elección de biomas multi-ruido y las reglas de superficie (`material_rule` + `material_condition`) están portadas. Ruido, densidad y biomas coinciden bit a bit con el servidor 26.3, con oráculos en Java 25. Las reglas de superficie cargan y resuelven el árbol completo del overworld; su evaluación aún no se ha verificado contra el oráculo. La generación de chunks por celdas (item 2) y su integración en el mundo (item 3) están hechas; falta optimizarla (hoy es por bloque).
 - Cifrado y login online, cuando haya cuentas Mojang. El modo offline se queda.
 - Paquete de marca, canales de plugin y paquetes personalizados.
 - Reentrada a configuración.
