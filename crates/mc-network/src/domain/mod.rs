@@ -37,6 +37,7 @@ pub mod synchronized_registry;
 pub mod terrain;
 pub mod tnt;
 pub mod vanilla_biomes;
+pub mod vanilla_chunk;
 pub mod vanilla_density;
 pub mod vanilla_noise;
 pub mod vanilla_worldgen;
