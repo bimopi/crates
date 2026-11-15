@@ -33,7 +33,7 @@ const STANDARD_DEVIATION: f64 = 0.270_224_783_124_521_1;
 const TARGET_DEVIATION: f64 = 0.333_333_333_333_333_3;
 const INPUT_FACTOR: f64 = 1.018_126_888_217_522_7;
 
-fn wrap(x: f64) -> f64 {
+pub fn wrap_coordinate(x: f64) -> f64 {
     if (-HALF_ROUND_OFF..HALF_ROUND_OFF).contains(&x) {
         x
     } else {
@@ -56,7 +56,7 @@ fn lerp2(alpha1: f32, alpha2: f32, x00: f32, x10: f32, x01: f32, x11: f32) -> f3
 }
 
 /// Interpolación trilineal. `c` va en el orden de vanilla: 000, 100, 010, 110, 001, 101, 011, 111.
-fn lerp3(alpha: [f32; 3], c: [f32; 8]) -> f32 {
+pub fn lerp3(alpha: [f32; 3], c: [f32; 8]) -> f32 {
     lerp(
         alpha[2],
         lerp2(alpha[0], alpha[1], c[0], c[1], c[2], c[3]),
@@ -93,22 +93,26 @@ impl PerlinNoise {
         }
     }
 
+    pub fn offsets(&self) -> (f64, f64, f64) {
+        (self.offset_x, self.offset_y, self.offset_z)
+    }
+
     fn permute(&self, x: i32) -> i32 {
         i32::from(self.perms[(x & 0xFF) as usize])
     }
 
     /// Valor del ruido en (x, y, z), como `PerlinNoise.get(x, y, z)` de vanilla.
     pub fn get(&self, x: f64, y: f64, z: f64) -> f32 {
-        let x = wrap(x) + self.offset_x;
-        let y = wrap(y) + self.offset_y;
-        let z = wrap(z) + self.offset_z;
+        let x = wrap_coordinate(x) + self.offset_x;
+        let y = wrap_coordinate(y) + self.offset_y;
+        let z = wrap_coordinate(z) + self.offset_z;
         let floor_x = x.floor() as i32;
         let floor_y = y.floor() as i32;
         let floor_z = z.floor() as i32;
         let relative_x = (x - f64::from(floor_x)) as f32;
         let relative_y = (y - f64::from(floor_y)) as f32;
         let relative_z = (z - f64::from(floor_z)) as f32;
-        self.sample_and_lerp(floor_x, floor_y, floor_z, [relative_x, relative_y, relative_z], relative_y)
+        self.sample_and_lerp((floor_x, floor_y, floor_z), [relative_x, relative_y, relative_z], relative_y)
     }
 
     fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
@@ -116,7 +120,19 @@ impl PerlinNoise {
         gx as f32 * x + gy as f32 * y + gz as f32 * z
     }
 
-    fn sample_and_lerp(&self, x: i32, y: i32, z: i32, rel: [f32; 3], original_relative_y: f32) -> f32 {
+    /// Valor del ruido con la celda `(x, y, z)` y las fracciones `relative`.
+    /// `original_relative_y` es la fracción sin el ajuste del "smeared".
+    pub fn sample_with(
+        &self,
+        cell: (i32, i32, i32),
+        relative: [f32; 3],
+        original_relative_y: f32,
+    ) -> f32 {
+        self.sample_and_lerp(cell, relative, original_relative_y)
+    }
+
+    fn sample_and_lerp(&self, cell: (i32, i32, i32), rel: [f32; 3], original_relative_y: f32) -> f32 {
+        let (x, y, z) = cell;
         let [relative_x, relative_y, relative_z] = rel;
         let x0 = self.permute(x);
         let x1 = self.permute(x + 1);

@@ -38,6 +38,7 @@ pub mod terrain;
 pub mod tnt;
 pub mod vanilla_density;
 pub mod vanilla_noise;
+pub mod vanilla_worldgen;
 pub mod vanilla_random;
 pub mod uuid;
 pub mod weather;
