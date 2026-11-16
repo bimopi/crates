@@ -117,6 +117,20 @@ pub fn knockback(center: (f64, f64, f64), at: (f64, f64, f64)) -> Option<(f64, f
     ))
 }
 
+/// Daño de una explosión de potencia `RADIUS`, ajustado por distancia y por la
+/// fracción del cuerpo que tiene línea de visión con el centro.
+pub fn blast_damage(center: (f64, f64, f64), at: (f64, f64, f64), exposure: f64) -> f32 {
+    let dx = at.0 - center.0;
+    let dy = at.1 - center.1;
+    let dz = at.2 - center.2;
+    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+    let impact = (1.0 - distance / f64::from(RADIUS * 2)) * exposure.clamp(0.0, 1.0);
+    if impact <= 0.0 {
+        return 0.0;
+    }
+    (((impact * impact + impact) / 2.0 * 7.0 * f64::from(RADIUS * 2) + 1.0).floor()) as f32
+}
+
 /// Un tic de física del TNT: gravedad, choque con bloques (cada uno es un cubo),
 /// aterrizaje y rozamiento.
 pub fn step(body: &mut PrimedBody, solid: impl Fn(BlockCoord) -> bool) {
@@ -273,6 +287,15 @@ mod tests {
         let (x, _, z) = knockback(centre, (-3.0, 64.0, 0.0)).expect("dentro del radio");
         assert!(x < 0.0);
         assert!(z.abs() < 1e-9);
+    }
+
+    #[test]
+    fn blast_damage_falls_with_distance_and_exposure() {
+        let centre = (0.0, 64.0, 0.0);
+        assert_eq!(blast_damage(centre, centre, 1.0), 57.0);
+        assert_eq!(blast_damage(centre, (4.0, 64.0, 0.0), 1.0), 22.0);
+        assert_eq!(blast_damage(centre, centre, 0.0), 0.0);
+        assert_eq!(blast_damage(centre, (8.0, 64.0, 0.0), 1.0), 0.0);
     }
 
     #[test]

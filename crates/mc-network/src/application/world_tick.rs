@@ -11,7 +11,7 @@ use crate::domain::{
     falling_entity_uuid, BlockCoord, ClientboundPacket, DropEvents, WorldState,
     FALLING_ENTITY_TYPE,
 };
-use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
+use crate::ports::{Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry};
 
 /// Avanza un tic los TNT encendidos: caen y se mueven, y los que acaban su mecha
 /// explotan donde están. Las explosiones empujan a los demás TNT y encienden los
@@ -22,6 +22,8 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     broadcaster: &B,
     encoder: &E,
 ) {
+    let players_nearby = players.snapshot();
+    let mut player_damage = Vec::new();
     let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
     let mut moved = Vec::new();
     let mut detonating = Vec::new();
@@ -50,6 +52,23 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .retain(|other| other.entity_id != primed.entity_id);
         let centre = blast_centre(&primed.body);
         let at = (primed.body.x, primed.body.y + 0.5, primed.body.z);
+        for player in &players_nearby {
+            let position = player.position();
+            if tnt::blast_damage(at, position, 1.0) <= 0.0 {
+                continue;
+            }
+            let exposure = guard.explosion_exposure(at, position);
+            let amount = tnt::blast_damage(at, position, exposure);
+            if amount > 0.0 {
+                player_damage.push((
+                    player.entity_id,
+                    PlayerDamage {
+                        amount,
+                        message: format!("{} murió en una explosión", player.name),
+                    },
+                ));
+            }
+        }
         for other in guard.primed_mut().iter_mut() {
             push_from(&mut other.body, at);
         }
@@ -81,6 +100,10 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         }
     }
     drop(guard);
+
+    for (entity_id, damage) in player_damage {
+        players.enqueue_damage(entity_id, damage);
+    }
 
     for (entity_id, body) in moved {
         send(

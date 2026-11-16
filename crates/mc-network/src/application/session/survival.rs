@@ -100,6 +100,11 @@ where
         if !self.joined {
             return Ok(());
         }
+        for damage in self.entities.take_damage(self.entity_id) {
+            if !self.creative && !self.dead {
+                self.apply_damage(damage.amount, damage.message)?;
+            }
+        }
         self.autosave_player();
         let elapsed = self.vitals_at.elapsed();
         self.vitals_at = Instant::now();

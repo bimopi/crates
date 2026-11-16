@@ -3,10 +3,11 @@ use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::domain::{ItemStack, PlayerSnapshot};
-use crate::ports::PlayerRegistry;
+use crate::ports::{PlayerDamage, PlayerRegistry};
 
 pub struct InMemoryPlayers {
     players: Mutex<HashMap<i32, PlayerSnapshot>>,
+    pending_damage: Mutex<HashMap<i32, Vec<PlayerDamage>>>,
     next_entity_id: AtomicI32,
 }
 
@@ -14,6 +15,7 @@ impl Default for InMemoryPlayers {
     fn default() -> Self {
         Self {
             players: Mutex::new(HashMap::new()),
+            pending_damage: Mutex::new(HashMap::new()),
             next_entity_id: AtomicI32::new(2),
         }
     }
@@ -79,6 +81,29 @@ impl PlayerRegistry for InMemoryPlayers {
         }
     }
 
+    fn enqueue_damage(&self, entity_id: i32, damage: PlayerDamage) {
+        let players = self
+            .players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if players.contains_key(&entity_id) {
+            self.pending_damage
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(entity_id)
+                .or_default()
+                .push(damage);
+        }
+    }
+
+    fn take_damage(&self, entity_id: i32) -> Vec<PlayerDamage> {
+        self.pending_damage
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&entity_id)
+            .unwrap_or_default()
+    }
+
     fn snapshot(&self) -> Vec<PlayerSnapshot> {
         self.players
             .lock()
@@ -89,9 +114,17 @@ impl PlayerRegistry for InMemoryPlayers {
     }
 
     fn remove(&self, entity_id: i32) -> Option<PlayerSnapshot> {
-        self.players
+        let removed = self
+            .players
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&entity_id)
+            .remove(&entity_id);
+        if removed.is_some() {
+            self.pending_damage
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&entity_id);
+        }
+        removed
     }
 }
