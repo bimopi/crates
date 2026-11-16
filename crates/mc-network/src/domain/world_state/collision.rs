@@ -1,4 +1,49 @@
 impl WorldState {
+    /// Fracción de una caja de jugador visible desde el centro de la explosión,
+    /// muestreada en una rejilla de 3×3×3 rayos.
+    pub fn explosion_exposure(&self, origin: (f64, f64, f64), feet: (f64, f64, f64)) -> f64 {
+        const HORIZONTAL: [f64; 3] = [-0.9, 0.0, 0.9];
+        const VERTICAL: [f64; 3] = [0.1, 0.5, 0.9];
+        let mut visible = 0;
+        let mut total = 0;
+        for x in HORIZONTAL {
+            for y in VERTICAL {
+                for z in HORIZONTAL {
+                    total += 1;
+                    let target = (
+                        feet.0 + x * PLAYER_HALF_WIDTH,
+                        feet.1 + y * PLAYER_HEIGHT,
+                        feet.2 + z * PLAYER_HALF_WIDTH,
+                    );
+                    if self.explosion_ray_clear(origin, target) {
+                        visible += 1;
+                    }
+                }
+            }
+        }
+        f64::from(visible) / f64::from(total)
+    }
+
+    fn explosion_ray_clear(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
+        let dx = to.0 - from.0;
+        let dy = to.1 - from.1;
+        let dz = to.2 - from.2;
+        let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+        let steps = (distance / 0.2).ceil().max(1.0) as i32;
+        for step in 1..steps {
+            let fraction = f64::from(step) / f64::from(steps);
+            let position = BlockCoord::new(
+                (from.0 + dx * fraction).floor() as i32,
+                (from.1 + dy * fraction).floor() as i32,
+                (from.2 + dz * fraction).floor() as i32,
+            );
+            if self.blocks_movement(position) {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn blocks_body(&self, x: f64, y: f64, z: f64) -> bool {
         self.body_hits(x, y, z, |position| self.blocks_movement(position))
     }
@@ -111,5 +156,25 @@ impl WorldState {
             }
         }
         false
+    }
+}
+
+#[cfg(test)]
+mod explosion_exposure_tests {
+    use super::*;
+
+    #[test]
+    fn a_solid_wall_blocks_explosion_exposure() {
+        let mut world = WorldState::flat();
+        let origin = (0.5, 64.5, 0.5);
+        let player = (4.5, 64.0, 0.5);
+        assert_eq!(world.explosion_exposure(origin, player), 1.0);
+
+        for x in 2..=3 {
+            for y in 64..=65 {
+                world.set_block_state(BlockCoord::new(x, y, 0), BLOCK_STATE_STONE);
+            }
+        }
+        assert_eq!(world.explosion_exposure(origin, player), 0.0);
     }
 }
