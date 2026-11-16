@@ -8,7 +8,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 La prioridad de plataforma es la compatibilidad nativa: el administrador elige la versión base en `server.properties`; Crate traducirá clientes Java 1.21 o posteriores y clientes Bedrock sin que el jugador instale plugins. Hoy solo está compilado el perfil 26.3. El handshake deja entrar al protocolo 777 nativo y rechaza explícitamente los protocolos anteriores: todavía no hay traducción entre versiones.
 
-La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Pendiente: objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
+La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Los bloques destruidos ya sueltan el botín de su tabla de vanilla, también en las explosiones (ver [CONTINUAR.md](CONTINUAR.md)). Pendiente: lámparas y el resto de la redstone.
 
 Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de las TNT encendidas por una explosión es aleatorio (10–30 tics); aquí depende del id (10–29 tics). Por revisar también: el orden exacto en que se encienden y explotan las de la cadena.
 
@@ -38,6 +38,8 @@ Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de 
 - Terreno conectado al juego: cada chunk cargado se genera con el port de vanilla 26.3 y se cachea (bloques y biomas reales); encima mandan las ediciones del jugador. El spawn y `/spawn` usan la superficie real. Pendiente del generador: acuíferos, menas, pizarra profunda y decoración (árboles, pasto); las cuevas que salen del árbol de densidad sí están. La generación por bloque es lenta (~3 s por chunk en esta zona), así que una entrada de 441 chunks tarda unos 21 minutos la primera vez.
 - Criaturas pasivas: vacas, cerdos, ovejas y gallinas que aparecen en la llanura, deambulan por la hierba y desaparecen lejos de los jugadores. No se guardan; se regeneran al reiniciar. Sin combate ni tablas de botín.
 - Otros jugadores: movimiento relativo, giro de la cabeza y objeto en la mano. La piel es la de Steve o Alex.
+- Tablas de botín de vanilla (`mc-loot`): las 1450 tablas del data pack cargan; al romper un bloque en supervivencia o con TNT sale lo que dice su tabla (adoquín de la piedra, diamante de la mena, pedernal de la grava, retoños y manzanas de las hojas, semillas del trigo, losa doble...). Las explosiones juntan el botín en pilas de hasta 16. Falta que los objetos tengan encantamientos para que el toque de seda y la fortuna se activen.
+- Registro de objetos de 26.3 (`mc-registry`): id de protocolo ↔ nombre, generado de `Items.java` con `tools/gen_item_registry.py`.
 - Chat de sistema, keepalive y estos comandos: `/help`, `/spawn`, `/list`, `/say`, `/me`, `/tp`, `/gamemode`, `/weather`, `/difficulty`, `/time`, `/block`.
 
 ## Cómo está partido el código
@@ -79,7 +81,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 - Experiencia y niveles.
 - Pociones y efectos.
 - Criaturas pasivas, hostiles y neutrales, con ia, spawn y desaparición.
-- Tablas de botín en vez de “un objeto por bloque”.
+- Tablas de botín: hechas para bloques. Falta el botín de criaturas (`killed_by_player`, `enchanted_count_increase`).
 - Proyectiles: flecha, bola de nieve, perla, poción.
 - Sonido y partículas de golpear, romper, colocar y herir.
 
@@ -223,7 +225,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 - Arrastrar pilas con el clic mantenido (clic rápido). Hoy el clic simple, el botón derecho, el mayús-clic, la tecla numérica y tirar ya funcionan, y recoger usa las 36 casillas.
 - Beber pociones y cargar un arco o una ballesta.
 - Durabilidad de las herramientas. La dureza y la velocidad de minado ya son reales; falta gastar la herramienta.
-- Botín correcto, toque de seda y fortuna.
+- Toque de seda y fortuna: las tablas ya los entienden; faltan los encantamientos en el objeto.
 - Orientación al colocar.
 - Ahogamiento, fuego, lava, asfixia, veneno y ataque.
 - Armadura y protección.
@@ -272,7 +274,7 @@ Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. 
 - Comercio.
 - Componentes de objeto: nombre, encantamientos, daño, comida, bloque que coloca y datos de bloque.
 - Funciones y datapacks de usuario, más allá de leer el data pack de vanilla para registros y tags.
-- Tablas de botín del data pack.
+- Tablas de botín de entidades y cofres (las de bloques ya están).
 
 ### Comandos que no existen
 

@@ -33,8 +33,8 @@ use crate::domain::{
 };
 use crate::ports::transport::Received;
 use crate::ports::{
-    Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver, StatusSource,
-    StoredPlayer, StoredPosition, Transport,
+    BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver,
+    StatusSource, StoredPlayer, StoredPosition, Transport,
 };
 
 use super::codec::packet::Decoded;
@@ -108,6 +108,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     broadcaster: &'a B,
     entities: &'a D,
     player_store: &'a S,
+    /// Qué suelta un bloque al romperse (tablas de botín). Sin él, cada bloque suelta su objeto.
+    block_drops: Option<&'a dyn BlockDrops>,
     /// Dónde está el data pack del juego y con qué semilla se genera el terreno.
     data_root: PathBuf,
     seed: i64,
@@ -194,6 +196,7 @@ where
             broadcaster,
             entities,
             player_store,
+            block_drops: None,
             data_root,
             seed,
             generators: Vec::new(),
@@ -236,6 +239,12 @@ where
             using_item: None,
             compression: false,
         }
+    }
+
+    /// Usa estas tablas de botín al romper bloques en supervivencia.
+    pub fn with_block_drops(mut self, block_drops: &'a dyn BlockDrops) -> Self {
+        self.block_drops = Some(block_drops);
+        self
     }
 
     pub fn run(&mut self) -> Result<(), SessionError> {

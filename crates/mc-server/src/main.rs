@@ -19,6 +19,7 @@ use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{Players, ServerStatus, Version};
 
+mod loot_drops;
 mod server_properties;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
@@ -98,6 +99,25 @@ fn main() -> std::io::Result<()> {
         std::env::var("MC_WORLD_FILE").unwrap_or_else(|_| "world-overrides.txt".to_owned()),
     );
     let catalog = load_catalog(&data_root)?;
+    // Botín de bloques de vanilla. Si el data pack no lo trae, cada bloque suelta su objeto.
+    let block_drops = match loot_drops::LootBlockDrops::load(&data_root) {
+        Ok((drops, summary)) => {
+            println!(
+                "tablas de botín: {} ({} estados de bloque)",
+                summary.tables, summary.block_states
+            );
+            for error in &summary.errors {
+                eprintln!("tabla de botín ignorada: {error}");
+            }
+            Some(drops)
+        }
+        Err(error) => {
+            eprintln!("sin tablas de botín ({error}); cada bloque suelta su propio objeto");
+            None
+        }
+    };
+    let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
+        block_drops.as_ref().map(|drops| drops as _);
     let world = Mutex::new(world_file::load(&world_path)?);
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
@@ -149,7 +169,7 @@ fn main() -> std::io::Result<()> {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .step_drops(Instant::now());
                 world_tick::publish_drop_events(chat, &encoder, &events);
-                world_tick::step_primed(world, players, chat, &encoder);
+                world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
                 world_tick::tick_falling(world, players, chat, &encoder);
                 world_tick::tick_fluids(world, chat, &encoder);
                 world_tick::tick_clock(world, chat, &encoder);
@@ -210,6 +230,9 @@ fn main() -> std::io::Result<()> {
                             data_root.clone(),
                             WORLD_SEED,
                         );
+                        if let Some(drops) = block_drops {
+                            session = session.with_block_drops(drops);
+                        }
                         if let Err(error) = session.run() {
                             eprintln!("conexión {peer:?} terminada con error: {error:?}");
                         }

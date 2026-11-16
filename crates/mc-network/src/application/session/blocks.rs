@@ -368,12 +368,41 @@ where
             return self.resend_block(position);
         }
         if self.change_block(position, BLOCK_STATE_AIR)? && !self.creative {
-            if let Some(item_id) = survival::dropped_item(state, held_item) {
-                self.spawn_drop(position, ItemStack::one(item_id))?;
+            // Como `ServerPlayerGameMode.destroyBlock`: sin la herramienta correcta no
+            // hay botín ni cansancio; con ella decide la tabla de botín del bloque.
+            if survival::can_harvest(state, held_item) {
+                for stack in self.harvest_drops(position, state, held_item) {
+                    self.spawn_drop(position, stack)?;
+                }
                 self.note_exhaustion(0.005)?;
             }
         }
         Ok(())
+    }
+
+    /// Lo que suelta el bloque roto a mano: la tabla de botín si hay, si no el propio objeto.
+    fn harvest_drops(
+        &self,
+        position: BlockCoord,
+        state: i32,
+        held_item: Option<i32>,
+    ) -> Vec<ItemStack> {
+        let from_table = self.block_drops.and_then(|tables| {
+            let neighbour = |dx: i32, dy: i32, dz: i32| self.block_state(position.offset((dx, dy, dz)));
+            tables.drops(&BlockBreak {
+                state,
+                held_item,
+                explosion_radius: None,
+                by_entity: true,
+                neighbour: &neighbour,
+            })
+        });
+        from_table.unwrap_or_else(|| {
+            survival::dropped_item(state, held_item)
+                .map(ItemStack::one)
+                .into_iter()
+                .collect()
+        })
     }
 
     fn resend_block(&mut self, position: BlockCoord) -> Result<(), SessionError> {

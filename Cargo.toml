@@ -7,6 +7,7 @@ members = [
     "crates/mc-commands",
     "crates/mc-registry",
     "crates/mc-progress",
+    "crates/mc-loot",
     "crates/mc-server",
 ]
 
