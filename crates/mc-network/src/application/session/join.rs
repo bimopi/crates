@@ -101,6 +101,10 @@ where
     }
 
     fn leave(&mut self) {
+        if !self.generators.is_empty() {
+            let generators = std::mem::take(&mut self.generators);
+            return_generators(&self.data_root, self.seed, generators);
+        }
         if let Some(id) = self.subscription.take() {
             self.broadcaster.unregister(id);
         }

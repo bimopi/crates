@@ -55,6 +55,8 @@ pub enum ServerboundPacket {
         hand: i32,
         yaw: f32,
         pitch: f32,
+        /// Número de predicción del cliente: hay que confirmarlo con `BlockChangedAck`.
+        sequence: i32,
     },
     Chat {
         message: String,

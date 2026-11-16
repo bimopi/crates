@@ -10,9 +10,15 @@ pub const LIGHT_SECTIONS: usize = 26;
 /// Bytes de una sección de luz: 16×16×16 celdas empaquetadas a nibble.
 const SECTION_BYTES: usize = 2048;
 
-/// Rejilla con relleno: x y z de -1 a 16, para que la luz entre desde los chunks vecinos.
-const GRID_MIN: i32 = -1;
-const GRID_MAX: i32 = 16;
+/// Bloques de los chunks vecinos que entran en el cálculo de cada chunk. La luz viaja
+/// 15 bloques como mucho; con 8 la que llega desde más lejos ya vale 7 o menos, y el
+/// coste es ~3 veces el de 1 bloque en vez de ~6,5 veces el de 15. Con 1 (antes) una
+/// antorcha o el cielo abierto a 2 bloques del borde no iluminaban el chunk de al lado
+/// y se veían costuras de luz.
+pub const LIGHT_PAD: i32 = 8;
+/// Rejilla con relleno: x y z de `-LIGHT_PAD` a `15 + LIGHT_PAD`.
+const GRID_MIN: i32 = -LIGHT_PAD;
+const GRID_MAX: i32 = 15 + LIGHT_PAD;
 const GRID_WIDTH: usize = (GRID_MAX - GRID_MIN + 1) as usize;
 /// La rejilla cubre las 26 secciones de luz, de `MIN_Y - 16` a `MIN_Y + WORLD_HEIGHT + 16 - 1`.
 const GRID_MIN_Y: i32 = MIN_Y - 16;
@@ -124,17 +130,40 @@ pub fn shaded_columns(
     }
 }
 
+/// Altura de la columna que pide `compute_columns`: de `MIN_Y - 16` a la cima + 16.
+pub const COLUMN_HEIGHT: usize = GRID_HEIGHT;
+/// `y` de la primera celda de la columna.
+pub const COLUMN_MIN_Y: i32 = GRID_MIN_Y;
+
 /// Calcula la luz de cielo y de bloque de un chunk. `state_at` devuelve el
 /// estado de cualquier bloque, incluidos los vecinos fuera del chunk.
 pub fn compute(chunk_x: i32, chunk_z: i32, state_at: impl Fn(BlockCoord) -> i32) -> ChunkLight {
+    compute_columns(|x, z, column| {
+        for (offset, cell) in column.iter_mut().enumerate() {
+            let y = GRID_MIN_Y + offset as i32;
+            *cell = state_at(BlockCoord::new(chunk_x * 16 + x, y, chunk_z * 16 + z));
+        }
+    })
+}
+
+/// Como `compute`, pero pidiendo los bloques por columnas: `fill(x, z, columna)` con
+/// x y z relativas al chunk (de `-LIGHT_PAD` a `15 + LIGHT_PAD`) rellena los estados
+/// de `COLUMN_MIN_Y` hacia arriba. Así el mundo copia una columna de su array en vez
+/// de buscar celda a celda en dos `HashMap` (cientos de miles de búsquedas por chunk).
+///
+/// Es la luz completa de vanilla: el cielo baja por las columnas y luego se propaga
+/// en las seis direcciones, así que bajo un árbol, un saliente o la boca de una cueva
+/// llega luz de lado en vez de quedar a 0 (negro).
+pub fn compute_columns(fill: impl Fn(i32, i32, &mut [i32])) -> ChunkLight {
     let mut damp = vec![0u8; GRID_CELLS];
     let mut emit = vec![0u8; GRID_CELLS];
+    let mut column = vec![0i32; GRID_HEIGHT];
     for x in GRID_MIN..=GRID_MAX {
         for z in GRID_MIN..=GRID_MAX {
-            for y in GRID_MIN_Y..=GRID_MAX_Y {
-                let state = state_at(BlockCoord::new(chunk_x * 16 + x, y, chunk_z * 16 + z));
-                let (emission, dampening) = state_light(state);
-                let index = grid_index(x, y, z);
+            fill(x, z, &mut column);
+            for (offset, state) in column.iter().enumerate() {
+                let (emission, dampening) = state_light(*state);
+                let index = grid_index(x, GRID_MIN_Y + offset as i32, z);
                 damp[index] = dampening;
                 emit[index] = emission;
             }
@@ -388,9 +417,10 @@ mod tests {
 
     #[test]
     fn a_roof_shadows_the_inside() {
+        // El techo cubre toda la rejilla, vecinos incluidos: no entra luz de lado.
         let mut map = HashMap::new();
-        for x in -1..=16 {
-            for z in -1..=16 {
+        for x in -LIGHT_PAD..=15 + LIGHT_PAD {
+            for z in -LIGHT_PAD..=15 + LIGHT_PAD {
                 map.insert(BlockCoord::new(x, 70, z), STONE);
             }
         }
@@ -398,6 +428,30 @@ mod tests {
         assert_eq!(sky_at(&light, 8, 65, 8), 0);
         assert_eq!(sky_at(&light, 8, 69, 8), 0);
         assert_eq!(sky_at(&light, 8, 71, 8), 15);
+    }
+
+    #[test]
+    fn light_reaches_under_a_small_overhang_from_the_side() {
+        // Un tejado de 5×5: debajo ya no es negro, la luz entra por los lados como en
+        // vanilla (antes la luz del cielo solo bajaba en vertical y quedaba a 0).
+        let mut map = HashMap::new();
+        for x in 6..=10 {
+            for z in 6..=10 {
+                map.insert(BlockCoord::new(x, 70, z), STONE);
+            }
+        }
+        let light = light_of(&map);
+        assert!(sky_at(&light, 8, 69, 8) >= 12, "bajo el centro del tejado");
+        assert_eq!(sky_at(&light, 8, 71, 8), 15);
+    }
+
+    #[test]
+    fn a_torch_in_the_next_chunk_lights_across_the_border() {
+        // Antorcha a 3 bloques del borde, en el chunk vecino: su luz cruza.
+        let mut map = HashMap::new();
+        map.insert(BlockCoord::new(-3, 64, 8), GLOWSTONE);
+        let light = light_of(&map);
+        assert_eq!(block_at(&light, 0, 64, 8), 12);
     }
 
     #[test]

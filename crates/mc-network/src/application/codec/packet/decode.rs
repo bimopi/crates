@@ -103,10 +103,15 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         },
         (ProtocolState::Play, 0x43) => {
             let hand = reader.read_varint()?;
-            let _sequence = reader.read_varint()?;
+            let sequence = reader.read_varint()?;
             let yaw = reader.read_f32()?;
             let pitch = reader.read_f32()?;
-            ServerboundPacket::UseItem { hand, yaw, pitch }
+            ServerboundPacket::UseItem {
+                hand,
+                yaw,
+                pitch,
+                sequence,
+            }
         }
         (ProtocolState::Play, 0x09) => ServerboundPacket::Chat {
             message: reader.read_string(MAX_CHAT_LENGTH)?,

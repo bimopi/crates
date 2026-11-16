@@ -4,6 +4,20 @@ const CHUNK_BATCH: usize = 64;
 /// Núcleos que como mucho se usan para generar un lote de chunks.
 const MAX_CHUNK_WORKERS: usize = 8;
 
+/// Generadores que dejan las conexiones al salir, por datos y semilla. Crear uno lee el
+/// data pack entero (~0,25 s); antes cada entrada creaba 8 y los tiraba al salir, así
+/// que cada conexión pagaba unos 2 s antes de su primer chunk.
+static GENERATOR_POOL: std::sync::Mutex<Vec<(PathBuf, i64, VanillaChunkGen)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// Devuelve los generadores al grupo para la siguiente conexión.
+pub(crate) fn return_generators(data_root: &std::path::Path, seed: i64, generators: Vec<VanillaChunkGen>) {
+    let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
+    for generator in generators {
+        pool.push((data_root.to_path_buf(), seed, generator));
+    }
+}
+
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
     T: Transport,
@@ -47,7 +61,18 @@ where
                 .map(|count| count.get())
                 .unwrap_or(1)
                 .min(MAX_CHUNK_WORKERS);
-            for _ in 0..workers {
+            {
+                let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut index = 0;
+                while index < pool.len() && self.generators.len() < workers {
+                    if pool[index].0 == self.data_root && pool[index].1 == self.seed {
+                        self.generators.push(pool.swap_remove(index).2);
+                    } else {
+                        index += 1;
+                    }
+                }
+            }
+            while self.generators.len() < workers {
                 let generator = VanillaChunkGen::new(&self.data_root, self.seed)
                     .map_err(SessionError::Worldgen)?;
                 self.generators.push(generator);
@@ -115,6 +140,11 @@ where
         Ok(f64::from(world.column_at(0, 0).sky_top + 1))
     }
 
+    /// Recentra la ventana de chunks. Solo manda ya el primer lote (lo que pisa el
+    /// jugador y lo más cercano); el resto queda en `pending_chunks` y sale de lote en
+    /// lote en cada vuelta del bucle (`stream_chunks`). Antes se generaban los 441 de
+    /// golpe (~10 s) sin leer paquetes del cliente: el jugador se movía, nadie le
+    /// contestaba y luego el servidor lo devolvía atrás una y otra vez.
     fn ensure_chunks(&mut self, x: f64, z: f64) -> Result<(), SessionError> {
         let center = (chunk_coord(x), chunk_coord(z));
         if self.chunk_center == Some(center) {
@@ -122,10 +152,15 @@ where
         }
         let desired = chunks_around(center.0, center.1, self.view_distance);
         let desired_set: HashSet<(i32, i32)> = desired.iter().copied().collect();
-        let mut entered: Vec<(i32, i32)> = desired
+        let mut pending: Vec<(i32, i32)> = desired
             .into_iter()
             .filter(|chunk| !self.loaded_chunks.contains(chunk))
             .collect();
+        // Se manda antes el chunk que pisa el jugador; el resto, de dentro afuera.
+        pending.sort_by_key(|&(chunk_x, chunk_z)| {
+            (chunk_x - center.0).abs().max((chunk_z - center.1).abs())
+        });
+        self.pending_chunks = pending;
         let left: Vec<(i32, i32)> = self
             .loaded_chunks
             .iter()
@@ -137,50 +172,6 @@ where
             x: center.0,
             z: center.1,
         })?;
-        if !entered.is_empty() {
-            // Se manda antes el chunk que pisa el jugador; el resto, de dentro afuera.
-            entered.sort_by_key(|&(chunk_x, chunk_z)| {
-                (chunk_x - center.0).abs().max((chunk_z - center.1).abs())
-            });
-            let batch_size = entered.len() as i32;
-            self.send(&ClientboundPacket::ChunkBatchStart)?;
-            // Por lotes: se genera y se manda cada tanda. El mundo no se queda bloqueado
-            // durante toda la entrada y el cliente recibe chunks sin cortar.
-            for batch in entered.chunks(CHUNK_BATCH) {
-                self.generate_chunks(batch)?;
-                // La luz de un chunk editado mira a sus ocho vecinos: se generan también.
-                let ring: Vec<(i32, i32)> = {
-                    let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                    batch
-                        .iter()
-                        .filter(|&&(chunk_x, chunk_z)| world.chunk_needs_light(chunk_x, chunk_z))
-                        .flat_map(|&(chunk_x, chunk_z)| {
-                            (-1..=1).flat_map(move |dx| {
-                                (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz))
-                            })
-                        })
-                        .collect()
-                };
-                self.generate_chunks(&ring)?;
-                let payloads = {
-                    let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                    world.prefill_light(batch);
-                    world.chunk_payloads(batch)
-                };
-                for (&(chunk_x, chunk_z), payload) in batch.iter().zip(payloads) {
-                    let biomes = self.biome_ids(&payload.biomes)?;
-                    self.send(&ClientboundPacket::LevelChunkWithLight {
-                        x: chunk_x,
-                        z: chunk_z,
-                        biomes,
-                        block_states: payload.block_states,
-                        light: payload.light,
-                    })?;
-                    self.loaded_chunks.insert((chunk_x, chunk_z));
-                }
-            }
-            self.send(&ClientboundPacket::ChunkBatchFinished { batch_size })?;
-        }
         for (chunk_x, chunk_z) in left {
             self.send(&ClientboundPacket::ForgetLevelChunk {
                 x: chunk_x,
@@ -189,7 +180,46 @@ where
             self.loaded_chunks.remove(&(chunk_x, chunk_z));
         }
         self.chunk_center = Some(center);
-        Ok(())
+        self.stream_chunks()
+    }
+
+    /// Manda el siguiente lote de chunks pendientes, si hay. Se llama en cada vuelta
+    /// del bucle de la sesión, entre paquetes del cliente.
+    fn stream_chunks(&mut self) -> Result<(), SessionError> {
+        if self.pending_chunks.is_empty() {
+            return Ok(());
+        }
+        let take = self.pending_chunks.len().min(CHUNK_BATCH);
+        let batch: Vec<(i32, i32)> = self.pending_chunks.drain(..take).collect();
+        self.send(&ClientboundPacket::ChunkBatchStart)?;
+        // La luz de cada chunk mira `LIGHT_PAD` bloques de sus ocho vecinos: se generan
+        // junto con el lote (los mismos generadores, en paralelo) para que salga exacta.
+        let with_ring: Vec<(i32, i32)> = batch
+            .iter()
+            .flat_map(|&(chunk_x, chunk_z)| {
+                (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz)))
+            })
+            .collect();
+        self.generate_chunks(&with_ring)?;
+        let payloads = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.prefill_light(&batch);
+            world.chunk_payloads(&batch)
+        };
+        for (&(chunk_x, chunk_z), payload) in batch.iter().zip(payloads) {
+            let biomes = self.biome_ids(&payload.biomes)?;
+            self.send(&ClientboundPacket::LevelChunkWithLight {
+                x: chunk_x,
+                z: chunk_z,
+                biomes,
+                block_states: payload.block_states,
+                light: payload.light,
+            })?;
+            self.loaded_chunks.insert((chunk_x, chunk_z));
+        }
+        self.send(&ClientboundPacket::ChunkBatchFinished {
+            batch_size: batch.len() as i32,
+        })
     }
 
     /// Id de registro de cada bioma de las 16 celdas de 4×4 de un chunk.

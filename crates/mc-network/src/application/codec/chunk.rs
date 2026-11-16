@@ -97,15 +97,37 @@ fn write_palette(
             return Ok(());
         }
     }
-    // Paleta en orden de aparición, con su índice en un mapa: buscarlo celda a celda
-    // en la lista costaba 4096 × tamaño de paleta por sección.
+    // Paleta en orden de aparición y el índice de cada celda, de una sola pasada. Las
+    // celdas vecinas suelen repetir estado (se mira primero el último), y casi todas
+    // las paletas son pequeñas: búsqueda lineal, que es más rápida que un `HashMap`.
+    // Solo una paleta grande pasa a un mapa.
     let mut palette: Vec<i32> = Vec::new();
-    let mut index_of: std::collections::HashMap<i32, u64> = std::collections::HashMap::new();
-    for state in cells {
-        index_of.entry(*state).or_insert_with(|| {
-            palette.push(*state);
-            (palette.len() - 1) as u64
-        });
+    let mut indices: Vec<u64> = Vec::with_capacity(cells.len());
+    let mut map: Option<std::collections::HashMap<i32, u64>> = None;
+    let mut last: Option<(i32, u64)> = None;
+    for &state in cells {
+        let index = match last {
+            Some((seen, index)) if seen == state => index,
+            _ => {
+                let found = match &map {
+                    Some(map) => map.get(&state).copied(),
+                    None => palette.iter().position(|&s| s == state).map(|i| i as u64),
+                };
+                let index = found.unwrap_or_else(|| {
+                    palette.push(state);
+                    let index = (palette.len() - 1) as u64;
+                    if let Some(map) = map.as_mut() {
+                        map.insert(state, index);
+                    } else if palette.len() > 32 {
+                        map = Some(palette.iter().enumerate().map(|(i, s)| (*s, i as u64)).collect());
+                    }
+                    index
+                });
+                last = Some((state, index));
+                index
+            }
+        };
+        indices.push(index);
     }
 
     let mut bits = min_bits;
@@ -126,7 +148,7 @@ fn write_palette(
     for state in &palette {
         varint::write(out, *state);
     }
-    write_packed(out, cells.iter().map(|state| index_of[state]), cells.len(), bits);
+    write_packed(out, indices.into_iter(), cells.len(), bits);
     Ok(())
 }
 

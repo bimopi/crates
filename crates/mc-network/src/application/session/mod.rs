@@ -146,6 +146,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     chat_rx: Option<Receiver<Vec<u8>>>,
     subscription: Option<u64>,
     loaded_chunks: HashSet<(i32, i32)>,
+    /// Chunks de la ventana que aún no se han mandado, de dentro afuera.
+    pending_chunks: Vec<(i32, i32)>,
     chunk_center: Option<(i32, i32)>,
     sent_x: f64,
     sent_y: f64,
@@ -231,6 +233,7 @@ where
             chat_rx: None,
             subscription: None,
             loaded_chunks: HashSet::new(),
+            pending_chunks: Vec::new(),
             chunk_center: None,
             sent_x: 0.0,
             sent_y: 0.0,
@@ -276,6 +279,7 @@ where
                     self.tick_eating()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
+                    self.stream_chunks()?;
                 }
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
@@ -295,6 +299,7 @@ where
                     self.tick_eating()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
+                    self.stream_chunks()?;
                 }
             }
         }
@@ -508,8 +513,18 @@ where
                 }
                 Ok(true)
             }
-            ServerboundPacket::UseItem { hand, yaw, pitch } => {
+            ServerboundPacket::UseItem {
+                hand,
+                yaw,
+                pitch,
+                sequence,
+            } => {
                 self.use_item(hand, yaw, pitch)?;
+                // El cliente predijo el uso (un cubo recoge o vierte en su copia del
+                // mundo) y espera esta confirmación para cambiar su predicción por lo
+                // que diga el servidor. Sin ella se quedaba con bloques fantasma: lava
+                // u obsidiana donde no estaban, que luego "saltaban" de sitio.
+                self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
             ServerboundPacket::ClientCommand { action } => {

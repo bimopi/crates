@@ -296,7 +296,12 @@ where
         else {
             return self.resync_held();
         };
-        if self.block_state(target) != BLOCK_STATE_AIR {
+        // Como `BucketItem.emptyContents`: el fluido va al aire o sustituye a otro
+        // fluido (la lava vertida en el agua ocupa esa casilla y se vuelve obsidiana).
+        // Antes solo se aceptaba aire: el cliente ya había dibujado la lava en el agua
+        // y se quedaba con un bloque fantasma.
+        let current = self.block_state(target);
+        if current != BLOCK_STATE_AIR && !fluid::is_fluid(current) {
             return self.resync_held();
         }
         if self.change_block(target, source)? {

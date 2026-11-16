@@ -53,16 +53,28 @@ const UNRESOLVED_TAG_REGISTRIES: &[&str] = &[
 
 const MAX_REFERENCE_DEPTH: usize = 32;
 
+/// Cuántas carpetas hacia arriba se mira desde el directorio de trabajo y desde el
+/// ejecutable (`target/debug/mc-server` está dos por debajo del proyecto).
+const SEARCH_DEPTH: usize = 5;
+
 /// La carpeta `data/minecraft` del juego. No se apunta a ninguna instalación concreta:
-/// se toma de `MC_DATA_DIR`, de la carpeta versionada junto al proyecto, de
-/// `original/src/data/minecraft` en este repo o de `data/minecraft`.
+/// se toma de `MC_DATA_DIR` o se busca junto al proyecto (ver `game_data_dir_for`).
 /// Devuelve `None` si no hay datos (el llamante decide qué hacer).
 pub fn game_data_dir() -> Option<std::path::PathBuf> {
     game_data_dir_for(GAME_VERSION_NAME)
 }
 
-/// Datos del juego para el perfil elegido. `MC_DATA_DIR` sigue teniendo prioridad
-/// como ruta explícita; si falta, busca la carpeta de versión junto al proyecto.
+/// Datos del juego para el perfil elegido, resueltos en tiempo de ejecución en el
+/// equipo de quien lo arranca (Windows, macOS o Linux), nunca con una ruta fija.
+///
+/// 1. `MC_DATA_DIR`, si apunta a una carpeta.
+/// 2. Si no, se busca desde el directorio de trabajo y desde la carpeta del
+///    ejecutable, subiendo hasta `SEARCH_DEPTH` niveles, en este orden:
+///    `server/minecraft-<versión>/data/minecraft`, `original/src/data/minecraft`
+///    (la copia del repo, solo para la versión que se porta) y `data/minecraft`.
+///
+/// Antes se usaba `env!("CARGO_MANIFEST_DIR")`, que se fija al compilar: un binario
+/// copiado a otro equipo o usuario buscaba los datos en la ruta de quien lo compiló.
 pub fn game_data_dir_for(version: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MC_DATA_DIR") {
         let path = PathBuf::from(dir);
@@ -70,22 +82,56 @@ pub fn game_data_dir_for(version: &str) -> Option<PathBuf> {
             return Some(path);
         }
     }
-    let adjacent = PathBuf::from("../server")
-        .join(format!("minecraft-{version}"))
-        .join("data/minecraft");
-    if adjacent.is_dir() {
-        return Some(adjacent);
+    let mut roots: Vec<PathBuf> = Vec::new();
+    if let Ok(cwd) = std::env::current_dir() {
+        roots.push(cwd);
     }
-    // La copia que vive en el repo es la de la versión que se está portando.
+    if let Some(exe_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    {
+        roots.push(exe_dir);
+    }
+    find_data_dir(&roots, version)
+}
+
+/// Rutas relativas donde puede estar `data/minecraft`, construidas con `join` para
+/// que cada sistema use su separador.
+fn data_dir_candidates(version: &str) -> Vec<PathBuf> {
+    let mut candidates = vec![PathBuf::from("server")
+        .join(format!("minecraft-{version}"))
+        .join("data")
+        .join("minecraft")];
     if version == GAME_VERSION_NAME {
-        let vendored = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../original/src/data/minecraft");
-        if vendored.is_dir() {
-            return Some(vendored);
+        candidates.push(
+            PathBuf::from("original")
+                .join("src")
+                .join("data")
+                .join("minecraft"),
+        );
+    }
+    candidates.push(PathBuf::from("data").join("minecraft"));
+    candidates
+}
+
+/// Primera carpeta de datos que exista bajo `roots` o sus padres.
+fn find_data_dir(roots: &[PathBuf], version: &str) -> Option<PathBuf> {
+    let candidates = data_dir_candidates(version);
+    let mut seen = std::collections::HashSet::new();
+    for root in roots {
+        for base in root.ancestors().take(SEARCH_DEPTH + 1) {
+            if !seen.insert(base.to_path_buf()) {
+                continue;
+            }
+            for candidate in &candidates {
+                let path = base.join(candidate);
+                if path.is_dir() {
+                    return Some(path);
+                }
+            }
         }
     }
-    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/minecraft");
-    local.is_dir().then_some(local)
+    None
 }
 
 pub fn load_catalog(data_root: &Path) -> io::Result<RegistryCatalog> {
@@ -267,4 +313,49 @@ fn resolve_tag(
     ids.sort_unstable();
     ids.dedup();
     ids
+}
+
+#[cfg(test)]
+mod path_tests {
+    use super::*;
+
+    fn temp_root(name: &str) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("mc-data-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        root
+    }
+
+    #[test]
+    fn finds_the_vendored_data_from_a_nested_working_directory() {
+        let root = temp_root("nested");
+        let data = root.join("original").join("src").join("data").join("minecraft");
+        fs::create_dir_all(&data).unwrap();
+        let deep = root.join("target").join("debug");
+        fs::create_dir_all(&deep).unwrap();
+        assert_eq!(find_data_dir(&[deep], GAME_VERSION_NAME), Some(data));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn the_server_folder_wins_over_the_vendored_copy() {
+        let root = temp_root("server");
+        let server = root
+            .join("server")
+            .join(format!("minecraft-{GAME_VERSION_NAME}"))
+            .join("data")
+            .join("minecraft");
+        fs::create_dir_all(&server).unwrap();
+        fs::create_dir_all(root.join("original").join("src").join("data").join("minecraft"))
+            .unwrap();
+        assert_eq!(find_data_dir(std::slice::from_ref(&root), GAME_VERSION_NAME), Some(server));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn nothing_found_is_none() {
+        let root = temp_root("empty");
+        fs::create_dir_all(&root).unwrap();
+        assert_eq!(find_data_dir(std::slice::from_ref(&root), "0.0"), None);
+        fs::remove_dir_all(&root).ok();
+    }
 }

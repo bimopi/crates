@@ -163,6 +163,7 @@ mod tests {
                 hand: 1,
                 yaw: 0.0,
                 pitch: 0.0,
+                sequence: 7,
             })
         );
 
@@ -176,6 +177,7 @@ mod tests {
                 hand: 0,
                 yaw: 90.0,
                 pitch: -45.0,
+                sequence: 0,
             })
         );
     }

@@ -243,16 +243,30 @@ mod tests {
     }
 
     #[test]
-    fn light_only_depends_on_the_chunk_unless_the_cell_is_on_its_border() {
-        let mut inner = light_dependents(BlockCoord::new(5, 70, 9));
-        inner.sort();
-        assert_eq!(inner, vec![(0, 0)]);
-        let mut edge = light_dependents(BlockCoord::new(15, 70, 9));
+    fn a_cell_changes_the_light_of_at_most_four_chunks() {
+        // Con `LIGHT_PAD` de 8 cada celda está cerca de un borde por eje: 2 chunks por
+        // eje como mucho, 4 en total (antes siempre se rehacían y mandaban 9).
+        for x in -20..20 {
+            for z in -20..20 {
+                let chunks = light_dependents(BlockCoord::new(x, 70, z));
+                assert!((1..=4).contains(&chunks.len()));
+                assert!(chunks.contains(&(x.div_euclid(16), z.div_euclid(16))));
+            }
+        }
+        let mut edge = light_dependents(BlockCoord::new(15, 70, 3));
         edge.sort();
-        assert_eq!(edge, vec![(0, 0), (1, 0)]);
+        assert_eq!(edge, vec![(0, -1), (0, 0), (1, -1), (1, 0)]);
+        // En una esquina, a los cuatro que la comparten.
         let mut corner = light_dependents(BlockCoord::new(-16, 70, 0));
         corner.sort();
         assert_eq!(corner, vec![(-2, -1), (-2, 0), (-1, -1), (-1, 0)]);
+        // Cada chunk devuelto cubre la celda en su rejilla de luz.
+        for x in -40..40 {
+            for chunk in light_dependents(BlockCoord::new(x, 70, 8)) {
+                let low = chunk.0 * 16 - light::LIGHT_PAD;
+                assert!((low..=low + 15 + 2 * light::LIGHT_PAD).contains(&x));
+            }
+        }
     }
 
     #[test]
@@ -262,13 +276,15 @@ mod tests {
         assert!(before > 4);
         // Un chunk con ediciones lejos de todos: se conserva él y sus vecinos.
         world.set_block_state(BlockCoord::new(0, 90, 0), BLOCK_STATE_STONE);
-        let freed = world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO);
+        // Por debajo del tope no se libera nada.
+        assert_eq!(world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO, before), 0);
+        let freed = world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO, 0);
         assert!(freed > 0);
         assert!(world.has_terrain(0, 0));
         assert!(world.has_terrain(1, 1));
         assert_eq!(world.terrain_chunks(), before - freed);
         // Con un jugador cerca no se libera nada más.
-        let freed = world.evict_far_terrain(&[(0.0, 0.0)], 10, Duration::ZERO);
+        let freed = world.evict_far_terrain(&[(0.0, 0.0)], 10, Duration::ZERO, 0);
         assert_eq!(freed, 0);
     }
 

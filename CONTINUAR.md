@@ -143,3 +143,22 @@ Se revisó todo el código fusionado. Esto quedó **corregido** (con tests):
 - `server.properties` tiene `server-version` (hoy solo `26.3`), `server-port`, `max-players`, `enable-java-compatibility` y `enable-bedrock-compatibility`. El archivo se crea al primer arranque.
 - El handshake acepta solo el protocolo nativo (777). Los clientes 1.21–26.2 (767–776) reciben un mensaje claro con su versión; los desconocidos también.
 - **Aún no hay traductor de versiones ni puerta Bedrock**: los dos interruptores existen, pero activarlos impide arrancar a propósito, con un mensaje, hasta que existan los adaptadores. Es la fase 10 del ROADMAP. Encaja como adaptadores en `mc-network` (un códec por protocolo que traduzca al modelo de 26.3) y, para Bedrock, un listener UDP/RakNet aparte, con su `bedrock-port` en `server.properties`.
+
+## Ronda de correcciones: iluminación, carga, cubos y rutas
+
+| Problema reportado | Causa | Arreglo |
+|---|---|---|
+| Sombras totalmente negras en muchos bloques | Los chunks sin ediciones (casi todo el mundo) usaban un atajo que solo bajaba la luz del cielo en vertical: bajo un árbol, un saliente o la boca de una cueva quedaba 0. Tampoco alumbraban la lava ni la piedra luminosa naturales. Y el cálculo completo solo miraba 1 bloque del vecino (costuras entre chunks) | Todos los chunks usan la luz completa de vanilla (cielo y bloques, propagada en 6 direcciones) con `LIGHT_PAD = 8` bloques de los vecinos, leyendo columnas del array del terreno (`light::compute_columns`). Se guarda en caché y se rehace al generarse un vecino. 441 chunks: ~0,6 s en paralelo |
+| La carga del mundo tardaba muchísimo | (1) Desde la auditoría el terreno se liberaba al minuto de salir, así que volver a entrar regeneraba todo (~10 s). (2) Cada conexión creaba 8 generadores (~2 s) y los tiraba al salir. (3) La sesión generaba los 441 chunks de golpe sin leer paquetes: el jugador se movía y el servidor lo devolvía atrás una y otra vez (las decenas de `[teletransporte]` del registro). (4) El códec de chunks se había vuelto 3 veces más lento | (1) El terreno solo se libera por encima de 2048 chunks, los más lejanos primero, y ocupa la mitad (`u16`). (2) Grupo compartido de generadores entre conexiones. (3) Envío por lotes: el primer lote (lo que pisa el jugador) sale ya y el resto, de lote en lote, entre paquetes del cliente (`stream_chunks`). (4) Paleta con búsqueda lineal para paletas pequeñas |
+| La obsidiana "se teletransporta" al usar el cubo en el agua | (1) `UseItem` no confirmaba la secuencia: el cliente predice el cubo y, sin `BlockChangedAck`, se quedaba con bloques fantasma. (2) El rayo del servidor se muestreaba cada 0,02 bloques y podía dar con otra casilla que el cliente, o con una vecina en diagonal. (3) El cubo lleno solo vertía en aire; vanilla también vierte sobre otro fluido (lava en el agua: obsidiana ahí mismo) | (1) Se confirma cada `UseItem`. (2) Rayo exacto casilla a casilla, como `BlockGetter.clip` (`block_ray::trace`). (3) El cubo lleno vierte en aire o sobre fluido |
+| Ruta estática de los datos del juego | `env!("CARGO_MANIFEST_DIR")` se fija al compilar: en otro equipo o usuario buscaba la ruta de quien compiló | `game_data_dir_for` busca en tiempo de ejecución: `MC_DATA_DIR`, y si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba (`server/minecraft-<v>/data/minecraft`, `original/src/data/minecraft`, `data/minecraft`). Rutas con `join`: vale igual en Windows, macOS y Linux. El servidor imprime al arrancar qué carpeta usa |
+
+Medir la entrada al mundo sin cliente:
+
+```bash
+cargo run -p mc-network --example join_bench -- original/src/data/minecraft 10
+```
+
+Hoy: generadores ~2 s (solo la primera conexión), generar 441 chunks ~10 s (repartido en lotes mientras se juega), luz y cargas ~0,6 s, codificar ~0,3 s. Lo siguiente para la carga es acelerar el propio generador (la superficie y la densidad por bloque) y guardar el terreno en disco por regiones, para que reiniciar el servidor no obligue a regenerar.
+
+Notas del commit `c599bdc1`: añade `work/*` como submódulos sin `.gitmodules` (quien clone verá carpetas vacías y `git submodule` no sabrá de dónde bajarlas) y `telemetri.tl.txt`, un registro de una partida con la ruta del usuario. Conviene decidir si se quedan en el repo.

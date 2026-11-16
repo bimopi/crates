@@ -6,7 +6,8 @@ use super::vanilla_chunk::GeneratedChunk;
 #[derive(Debug)]
 pub(crate) struct ChunkTerrain {
     /// Estados de bloque en el orden del paquete: `sección·4096 + y_local·256 + z·16 + x`.
-    pub(crate) block_states: Vec<i32>,
+    /// En `u16`: los 35 723 estados de 26.3 caben, y el chunk ocupa la mitad (≈200 KB).
+    pub(crate) block_states: Vec<u16>,
     /// Nombre del bioma de cada celda de 4×4, en orden de filas de z.
     pub(crate) biomes: [String; 16],
     /// `y` del bloque no aire más alto de cada columna, índice `z·16 + x`. Es el techo
@@ -43,7 +44,7 @@ impl ChunkTerrain {
             }
         }
         Self {
-            block_states,
+            block_states: block_states.iter().map(|&state| state as u16).collect(),
             biomes: chunk.biomes,
             sky_tops,
             heights,
@@ -53,12 +54,12 @@ impl ChunkTerrain {
     /// El suelo plano de las pruebas: piedra hasta `FLOOR_TOP_Y` y aire encima.
     #[cfg(test)]
     fn flat() -> Self {
-        let mut block_states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
+        let mut block_states = vec![BLOCK_STATE_AIR as u16; SECTION_COUNT * 4096];
         for y in MIN_Y..=super::flat_world::FLOOR_TOP_Y {
             for local_z in 0..16i32 {
                 for local_x in 0..16i32 {
                     block_states[chunk_local_index(BlockCoord::new(local_x, y, local_z))] =
-                        BLOCK_STATE_STONE;
+                        BLOCK_STATE_STONE as u16;
                 }
             }
         }
@@ -75,7 +76,7 @@ impl ChunkTerrain {
         if !is_in_world(position.y) {
             return BLOCK_STATE_AIR;
         }
-        self.block_states[chunk_local_index(position)]
+        i32::from(self.block_states[chunk_local_index(position)])
     }
 
     /// La columna de una posición del chunk: altura sólida, bioma y techo de cielo.
@@ -124,6 +125,12 @@ impl WorldState {
         self.terrain
             .insert((chunk_x, chunk_z), ChunkTerrain::from_generated(generated));
         self.terrain_born.insert((chunk_x, chunk_z), Instant::now());
+        // La luz guardada de los vecinos se calculó suponiendo este chunk: se rehace.
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                self.light_cache.remove(&(chunk_x + dx, chunk_z + dz));
+            }
+        }
     }
 
     /// Chunks de terreno en memoria.
@@ -136,16 +143,25 @@ impl WorldState {
     /// memoria sin límite. El generador es determinista, así que un chunk liberado se
     /// regenera igual si alguien vuelve.
     ///
-    /// Se conserva un chunk si: está a `keep_radius` chunks o menos de algún jugador
-    /// (la distancia de vista más margen); él o un vecino tiene ediciones (el agua, la
-    /// luz y la física leen su terreno); hay una criatura encima; o se generó hace menos
-    /// de `min_age`. Devuelve cuántos se liberaron.
+    /// Solo actúa si hay más de `max_chunks` en memoria, y entonces libera los más
+    /// lejanos hasta bajar de ese tope: así volver a entrar o a una zona ya visitada no
+    /// obliga a regenerar (antes se liberaba todo al minuto de salir y la siguiente
+    /// entrada tardaba lo mismo que la primera).
+    ///
+    /// Nunca libera un chunk que esté a `keep_radius` chunks o menos de algún jugador
+    /// (la distancia de vista más margen), que tenga ediciones él o un vecino (el agua,
+    /// la luz y la física leen su terreno), que tenga una criatura encima o que se
+    /// generase hace menos de `min_age`. Devuelve cuántos se liberaron.
     pub fn evict_far_terrain(
         &mut self,
         players: &[(f64, f64)],
         keep_radius: i32,
         min_age: Duration,
+        max_chunks: usize,
     ) -> usize {
+        if self.terrain.len() <= max_chunks {
+            return 0;
+        }
         let player_chunks: Vec<(i32, i32)> = players
             .iter()
             .map(|(x, z)| (x.floor() as i32 >> 4, z.floor() as i32 >> 4))
@@ -160,7 +176,7 @@ impl WorldState {
                 (chunk.0 - player.0).abs() <= keep_radius && (chunk.1 - player.1).abs() <= keep_radius
             })
         };
-        let doomed: Vec<(i32, i32)> = self
+        let mut candidates: Vec<(i32, i32)> = self
             .terrain
             .keys()
             .copied()
@@ -174,6 +190,23 @@ impl WorldState {
                         .is_none_or(|born| born.elapsed() >= min_age)
             })
             .collect();
+        // Los más lejanos de todo jugador primero (sin jugadores, del origen).
+        let anchors = if player_chunks.is_empty() {
+            vec![(0, 0)]
+        } else {
+            player_chunks.clone()
+        };
+        let distance = |chunk: &(i32, i32)| {
+            anchors
+                .iter()
+                .map(|anchor| (chunk.0 - anchor.0).abs().max((chunk.1 - anchor.1).abs()))
+                .min()
+                .unwrap_or(0)
+        };
+        candidates.sort_by_key(|chunk| std::cmp::Reverse(distance(chunk)));
+        let excess = self.terrain.len() - max_chunks;
+        candidates.truncate(excess);
+        let doomed = candidates;
         for chunk in &doomed {
             self.terrain.remove(chunk);
             self.terrain_born.remove(chunk);
@@ -292,7 +325,7 @@ impl ChunkTerrain {
         for local_z in 0..16i32 {
             for local_x in 0..16i32 {
                 terrain.block_states
-                    [chunk_local_index(BlockCoord::new(local_x, top, local_z))] = GRASS_BLOCK;
+                    [chunk_local_index(BlockCoord::new(local_x, top, local_z))] = GRASS_BLOCK as u16;
             }
         }
         terrain.sky_tops = [top; 256];

@@ -29,6 +29,10 @@ const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 /// El terreno a más de esta distancia (en chunks) de todo jugador se libera: la
 /// distancia de vista máxima y dos de margen.
 const TERRAIN_KEEP_RADIUS: i32 = mc_network::domain::flat_world::MAX_VIEW_DISTANCE + 2;
+/// Chunks de terreno que se guardan en memoria antes de liberar los más lejanos
+/// (~200 KB de bloques + ~100 KB de luz cada uno: unos 600 MB como mucho). Cubre de
+/// sobra la zona de varios jugadores y lo visitado hace poco, que no se regenera.
+const TERRAIN_MAX_CHUNKS: usize = 2048;
 /// Un chunk recién generado no se libera antes de esto.
 const TERRAIN_MIN_AGE: Duration = Duration::from_secs(60);
 
@@ -101,6 +105,7 @@ fn main() -> std::io::Result<()> {
             std::process::exit(1);
         }
     };
+    println!("datos del juego en {}", data_root.display());
     let world_path = PathBuf::from(
         std::env::var("MC_WORLD_FILE").unwrap_or_else(|_| "world-overrides.txt".to_owned()),
     );
@@ -211,7 +216,12 @@ fn main() -> std::io::Result<()> {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
-                    guard.evict_far_terrain(&positions, TERRAIN_KEEP_RADIUS, TERRAIN_MIN_AGE);
+                    guard.evict_far_terrain(
+                        &positions,
+                        TERRAIN_KEEP_RADIUS,
+                        TERRAIN_MIN_AGE,
+                        TERRAIN_MAX_CHUNKS,
+                    );
                     guard.take_dirty().then(|| world_file::render(&guard))
                 };
                 if let Some(text) = text {
