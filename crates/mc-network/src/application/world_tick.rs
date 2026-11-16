@@ -9,10 +9,10 @@ use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
 use crate::domain::{
-    BlockCoord, ClientboundPacket, DropEvents, FALLING_ENTITY_TYPE, GroundDrop, ItemStack, Uuid,
-    WorldState, falling_entity_uuid,
+    falling_entity_uuid, BlockCoord, ClientboundPacket, DropEvents, GroundDrop, ItemStack, Uuid,
+    WorldState, FALLING_ENTITY_TYPE,
 };
-use crate::ports::{Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry};
+use crate::ports::{BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry};
 
 /// Avanza un tic los TNT encendidos: caen y se mueven, y los que acaban su mecha
 /// explotan donde están. Las explosiones empujan a los demás TNT y encienden los
@@ -22,6 +22,18 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     players: &P,
     broadcaster: &B,
     encoder: &E,
+) {
+    step_primed_with_drops(world, players, broadcaster, encoder, None);
+}
+
+/// Como `step_primed`, y los bloques destruidos sueltan su botín de explosión
+/// (cada objeto sobrevive con probabilidad `1 / radio`, como en vanilla).
+pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+    block_drops: Option<&dyn BlockDrops>,
 ) {
     let players_nearby = players.snapshot();
     let mut player_damage = Vec::new();
@@ -47,6 +59,7 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 
     let mut updates = Vec::new();
     let mut added = Vec::new();
+    let mut loot: Vec<(BlockCoord, ItemStack)> = Vec::new();
     for primed in &detonating {
         guard
             .primed_mut()
@@ -87,6 +100,20 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 }
             } else if tnt::destructible(state) && guard.set_block_state(cell, BLOCK_STATE_AIR) {
                 updates.push((cell, BLOCK_STATE_AIR));
+                if let Some(tables) = block_drops {
+                    let neighbour =
+                        |dx: i32, dy: i32, dz: i32| guard.block_state(cell.offset((dx, dy, dz)));
+                    let stacks = tables.drops(&BlockBreak {
+                        state,
+                        held_item: None,
+                        explosion_radius: Some(tnt::RADIUS as f32),
+                        by_entity: false,
+                        neighbour: &neighbour,
+                    });
+                    for stack in stacks.into_iter().flatten() {
+                        merge_explosion_loot(&mut loot, cell, stack);
+                    }
+                }
             }
         }
     }
@@ -100,7 +127,51 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             updates.push((change.position, change.state));
         }
     }
+    let mut spawned = Vec::with_capacity(loot.len());
+    for (cell, stack) in loot {
+        let entity_id = players.allocate_entity_id();
+        let drop = GroundDrop::new(
+            entity_id,
+            Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
+            f64::from(cell.x) + 0.5,
+            f64::from(cell.y) + 0.5,
+            f64::from(cell.z) + 0.5,
+            stack,
+        );
+        guard.spawn_drop(drop);
+        spawned.push(drop);
+    }
     drop(guard);
+
+    for drop in &spawned {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::AddEntity {
+                entity_id: drop.entity_id,
+                uuid: drop.uuid,
+                entity_type: ITEM_ENTITY_TYPE,
+                x: drop.x,
+                y: drop.y,
+                z: drop.z,
+                data: 0,
+            },
+        );
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::SetItemEntity {
+                entity_id: drop.entity_id,
+                item: drop.stack,
+            },
+        );
+    }
+    if !spawned.is_empty() {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        for drop in &spawned {
+            guard.reveal_drop(drop.entity_id);
+        }
+    }
 
     for (entity_id, damage) in player_damage {
         players.enqueue_damage(entity_id, damage);
@@ -555,6 +626,25 @@ pub fn tick_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     }
 }
 
+/// Tope de una pila al juntar el botín de una explosión (`ItemEntity.merge(..., 16)`).
+const EXPLOSION_MERGE_LIMIT: i32 = 16;
+
+/// `ServerExplosion.addOrAppendStack`: el botín igual se junta en la primera pila
+/// hasta 16, así una explosión grande no llena el suelo de entidades sueltas.
+fn merge_explosion_loot(loot: &mut Vec<(BlockCoord, ItemStack)>, cell: BlockCoord, mut stack: ItemStack) {
+    for (_, existing) in loot.iter_mut() {
+        if existing.item_id == stack.item_id && existing.count < EXPLOSION_MERGE_LIMIT {
+            let moved = (EXPLOSION_MERGE_LIMIT - existing.count).min(stack.count);
+            existing.count += moved;
+            stack.count -= moved;
+            if stack.count <= 0 {
+                return;
+            }
+        }
+    }
+    loot.push((cell, stack));
+}
+
 fn send<B: Broadcaster, E: JsonEncoder>(
     broadcaster: &B,
     encoder: &E,
@@ -711,5 +801,18 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn explosion_loot_merges_same_items_up_to_sixteen() {
+        let mut loot = Vec::new();
+        let a = BlockCoord::new(0, 0, 0);
+        let b = BlockCoord::new(1, 0, 0);
+        for _ in 0..20 {
+            merge_explosion_loot(&mut loot, a, ItemStack::one(35));
+        }
+        merge_explosion_loot(&mut loot, b, ItemStack::one(55));
+        let counts: Vec<(i32, i32)> = loot.iter().map(|(_, s)| (s.item_id, s.count)).collect();
+        assert_eq!(counts, vec![(35, 16), (35, 4), (55, 1)]);
     }
 }

@@ -1,6 +1,6 @@
 # Crate: servidor de Minecraft en Rust (arquitectura hexagonal)
 
-Lo que falta, en orden, está en [ROADMAP.md](ROADMAP.md). El mundo avanza a 20 ticks por segundo: el jugador no atraviesa bloques, los objetos del suelo caen y la caída hace daño.
+Lo que falta, en orden, está en [ROADMAP.md](ROADMAP.md). Para retomar el trabajo, empieza por [CONTINUAR.md](CONTINUAR.md). El mundo avanza a 20 ticks por segundo: el jugador no atraviesa bloques, los objetos del suelo caen y la caída hace daño.
 
 Workspace de Cargo con un crate por contexto. Cada crate tiene las mismas capas:
 
@@ -22,7 +22,8 @@ Regla: `domain` no conoce a nadie; `application` solo usa `domain` y `ports`; `a
 | `mc-world` | `world` | 2.715 | BlockPos, BlockStore, adaptador en memoria |
 | `mc-network` | `network` | 416 | Handshake, status, ping, login offline y configuración sobre TCP (juego pendiente) |
 | `mc-commands` | `commands` | 124 | Command, CommandDispatcher |
-| `mc-registry` | `data`, `tags`, `resources`, `references`, `sounds` | 226 | Tag, TagRegistry |
+| `mc-registry` | `data`, `tags`, `resources`, `references`, `sounds` | 226 | Tag, TagRegistry, registro de objetos de 26.3 (id ↔ nombre) |
+| `mc-loot` | `world.level.storage.loot` | 194 | Tablas de botín de vanilla: carga del data pack, condiciones, modificadores y tiradas |
 | `mc-progress` | `advancements`, `stats`, `recipebook` | 128 | Advancement, ProgressService |
 | `mc-server` | `server`, `gametest`, `gizmos`, `locale` | 498 | Binario: punto de ensamblaje |
 

@@ -45,6 +45,13 @@ name = "mc-commands"
 version = "0.1.0"
 
 [[package]]
+name = "mc-loot"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "mc-network"
 version = "0.1.0"
 dependencies = [
@@ -72,11 +79,13 @@ name = "mc-server"
 version = "0.1.0"
 dependencies = [
  "mc-commands",
+ "mc-loot",
  "mc-network",
  "mc-progress",
  "mc-registry",
  "mc-shared",
  "mc-world",
+ "serde_json",
 ]
 
 [[package]]
