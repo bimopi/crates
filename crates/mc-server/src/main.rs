@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use mc_network::adapters::data_pack::{game_data_dir, load_catalog};
+use mc_network::adapters::data_pack::{game_data_dir_for, load_catalog};
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
@@ -15,9 +15,11 @@ use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::world_file;
 use mc_network::application::world_tick;
 use mc_network::application::Session;
-use mc_network::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{Players, ServerStatus, Version};
+
+mod server_properties;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
@@ -64,8 +66,25 @@ mod shutdown {
 }
 
 fn main() -> std::io::Result<()> {
-    let address = "0.0.0.0:25565";
-    let data_root = match game_data_dir() {
+    let properties =
+        server_properties::ServerProperties::load(&PathBuf::from("server.properties"))?;
+    properties.validate_compatibility_options()?;
+    let game_version = GameVersion::from_name(&properties.server_version).ok_or_else(|| {
+        let supported = GameVersion::SUPPORTED
+            .iter()
+            .map(|version| version.name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "versión {} no disponible; las versiones compiladas son: {supported}",
+                properties.server_version,
+            ),
+        )
+    })?;
+    let address = ("0.0.0.0", properties.server_port);
+    let data_root = match game_data_dir_for(game_version.name) {
         Some(dir) => dir,
         None => {
             eprintln!(
@@ -89,17 +108,23 @@ fn main() -> std::io::Result<()> {
     let listener = TcpListener::bind(address)?;
     let status = StaticStatus::new(ServerStatus {
         description: "Servidor de prueba en Rust".to_owned(),
-        players: Some(Players { max: 20, online: 0 }),
+        players: Some(Players {
+            max: properties.max_players,
+            online: 0,
+        }),
         version: Some(Version {
-            name: GAME_VERSION_NAME.to_owned(),
-            protocol: PROTOCOL_VERSION,
+            name: game_version.name.to_owned(),
+            protocol: game_version.protocol,
         }),
         enforces_secure_chat: false,
     });
     let encoder = StdJsonEncoder;
     let profiles = OfflineProfiles;
     println!(
-        "escuchando en {address} ({} registros sincronizados, {} grupos de tags)",
+        "escuchando en {}:{} (Minecraft {}, {} registros sincronizados, {} grupos de tags)",
+        address.0,
+        address.1,
+        game_version.name,
         catalog.registries.len(),
         catalog.tags.len()
     );
@@ -177,6 +202,7 @@ fn main() -> std::io::Result<()> {
                             encoder,
                             profiles,
                             catalog,
+                            game_version,
                             world,
                             chat,
                             players,
