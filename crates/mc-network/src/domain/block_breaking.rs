@@ -76,8 +76,9 @@ pub const TOOLS: &[Tool] = &[
 
 /// Dureza y herramienta de un estado de bloque, si está en la tabla.
 pub fn block_breaking(state: i32) -> Option<&'static BlockBreaking> {
+    let canonical = super::neighbor_updates::door_default_state(state).unwrap_or(state);
     BLOCKS
-        .binary_search_by_key(&state, |entry| entry.state)
+        .binary_search_by_key(&canonical, |entry| entry.state)
         .ok()
         .map(|index| &BLOCKS[index])
 }

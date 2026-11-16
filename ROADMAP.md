@@ -8,7 +8,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 La prioridad de plataforma es la compatibilidad nativa: el administrador elige la versión base en `server.properties`; Crate traducirá clientes Java 1.21 o posteriores y clientes Bedrock sin que el jugador instale plugins. Hoy solo está compilado el perfil 26.3. El handshake deja entrar al protocolo 777 nativo y rechaza explícitamente los protocolos anteriores: todavía no hay traducción entre versiones.
 
-La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Pendiente: objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
+La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Las actualizaciones de vecinos ya hacen caer antorchas sin soporte, rompen cultivos fuera de tierra de cultivo y mantienen juntas las dos mitades de las puertas; las puertas de madera y cobre se pueden abrir a mano. Pendiente: crecimiento por ticks aleatorios, lámparas y el resto de la redstone.
 
 Diferencias de la TNT con vanilla que hay que revisar: en vanilla el fusible de las TNT encendidas por una explosión es aleatorio (10–30 tics); aquí depende del id (10–29 tics). Por revisar también: el orden exacto en que se encienden y explotan las de la cadena.
 
@@ -67,7 +67,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 - Agua y lava: flujo, cubos, ahogo, quemadura y la reacción al tocarse ya están. Una fuente sobre suelo forma un charco de 113 bloques, como vanilla.
 - Entrada al mundo: el cliente recibe la paquetería comprimida y los chunks sin ediciones se codifican una sola vez. Entrada en caliente: unos 0,1 s para 441 chunks (antes 1,45 s). Enviados por cable: 137 KB (antes 15,6 MB).
-- Actualización de vecinos: antorchas que se caen, cultivos que necesitan tierra, puertas que abren.
+- Actualización de vecinos: antorchas de suelo y pared, cultivos que necesitan tierra de cultivo y puertas dobles ya reaccionan a sus vecinos; las puertas de madera y cobre abren a mano y las de hierro siguen la regla vanilla de requerir energía.
 - Redstone mínimo: polvo, antorcha, repetidor, comparador, palanca, botón, placa de presión y pistón.
 - Tick aleatorio: hierba, cultivos, hojas, hielo.
 - Fuego y explosiones de TNT.

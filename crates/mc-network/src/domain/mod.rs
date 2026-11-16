@@ -23,6 +23,7 @@ pub mod light;
 pub mod light_data;
 pub mod login_stage;
 pub mod mobs;
+pub mod neighbor_updates;
 pub mod network_tags;
 pub mod packet;
 pub mod player_name;

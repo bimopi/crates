@@ -102,7 +102,7 @@ pub fn dropped_item(state: i32, held_item: Option<i32>) -> Option<i32> {
     if block.hardness < 0.0 || !can_harvest(state, held_item) {
         return None;
     }
-    block_items::item_for_state(state)
+    block_items::item_for_state(state).or_else(|| super::neighbor_updates::door_drop_item(state))
 }
 
 /// Daño en puntos de vida al aterrizar. Tres bloques son gratis; cada bloque de más es medio corazón.

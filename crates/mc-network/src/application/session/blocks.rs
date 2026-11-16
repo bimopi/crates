@@ -318,8 +318,28 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        let clicked_state = self.block_state(position);
+        if neighbor_updates::is_door_state(clicked_state) {
+            let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {
+                return self.resend_block(position);
+            };
+            let partner_position = if toggle.clicked_upper {
+                position.offset((0, -1, 0))
+            } else {
+                position.offset((0, 1, 0))
+            };
+            if Some(self.block_state(partner_position))
+                != neighbor_updates::door_partner_state(clicked_state)
+            {
+                self.resend_block(position)?;
+                return self.resend_block(partner_position);
+            }
+            self.change_block(position, toggle.clicked_state)?;
+            self.change_block(partner_position, toggle.partner_state)?;
+            return Ok(());
+        }
         // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
-        match block_interaction::interaction(self.block_state(position)) {
+        match block_interaction::interaction(clicked_state) {
             Interaction::Toggle(state) => {
                 self.change_block(position, state)?;
                 return Ok(());
@@ -337,6 +357,29 @@ where
                 return self.use_spawn_egg(kind, position, offset);
             }
         }
+        if let Some((lower, upper)) = neighbor_updates::door_placement(held.item_id, self.sent_yaw) {
+            let lower_position = position.offset(offset);
+            let upper_position = lower_position.offset((0, 1, 0));
+            let supported = neighbor_updates::supports_door(
+                self.block_state(lower_position.offset((0, -1, 0))),
+            );
+            if self.block_state(lower_position) != BLOCK_STATE_AIR
+                || self.block_state(upper_position) != BLOCK_STATE_AIR
+                || !supported
+                || self.placement_blocked(lower_position)
+                || self.placement_blocked(upper_position)
+            {
+                self.resend_block(lower_position)?;
+                return self.resend_block(upper_position);
+            }
+            if self.change_block(lower_position, lower)?
+                && self.change_block(upper_position, upper)?
+                && !self.creative
+            {
+                self.consume_held()?;
+            }
+            return Ok(());
+        }
         let placement = if held.is_empty() {
             None
         } else {
@@ -352,7 +395,11 @@ where
             return Ok(());
         }
         let target = position.offset(offset);
-        if self.placement_blocked(target) {
+        let has_support = !matches!(
+            neighbor_updates::drop_item_if_unsupported(target, state, |near| self.block_state(near)),
+            Some(Some(_))
+        );
+        if self.placement_blocked(target) || !has_support {
             return self.resend_block(target);
         }
         if self.change_block(target, state)? && !self.creative {
