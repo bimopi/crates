@@ -6,7 +6,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ## Siguiente paso
 
-La prioridad de plataforma es la compatibilidad nativa: el administrador elige la versión base en `server.properties`; Crate traduce clientes Java 1.21 o posteriores y clientes Bedrock sin que el jugador instale plugins. El selector ya lee el perfil base, pero 26.3 es el único compilado; los dos adaptadores siguen pendientes.
+La prioridad de plataforma es la compatibilidad nativa: el administrador elige la versión base en `server.properties`; Crate traducirá clientes Java 1.21 o posteriores y clientes Bedrock sin que el jugador instale plugins. Hoy solo está compilado el perfil 26.3. El handshake deja entrar al protocolo 777 nativo y rechaza explícitamente los protocolos anteriores: todavía no hay traducción entre versiones.
 
 La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Pendiente: objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
 
@@ -149,6 +149,7 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 
 - [x] Crear `server.properties` con versión base, puerto, límite de jugadores e interruptores separados para compatibilidad Java y Bedrock. La selección del perfil ya llega al estado del servidor y al handshake; hoy solo hay perfil 26.3. Los interruptores de compatibilidad se rechazan al activarse mientras falten adaptadores.
 - [x] Separar la versión base del servidor del catálogo de protocolos de clientes Java; el catálogo inicial cubre versiones estables 1.21 a 26.3.
+- [x] Rechazar en el login, con un mensaje explícito, los protocolos Java conocidos que no tengan una ruta de traducción; el soporte de juego actual queda limitado al protocolo nativo 777 (26.3).
 - [ ] Traductor nativo Java para clientes 1.21+: detectar el protocolo del cliente, decodificar su versión y mapear paquetes al modelo canónico de la versión elegida; codificar las respuestas en el protocolo del cliente.
 - [ ] Mantener tablas de mapeo de registros, bloques, objetos, componentes, entidades, dimensiones y características por versión. Rechazar conexiones cuando no exista traducción segura.
 - [ ] Puerta Bedrock nativa: aceptar conexiones Bedrock y traducir inicio de sesión, movimiento, inventario, mundo, entidades y chat hacia el mismo modelo canónico.

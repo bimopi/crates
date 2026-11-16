@@ -36,7 +36,7 @@ cargo +1.97.0 test           # tests unitarios
 cargo +1.97.0 run -p mc-server
 ```
 
-El primer arranque crea `server.properties` si no existe. `server-version` elige la versión base compilada; ahora solo está disponible `26.3`. `server-port` y `max-players` configuran el puerto y el límite anunciado. Las opciones `enable-java-compatibility` y `enable-bedrock-compatibility` están reservadas para los adaptadores nativos: mientras estén en desarrollo deben quedarse en `false`; al activarlas, el servidor informa que todavía no están disponibles.
+El primer arranque crea `server.properties` si no existe. `server-version` elige la versión base compilada; ahora solo está disponible `26.3`. `server-port` y `max-players` configuran el puerto y el límite anunciado. Para jugar, hoy solo se admite Java 26.3 (protocolo 777): aunque el catálogo reconoce los protocolos Java estables 767–776 (1.21 a 26.2), todavía no hay traducción para ellos y el login los rechaza con un mensaje explícito. `enable-java-compatibility` y `enable-bedrock-compatibility` deben quedarse en `false`; activarlas informa que los adaptadores todavía no están disponibles.
 
 Con `mc-server` corriendo, el servidor escucha en el puerto `25565`. Desde el cliente de Minecraft 26.3 oficial puedes añadirlo como `localhost` (modo offline, sin autenticación de Mojang).
 

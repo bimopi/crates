@@ -191,6 +191,27 @@ mod tests {
     }
 
     #[test]
+    fn rejects_enabling_compatibility_until_adapters_exist() {
+        let java = ServerProperties {
+            enable_java_compatibility: true,
+            ..ServerProperties::default()
+        };
+        let error = java
+            .validate_compatibility_options()
+            .expect_err("el adaptador Java todavía no está implementado");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+
+        let bedrock = ServerProperties {
+            enable_bedrock_compatibility: true,
+            ..ServerProperties::default()
+        };
+        let error = bedrock
+            .validate_compatibility_options()
+            .expect_err("el adaptador Bedrock todavía no está implementado");
+        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[test]
     fn rejects_invalid_compatibility_values() {
         let error = ServerProperties::parse("enable-java-compatibility=yes").unwrap_err();
         assert!(error.to_string().contains("true o false"));

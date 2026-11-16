@@ -20,6 +20,7 @@ use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::GameVersion;
 use crate::domain::inventory::{self, ContainerInput, Inventory};
+use crate::domain::java_client_protocol::{route_for_server, JavaClientRoute};
 use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
@@ -313,13 +314,14 @@ where
                 intent: ClientIntent::Login,
                 ..
             } => {
-                if protocol_version != self.game_version.protocol {
-                    let reason = format!(
-                        "Versión incompatible: el servidor usa {}",
-                        self.game_version.name
-                    );
-                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
-                    return Ok(false);
+                match route_for_server(protocol_version, self.game_version) {
+                    Ok(JavaClientRoute::Native) => {}
+                    Err(unsupported) => {
+                        self.send(&ClientboundPacket::LoginDisconnect {
+                            reason: unsupported.disconnect_reason(self.game_version),
+                        })?;
+                        return Ok(false);
+                    }
                 }
                 self.state = ProtocolState::Login;
                 self.login_stage = LoginStage::Hello;
