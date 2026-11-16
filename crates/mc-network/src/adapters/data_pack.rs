@@ -54,8 +54,9 @@ const UNRESOLVED_TAG_REGISTRIES: &[&str] = &[
 const MAX_REFERENCE_DEPTH: usize = 32;
 
 /// La carpeta `data/minecraft` del juego. No se apunta a ninguna instalación concreta:
-/// se toma de `MC_DATA_DIR`, de la carpeta versionada junto al proyecto o de `data/minecraft`
-/// dentro del proyecto. Devuelve `None` si no hay datos (el llamante decide qué hacer).
+/// se toma de `MC_DATA_DIR`, de la carpeta versionada junto al proyecto, de
+/// `original/src/data/minecraft` en este repo o de `data/minecraft`.
+/// Devuelve `None` si no hay datos (el llamante decide qué hacer).
 pub fn game_data_dir() -> Option<std::path::PathBuf> {
     game_data_dir_for(GAME_VERSION_NAME)
 }
@@ -74,6 +75,14 @@ pub fn game_data_dir_for(version: &str) -> Option<PathBuf> {
         .join("data/minecraft");
     if adjacent.is_dir() {
         return Some(adjacent);
+    }
+    // La copia que vive en el repo es la de la versión que se está portando.
+    if version == GAME_VERSION_NAME {
+        let vendored = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../original/src/data/minecraft");
+        if vendored.is_dir() {
+            return Some(vendored);
+        }
     }
     let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/minecraft");
     local.is_dir().then_some(local)
