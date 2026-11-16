@@ -3,6 +3,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::domain::game_version::GAME_VERSION_NAME;
 use crate::domain::{NetworkTag, NetworkTagRegistry, RegistryCatalog, SynchronizedRegistry};
 
 const SYNCHRONIZED_REGISTRIES: &[&str] = &[
@@ -53,16 +54,28 @@ const UNRESOLVED_TAG_REGISTRIES: &[&str] = &[
 const MAX_REFERENCE_DEPTH: usize = 32;
 
 /// La carpeta `data/minecraft` del juego. No se apunta a ninguna instalación concreta:
-/// se toma de la variable de entorno `MC_DATA_DIR`, y si no está, de `data/minecraft`
+/// se toma de `MC_DATA_DIR`, de la carpeta versionada junto al proyecto o de `data/minecraft`
 /// dentro del proyecto. Devuelve `None` si no hay datos (el llamante decide qué hacer).
 pub fn game_data_dir() -> Option<std::path::PathBuf> {
+    game_data_dir_for(GAME_VERSION_NAME)
+}
+
+/// Datos del juego para el perfil elegido. `MC_DATA_DIR` sigue teniendo prioridad
+/// como ruta explícita; si falta, busca la carpeta de versión junto al proyecto.
+pub fn game_data_dir_for(version: &str) -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("MC_DATA_DIR") {
-        let path = std::path::PathBuf::from(dir);
+        let path = PathBuf::from(dir);
         if path.is_dir() {
             return Some(path);
         }
     }
-    let local = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/minecraft");
+    let adjacent = PathBuf::from("../server")
+        .join(format!("minecraft-{version}"))
+        .join("data/minecraft");
+    if adjacent.is_dir() {
+        return Some(adjacent);
+    }
+    let local = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/minecraft");
     local.is_dir().then_some(local)
 }
 

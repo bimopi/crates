@@ -9,10 +9,14 @@ pub struct KnownPack {
 
 impl KnownPack {
     pub fn vanilla_core() -> Self {
+        Self::vanilla_core_for(GAME_VERSION_NAME)
+    }
+
+    pub fn vanilla_core_for(version: &str) -> Self {
         Self {
             namespace: "minecraft".to_owned(),
             id: "core".to_owned(),
-            version: GAME_VERSION_NAME.to_owned(),
+            version: version.to_owned(),
         }
     }
 }

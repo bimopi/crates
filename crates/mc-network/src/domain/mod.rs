@@ -15,6 +15,7 @@ pub mod fluid;
 pub mod foliage;
 pub mod food_items;
 pub mod game_version;
+pub mod java_client_protocol;
 pub mod inventory;
 pub mod item_stack;
 pub mod known_pack;

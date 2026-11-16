@@ -18,8 +18,9 @@ use crate::domain::flat_world::{
 use crate::domain::mobs::{self, MobKind};
 use crate::domain::fluid;
 use crate::domain::food_items;
-use crate::domain::game_version::{GAME_VERSION_NAME, PROTOCOL_VERSION};
+use crate::domain::game_version::GameVersion;
 use crate::domain::inventory::{self, ContainerInput, Inventory};
+use crate::domain::java_client_protocol::{route_for_server, JavaClientRoute};
 use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
@@ -102,6 +103,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     encoder: &'a E,
     profiles: &'a R,
     catalog: &'a RegistryCatalog,
+    game_version: GameVersion,
     world: &'a Mutex<WorldState>,
     broadcaster: &'a B,
     entities: &'a D,
@@ -173,6 +175,7 @@ where
         encoder: &'a E,
         profiles: &'a R,
         catalog: &'a RegistryCatalog,
+        game_version: GameVersion,
         world: &'a Mutex<WorldState>,
         broadcaster: &'a B,
         entities: &'a D,
@@ -186,6 +189,7 @@ where
             encoder,
             profiles,
             catalog,
+            game_version,
             world,
             broadcaster,
             entities,
@@ -310,11 +314,14 @@ where
                 intent: ClientIntent::Login,
                 ..
             } => {
-                if protocol_version != PROTOCOL_VERSION {
-                    let reason =
-                        format!("Versión incompatible: el servidor usa {GAME_VERSION_NAME}");
-                    self.send(&ClientboundPacket::LoginDisconnect { reason })?;
-                    return Ok(false);
+                match route_for_server(protocol_version, self.game_version) {
+                    Ok(JavaClientRoute::Native) => {}
+                    Err(unsupported) => {
+                        self.send(&ClientboundPacket::LoginDisconnect {
+                            reason: unsupported.disconnect_reason(self.game_version),
+                        })?;
+                        return Ok(false);
+                    }
                 }
                 self.state = ProtocolState::Login;
                 self.login_stage = LoginStage::Hello;
@@ -376,7 +383,7 @@ where
                     features: vec![VANILLA_FEATURE.to_owned()],
                 })?;
                 self.send(&ClientboundPacket::SelectKnownPacks {
-                    packs: vec![KnownPack::vanilla_core()],
+                    packs: vec![KnownPack::vanilla_core_for(self.game_version.name)],
                 })?;
                 Ok(true)
             }
@@ -384,9 +391,11 @@ where
                 if self.configuration_stage != ConfigurationStage::AwaitingKnownPacks {
                     return Ok(false);
                 }
-                if packs != vec![KnownPack::vanilla_core()] {
-                    let reason =
-                        format!("Tu cliente necesita el paquete vanilla {GAME_VERSION_NAME}");
+                if packs != vec![KnownPack::vanilla_core_for(self.game_version.name)] {
+                    let reason = format!(
+                        "Tu cliente necesita el paquete vanilla {}",
+                        self.game_version.name
+                    );
                     self.send(&ClientboundPacket::ConfigurationDisconnect { reason })?;
                     return Ok(false);
                 }

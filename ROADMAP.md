@@ -1,10 +1,12 @@
 # Roadmap
 
-Servidor de Minecraft 26.3 (protocolo 777) en Rust. El cliente oficial ya entra, camina, construye y ve a otros jugadores. Esto lista lo que falta para que el juego deje de ser un plano de piedra con reglas a medias y llegue, por partes, a un servidor vanilla reconocible.
+Servidor de Minecraft en Rust con versión base elegida en `server.properties` (hoy solo 26.3, protocolo 777). El cliente oficial ya entra, camina, construye y ve a otros jugadores. Esto lista lo que falta para que el juego deje de ser un plano de piedra con reglas a medias y llegue, por partes, a un servidor vanilla reconocible.
 
 La paridad total con el servidor de Mojang son miles de bloques, entidades, recetas y paquetes. Aquí están los sistemas, no cada id. Cada fase se apoya en la anterior. No se reescribe `world-overrides.txt` ni `players.txt`: si un dato nuevo tiene que guardarse, se añade con un formato que siga leyendo los archivos actuales.
 
 ## Siguiente paso
+
+La prioridad de plataforma es la compatibilidad nativa: el administrador elige la versión base en `server.properties`; Crate traducirá clientes Java 1.21 o posteriores y clientes Bedrock sin que el jugador instale plugins. Hoy solo está compilado el perfil 26.3. El handshake deja entrar al protocolo 777 nativo y rechaza explícitamente los protocolos anteriores: todavía no hay traducción entre versiones.
 
 La fase 1 está completa. En la fase 2 ya están la propagación del polvo de redstone desde una palanca encendida (15 niveles, uno menos por bloque) y la TNT: se enciende con energía vecina, tiene fusible de 4 segundos, explota con radio 4 (el obsidiano y la roca madre resisten) y enciende en cadena a las TNT cercanas. El daño de la explosión a los jugadores también está: depende de la distancia y de la parte del cuerpo visible desde el centro; el creativo es inmune. El agua y la lava fluyen, se recogen con cubo, ahogan, queman y al tocarse dejan obsidiana, adoquín o piedra. Pendiente: objetos que suelta un bloque destruido, lámparas y el resto de la redstone.
 
@@ -143,6 +145,17 @@ Fase completa. El jugador deja de atravesar el escenario y el servidor simula au
 - Registro de errores y un cierre que no corte un guardado.
 - Integración continua con `cargo +1.97.0 test`. En este PC `stable` no trae `rustc`.
 
+### 10. Compatibilidad nativa de versiones y ediciones
+
+- [x] Crear `server.properties` con versión base, puerto, límite de jugadores e interruptores separados para compatibilidad Java y Bedrock. La selección del perfil ya llega al estado del servidor y al handshake; hoy solo hay perfil 26.3. Los interruptores de compatibilidad se rechazan al activarse mientras falten adaptadores.
+- [x] Separar la versión base del servidor del catálogo de protocolos de clientes Java; el catálogo inicial cubre versiones estables 1.21 a 26.3.
+- [x] Rechazar en el login, con un mensaje explícito, los protocolos Java conocidos que no tengan una ruta de traducción; el soporte de juego actual queda limitado al protocolo nativo 777 (26.3).
+- [ ] Traductor nativo Java para clientes 1.21+: detectar el protocolo del cliente, decodificar su versión y mapear paquetes al modelo canónico de la versión elegida; codificar las respuestas en el protocolo del cliente.
+- [ ] Mantener tablas de mapeo de registros, bloques, objetos, componentes, entidades, dimensiones y características por versión. Rechazar conexiones cuando no exista traducción segura.
+- [ ] Puerta Bedrock nativa: aceptar conexiones Bedrock y traducir inicio de sesión, movimiento, inventario, mundo, entidades y chat hacia el mismo modelo canónico.
+- [ ] Permitir elegir en `server.properties` cualquier versión que tenga perfil completo; la versión no se cambia a mitad del proceso.
+- [ ] Probar cada adaptador con capturas/protocolos de cliente y pruebas de conexión, movimiento, inventario y bloques.
+
 ## Inventario de huecos
 
 Si no está en “Ya está”, está aquí. Las fases de arriba dicen el orden. Esta lista dice el contenido.
@@ -280,4 +293,4 @@ Los comandos actuales no tienen permisos: cualquiera puede cambiar la hora, el c
 
 ## Qué no entra en el camino cercano
 
-Mods, Bukkit, Fabric y un generador de mundo copiado byte a byte del de Mojang. El objetivo es el protocolo 26.3 y un juego reconocible, con los datos oficiales de registros, bloques y recetas. La generación puede ser propia si el cliente recibe chunks válidos.
+Mods de Bukkit, Fabric o Forge, ni un generador de mundo copiado byte a byte del de Mojang. Sí entran las traducciones nativas de protocolos Java y Bedrock descritas en la fase 10. La generación puede ser propia si el cliente recibe chunks válidos.

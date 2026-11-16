@@ -36,6 +36,8 @@ cargo +1.97.0 test           # tests unitarios
 cargo +1.97.0 run -p mc-server
 ```
 
+El primer arranque crea `server.properties` si no existe. `server-version` elige la versión base compilada; ahora solo está disponible `26.3`. `server-port` y `max-players` configuran el puerto y el límite anunciado. Para jugar, hoy solo se admite Java 26.3 (protocolo 777): aunque el catálogo reconoce los protocolos Java estables 767–776 (1.21 a 26.2), todavía no hay traducción para ellos y el login los rechaza con un mensaje explícito. `enable-java-compatibility` y `enable-bedrock-compatibility` deben quedarse en `false`; activarlas informa que los adaptadores todavía no están disponibles.
+
 Con `mc-server` corriendo, el servidor escucha en el puerto `25565`. Desde el cliente de Minecraft 26.3 oficial puedes añadirlo como `localhost` (modo offline, sin autenticación de Mojang).
 
 Progreso de la conexión:
@@ -52,7 +54,7 @@ Progreso de la conexión:
 - **Habilidades**: en creativo el jugador es invulnerable, construye al instante y puede volar (doble salto en el aire). El servidor confirma el estado de vuelo.
 - **Supervivencia**: `/gamemode survival` muestra vida y hambre. Correr, saltar y picar gastan saturación y luego comida. Sin comida, en normal la vida baja hasta medio corazón; en difícil puede matar. La comida se come con el clic derecho y, tras el segundo y medio de vanilla, sube hambre y saturación y gasta un objeto; las comidas que siempre se pueden comer funcionan con el hambre llena. Al morir, reaparecer devuelve la vida llena en el punto de aparición. En pacífico no baja el hambre. Los objetos del suelo desaparecen a los cinco minutos y no se guardan en el mundo.
 
-El servidor lee los datos desde `MC_DATA_DIR`, que por defecto es `../server/minecraft-26.3/data/minecraft` (se ejecuta desde la carpeta `Crate`).
+El servidor busca los datos de la versión elegida en `../server/minecraft-<versión>/data/minecraft` (ejecutado desde `Crate`), luego en `data/minecraft` dentro del repositorio. `MC_DATA_DIR` permite indicar una ruta explícita.
 
 Nota: en este PC el toolchain `stable` no tiene `rustc` instalado, por eso se usa `+1.97.0`.
 
