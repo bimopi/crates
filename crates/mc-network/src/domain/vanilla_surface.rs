@@ -627,7 +627,6 @@ pub struct SurfaceContext {
     pub block_x: i32,
     pub block_y: i32,
     pub block_z: i32,
-    pub biome: Option<String>,
 }
 
 /// Todo lo que el sistema necesita del mundo que reescribe.
@@ -640,8 +639,8 @@ pub trait SurfaceWorld {
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: i32);
     /// Altura `WORLD_SURFACE_WG`: el bloque no aire más alto, más uno.
     fn surface_height(&self, x: i32, z: i32) -> i32;
-    /// Nombre del bioma en una posición.
-    fn biome_name(&self, x: i32, y: i32, z: i32) -> String;
+    /// ¿El bioma de la posición es uno de `name`? Evita copiar el nombre en cada bloque.
+    fn has_biome(&self, x: i32, y: i32, z: i32, name: &str) -> bool;
     /// Nivel de superficie preliminar (`find_top_surface` en y=0) ya redondeado hacia abajo.
     fn preliminary_surface_level(&self, x: i32, z: i32) -> i32;
 }
@@ -654,8 +653,7 @@ impl SurfaceContext {
             Condition::Steep => self.surface_gradient_x <= -4 || self.surface_gradient_z >= 4,
             Condition::Not(inner) => !self.evaluate(inner, system, world),
             Condition::Biome(names) => {
-                let biome = self.biome_name(world);
-                names.iter().any(|name| name == &biome)
+                names.iter().any(|name| world.has_biome(self.block_x, self.block_y, self.block_z, name))
             }
             Condition::NoiseThreshold {
                 noise,
@@ -723,12 +721,6 @@ impl SurfaceContext {
         }
     }
 
-    fn biome_name<W: SurfaceWorld>(&mut self, world: &W) -> String {
-        if self.biome.is_none() {
-            self.biome = Some(world.biome_name(self.block_x, self.block_y, self.block_z));
-        }
-        self.biome.clone().unwrap_or_default()
-    }
 }
 
 impl Rule {
@@ -914,7 +906,6 @@ impl SurfaceSystem {
                     block_x,
                     block_y: height,
                     block_z,
-                    biome: None,
                 };
                 let mut stone_above = 0;
                 let mut water_height = i32::MIN;
@@ -947,7 +938,6 @@ impl SurfaceSystem {
                         context.stone_depth_above = stone_above;
                         context.stone_depth_below = y - next_ceiling_stone_y + 1;
                         context.water_height = water_height;
-                        context.biome = None;
                         if y >= self.min_y && y <= self.max_y {
                             if let Some(state) = rule.try_apply(&mut context, self, world) {
                                 world.set_block(block_x, y, block_z, state);

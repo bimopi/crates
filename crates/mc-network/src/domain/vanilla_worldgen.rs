@@ -4,8 +4,9 @@
 //! operaciones que Java. Port de `DensityFunctions`, `NoiseChunk` (evaluación por
 //! bloque), `BlendedNoise`, `SmearedPerlinNoise` y `CubicSpline`.
 
-use std::sync::{Mutex, PoisonError};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -178,23 +179,40 @@ impl BlendedFbm {
 
 /// Clave de una muestra en las cachés: el nodo (por dirección) y la posición.
 type SampleKey = (usize, i32, i32, i32);
+type FxMap<V> = HashMap<SampleKey, V, FxBuild>;
 
-/// El generador de un mundo: árboles resueltos, parámetros de ruido y semilla.
-pub struct VanillaWorldgen {
+/// Árboles de densidad ya parseados. Se comparten entre generadores: el JSON no
+/// depende de la semilla y parsearlo ocho veces era el segundo que tardaba cada entrada.
+struct SharedWorldgen {
     functions: HashMap<String, Arc<Density>>,
-    /// Las funciones sin resolver, para árboles definidos dentro de los ajustes.
     parsed: HashMap<String, Density>,
     noise_params: HashMap<String, NoiseParameters>,
     data_root: PathBuf,
+}
+
+/// El generador de un mundo: árboles resueltos, parámetros de ruido y semilla.
+pub struct VanillaWorldgen {
+    shared: Arc<SharedWorldgen>,
     state: XoroshiroPositionalFactory,
-    noises: Mutex<HashMap<String, Arc<NormalNoise>>>,
-    blended: Mutex<HashMap<usize, BlendedFbm>>,
-    cache: Mutex<HashMap<SampleKey, f32>>,
+    /// Pocos ruidos por mundo: una lista corta gana a un `HashMap` con candado en cada bloque.
+    noises: RefCell<Vec<(String, Arc<NormalNoise>)>>,
+    blended: RefCell<Vec<(usize, BlendedFbm)>>,
+    cache: RefCell<FxMap<f32>>,
     /// Esquinas ya calculadas de cada celda de interpolación, por nodo y esquina.
     /// Vanilla muestrea una celda una vez y luego interpola; sin esto cada bloque
     /// repetiría el recorrido del árbol para sus ocho esquinas.
-    interpolated: Mutex<HashMap<SampleKey, [f32; 8]>>,
+    interpolated: RefCell<FxMap<[f32; 8]>>,
+    /// La última muestra. El relleno del chunk recorre una celda de 4×8×4 seguida,
+    /// y esa celda son decenas de bloques con la misma clave.
+    hot_cache: RefCell<Option<(SampleKey, f32)>>,
+    hot_interp: RefCell<Option<(SampleKey, [f32; 8])>>,
 }
+
+// Los `RefCell` no son `Sync`, así que `Arc<VanillaWorldgen>` no podría moverse a
+// otro hilo. Cada generador se usa desde un solo hilo (el que genera sus chunks) y
+// sus `Arc` se mueven juntos: no hay dos hilos evaluando el mismo generador.
+unsafe impl Send for VanillaWorldgen {}
+unsafe impl Sync for VanillaWorldgen {}
 
 /// El router del overworld: clima (por columna) y densidad final (por bloque).
 pub struct Router {
@@ -213,7 +231,7 @@ impl Router {
     /// Crea el router de un conjunto de ajustes (`overworld`, `nether`, ...).
     pub fn build(world: &Arc<VanillaWorldgen>, settings: &str) -> Result<Router, String> {
         let path = world
-            .data_root
+            .data_root()
             .join(format!("worldgen/noise_settings/{settings}.json"));
         let text = std::fs::read_to_string(&path)
             .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -274,27 +292,51 @@ impl VanillaWorldgen {
         let noise_params = load_noise_parameters(&data_root.join("worldgen/noise"))?;
         let state = XoroshiroRandomSource::new(seed).fork_positional();
         Ok(Self {
-            functions,
-            parsed,
-            noise_params,
-            data_root: data_root.to_path_buf(),
+            shared: Arc::new(SharedWorldgen {
+                functions,
+                parsed,
+                noise_params,
+                data_root: data_root.to_path_buf(),
+            }),
             state,
-            noises: Mutex::new(HashMap::new()),
-            blended: Mutex::new(HashMap::new()),
-            cache: Mutex::new(HashMap::new()),
-            interpolated: Mutex::new(HashMap::new()),
+            noises: RefCell::new(Vec::new()),
+            blended: RefCell::new(Vec::new()),
+            cache: RefCell::new(FxMap::with_capacity_and_hasher(4096, FxBuild)),
+            interpolated: RefCell::new(FxMap::with_capacity_and_hasher(4096, FxBuild)),
+            hot_cache: RefCell::new(None),
+            hot_interp: RefCell::new(None),
         })
+    }
+
+    /// Otro generador con los mismos árboles y la misma semilla, y las cachés vacías.
+    /// Crear ocho desde cero releía el data pack entero en cada entrada.
+    pub fn blank_copy(&self) -> Self {
+        Self {
+            shared: Arc::clone(&self.shared),
+            state: self.state,
+            noises: RefCell::new(Vec::new()),
+            blended: RefCell::new(Vec::new()),
+            cache: RefCell::new(FxMap::with_capacity_and_hasher(4096, FxBuild)),
+            interpolated: RefCell::new(FxMap::with_capacity_and_hasher(4096, FxBuild)),
+            hot_cache: RefCell::new(None),
+            hot_interp: RefCell::new(None),
+        }
+    }
+
+    fn data_root(&self) -> &Path {
+        &self.shared.data_root
     }
 
     /// Resuelve un árbol definido dentro de un ajuste (no del registro de funciones).
     pub fn resolve_inline(&self, value: &serde_json::Value) -> Result<Arc<Density>, String> {
         let node = parse(value)?;
-        resolve_node(&node, &self.parsed, &mut Vec::new())
+        resolve_node(&node, &self.shared.parsed, &mut Vec::new())
     }
 
     /// El árbol resuelto de una función del registro, o error si no existe.
     pub fn resolved(&self, name: &str) -> Result<Arc<Density>, String> {
-        self.functions
+        self.shared
+            .functions
             .get(name)
             .cloned()
             .ok_or_else(|| format!("no existe la función de densidad: {name}"))
@@ -310,26 +352,29 @@ impl VanillaWorldgen {
         self.state
     }
 
-    /// Vacía la caché por bloque. Los ruidos y el ruido antiguo ya creados se conservan:
-    /// solo se descarta la memoización por coordenada, que sin esto crece con el mundo
-    /// entero. Se llama entre chunks, cuando ya nadie lee los valores guardados.
+    /// Vacía la memoización por coordenada. Los ruidos ya creados se conservan.
+    /// Se llama entre chunks: sin esto el mapa de celdas crece con el mundo y cada
+    /// bloque siguiente busca en un mapa cada vez más grande.
     pub fn clear_caches(&self) {
-        self.cache.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        self.cache.borrow_mut().clear();
+        self.interpolated.borrow_mut().clear();
+        *self.hot_cache.borrow_mut() = None;
+        *self.hot_interp.borrow_mut() = None;
     }
 
     fn noise_for(&self, name: &str) -> Arc<NormalNoise> {
-        let mut noises = self.noises.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(noise) = noises.get(name) {
-            return noise.clone();
+        if let Some((_, noise)) = self.noises.borrow().iter().find(|(stored, _)| stored == name) {
+            return Arc::clone(noise);
         }
         let parameters = self
+            .shared
             .noise_params
             .get(name)
             .cloned()
             .unwrap_or_else(|| NoiseParameters::new(0, 1));
         let mut source = self.state.from_hash_of(name);
         let noise = Arc::new(NormalNoise::new(&parameters, &mut source));
-        noises.insert(name.to_owned(), noise.clone());
+        self.noises.borrow_mut().push((name.to_owned(), Arc::clone(&noise)));
         noise
     }
 
@@ -343,7 +388,7 @@ impl VanillaWorldgen {
         y_factor: f64,
         smear_scale_multiplier: f64,
     ) -> BlendedFbm {
-        if let Some(existing) = self.blended.lock().unwrap_or_else(PoisonError::into_inner).get(&id) {
+        if let Some((_, existing)) = self.blended.borrow().iter().find(|(stored, _)| *stored == id) {
             return existing.clone();
         }
         let mut source = self.state.from_hash_of(TERRAIN_SEED_NAME);
@@ -355,7 +400,7 @@ impl VanillaWorldgen {
             smear_scale_multiplier,
             &mut source,
         );
-        self.blended.lock().unwrap_or_else(PoisonError::into_inner).insert(id, fbm.clone());
+        self.blended.borrow_mut().push((id, fbm.clone()));
         fbm
     }
 
@@ -363,16 +408,23 @@ impl VanillaWorldgen {
     pub fn eval(&self, node: &Density, x: i32, y: i32, z: i32) -> f32 {
         if let Density::Cache(inner) = node {
             let key = (node as *const Density as usize, x, y, z);
-            if let Some(value) = self.cache.lock().unwrap_or_else(PoisonError::into_inner).get(&key) {
-                return *value;
+            if let Some((hot_key, hot_value)) = *self.hot_cache.borrow() {
+                if hot_key == key {
+                    return hot_value;
+                }
+            }
+            if let Some(value) = self.cache.borrow().get(&key).copied() {
+                *self.hot_cache.borrow_mut() = Some((key, value));
+                return value;
             }
             let value = self.eval(inner, x, y, z);
-            self.cache.lock().unwrap_or_else(PoisonError::into_inner).insert(key, value);
+            self.cache.borrow_mut().insert(key, value);
+            *self.hot_cache.borrow_mut() = Some((key, value));
             return value;
         }
         match node {
             Density::Constant(value) => *value,
-            Density::Reference(name) => match self.functions.get(name) {
+            Density::Reference(name) => match self.shared.functions.get(name) {
                 Some(resolved) => self.eval(resolved, x, y, z),
                 None => panic!("referencia sin resolver: {name}"),
             },
@@ -551,35 +603,49 @@ impl VanillaWorldgen {
         let base_x = x - in_cell_x;
         let base_y = y - in_cell_y;
         let base_z = z - in_cell_z;
-        let next_x = base_x + cell_xz;
-        let next_y = base_y + cell_y;
-        let next_z = base_z + cell_xz;
         let alpha_x = (in_cell_x as f32) / (cell_xz as f32);
         let alpha_y = (in_cell_y as f32) / (cell_y as f32);
         let alpha_z = (in_cell_z as f32) / (cell_xz as f32);
-        // Las ocho esquinas de la celda se calculan una sola vez y se reutilizan en
-        // todos los bloques de la celda, como hace `InterpolatedFunction` de vanilla.
-        let key = (input as *const Density as usize, base_x, base_y, base_z);
-        // Se suelta el préstamo antes de calcular: `eval` vuelve a entrar aquí.
-        let cached = self.interpolated.lock().unwrap_or_else(PoisonError::into_inner).get(&key).copied();
-        let corners = match cached {
-            Some(corners) => corners,
-            None => {
-                let corners = [
-                    self.eval(input, base_x, base_y, base_z),
-                    self.eval(input, next_x, base_y, base_z),
-                    self.eval(input, base_x, next_y, base_z),
-                    self.eval(input, next_x, next_y, base_z),
-                    self.eval(input, base_x, base_y, next_z),
-                    self.eval(input, next_x, base_y, next_z),
-                    self.eval(input, base_x, next_y, next_z),
-                    self.eval(input, next_x, next_y, next_z),
-                ];
-                self.interpolated.lock().unwrap_or_else(PoisonError::into_inner).insert(key, corners);
-                corners
-            }
-        };
+        let corners = self.cell_corners(input, base_x, base_y, base_z, cell_xz, cell_y);
         lerp3([alpha_x, alpha_y, alpha_z], corners)
+    }
+
+    /// Las ocho esquinas de una celda de interpolación, calculadas una sola vez.
+    /// El relleno del chunk las reutiliza en un bucle cerrado en vez de volver a entrar
+    /// en `eval` por cada bloque.
+    pub(crate) fn cell_corners(
+        &self,
+        input: &Density,
+        base_x: i32,
+        base_y: i32,
+        base_z: i32,
+        cell_xz: i32,
+        cell_y: i32,
+    ) -> [f32; 8] {
+        let key = (input as *const Density as usize, base_x, base_y, base_z);
+        if let Some((hot_key, hot_corners)) = *self.hot_interp.borrow() {
+            if hot_key == key {
+                return hot_corners;
+            }
+        }
+        if let Some(corners) = self.interpolated.borrow().get(&key).copied() {
+            *self.hot_interp.borrow_mut() = Some((key, corners));
+            return corners;
+        }
+        // Se suelta el préstamo antes de calcular: `eval` vuelve a entrar aquí.
+        let corners = [
+            self.eval(input, base_x, base_y, base_z),
+            self.eval(input, base_x + cell_xz, base_y, base_z),
+            self.eval(input, base_x, base_y + cell_y, base_z),
+            self.eval(input, base_x + cell_xz, base_y + cell_y, base_z),
+            self.eval(input, base_x, base_y, base_z + cell_xz),
+            self.eval(input, base_x + cell_xz, base_y, base_z + cell_xz),
+            self.eval(input, base_x, base_y + cell_y, base_z + cell_xz),
+            self.eval(input, base_x + cell_xz, base_y + cell_y, base_z + cell_xz),
+        ];
+        self.interpolated.borrow_mut().insert(key, corners);
+        *self.hot_interp.borrow_mut() = Some((key, corners));
+        corners
     }
 
     /// Valor de un spline en la posición del bloque: la coordenada es otra función.
@@ -587,7 +653,19 @@ impl VanillaWorldgen {
         match spline {
             Spline::Constant(value) => *value,
             Spline::Multipoint { coordinate, points } => {
-                let locations: Vec<f32> = points.iter().map(|point| point.location).collect();
+                // Casi todos los splines del overworld tienen menos de 16 puntos. Reservar
+                // el array evita un `Vec` nuevo en cada muestra de las esquinas.
+                let mut stack = [0f32; 16];
+                let locations: Vec<f32>;
+                let locations: &[f32] = if points.len() <= stack.len() {
+                    for (index, point) in points.iter().enumerate() {
+                        stack[index] = point.location;
+                    }
+                    &stack[..points.len()]
+                } else {
+                    locations = points.iter().map(|point| point.location).collect();
+                    &locations
+                };
                 let input = self.eval(coordinate, x, y, z);
                 // El inicio del intervalo es la última localización menor o igual que
                 // el valor: primera localización mayor, menos uno.
@@ -827,6 +905,52 @@ fn load_noise_parameters(dir: &Path) -> Result<HashMap<String, NoiseParameters>,
     Ok(parameters)
 }
 
+/// Hasher rápido para claves de enteros. El de la librería estándar es SipHash, pensado
+/// contra ataques, y aquí la clave es un puntero y tres coordenadas.
+#[derive(Clone, Copy, Default)]
+struct FxBuild;
+
+impl BuildHasher for FxBuild {
+    type Hasher = FxHasher;
+
+    fn build_hasher(&self) -> FxHasher {
+        FxHasher(0)
+    }
+}
+
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        let mut offset = 0;
+        while offset + 8 <= bytes.len() {
+            let mut chunk = [0u8; 8];
+            chunk.copy_from_slice(&bytes[offset..offset + 8]);
+            self.write_u64(u64::from_le_bytes(chunk));
+            offset += 8;
+        }
+        for &byte in &bytes[offset..] {
+            self.write_u8(byte);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = self
+            .0
+            .wrapping_add(value)
+            .rotate_left(5)
+            .wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+
+    fn write_u8(&mut self, value: u8) {
+        self.write_u64(u64::from(value));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -945,7 +1069,7 @@ mod tests {
         let mut failures = Vec::new();
         for (name, expected) in EXPECTED {
             for (point, expected_value) in POINTS.iter().zip(expected) {
-                let value = match world.functions.get(name) {
+                let value = match world.shared.functions.get(name) {
                     Some(node) => world.eval(node, point.0, point.1, point.2),
                     None => router.sample(name, point.0, point.1, point.2),
                 };

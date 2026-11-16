@@ -296,6 +296,7 @@ fn build_tree(mut children: Vec<Node>) -> Node {
 }
 
 /// La lista de biomas con su árbol de búsqueda. Elige el bioma de un clima dado.
+#[derive(Clone)]
 pub struct ParameterList {
     root: Node,
     /// La última hoja encontrada, como candidato inicial de la siguiente búsqueda
