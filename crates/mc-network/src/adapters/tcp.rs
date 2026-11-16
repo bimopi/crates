@@ -36,6 +36,11 @@ pub struct TcpTransport {
 impl TcpTransport {
     pub fn new(stream: TcpStream) -> io::Result<Self> {
         stream.set_read_timeout(Some(READ_TIMEOUT))?;
+        // Sin esto `write` bloquea para siempre con un cliente que dejó de leer y
+        // `WRITE_PATIENCE` nunca actúa.
+        stream.set_write_timeout(Some(WRITE_PATIENCE))?;
+        // Paquetes pequeños (movimiento, keepalive) sin esperar a Nagle: menos latencia.
+        stream.set_nodelay(true)?;
         Ok(Self { stream })
     }
 }

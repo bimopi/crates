@@ -91,6 +91,10 @@ pub enum ServerboundPacket {
     ContainerClose {
         container_id: i32,
     },
+    /// Respuesta del cliente al keepalive del servidor.
+    KeepAlive {
+        id: i64,
+    },
     ClientCommand {
         action: i32,
     },

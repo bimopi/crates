@@ -11,6 +11,34 @@ fn chunk_local_index(position: BlockCoord) -> usize {
     local_y * 256 + position.z.rem_euclid(16) as usize * 16 + position.x.rem_euclid(16) as usize
 }
 
+/// Índice de una celda dentro de las ediciones de su chunk (orden del paquete).
+fn override_index(position: BlockCoord) -> usize {
+    let y = (position.y - MIN_Y) as usize;
+    (y / 16) * 4096
+        + (y % 16) * 256
+        + position.z.rem_euclid(16) as usize * 16
+        + position.x.rem_euclid(16) as usize
+}
+
+/// Chunks cuya luz cambia si cambia esta celda. `light::compute` mira un bloque más
+/// allá del borde, así que un vecino solo depende de la celda si está en el borde que
+/// comparten: una celda interior afecta a 1 chunk en vez de 9 (la esquina, a 4).
+pub fn light_dependents(position: BlockCoord) -> Vec<(i32, i32)> {
+    let (chunk_x, chunk_z) = (position.x.div_euclid(16), position.z.div_euclid(16));
+    let side = |local: i32| match local {
+        0 => -1..=0,
+        15 => 0..=1,
+        _ => 0..=0,
+    };
+    let mut chunks = Vec::with_capacity(4);
+    for dx in side(position.x.rem_euclid(16)) {
+        for dz in side(position.z.rem_euclid(16)) {
+            chunks.push((chunk_x + dx, chunk_z + dz));
+        }
+    }
+    chunks
+}
+
 impl WorldState {
     pub fn block_state(&self, position: BlockCoord) -> i32 {
         self.overrides
@@ -26,8 +54,17 @@ impl WorldState {
         if self.block_state(position) == state {
             return false;
         }
-        self.overrides.insert(position, state);
-        self.index_override(position, state);
+        let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+        if self.terrain.contains_key(&chunk) && self.terrain_block(position) == state {
+            // Vuelve a ser lo que generó el terreno: no hace falta recordarlo. Así el agua
+            // que se seca o el bloque puesto y quitado no dejan el chunk "editado" para
+            // siempre (luz cara, caché de luz y archivo del mundo que solo crecen).
+            self.overrides.remove(&position);
+            self.forget_override(position);
+        } else {
+            self.overrides.insert(position, state);
+            self.index_override(position, state);
+        }
         self.dirty = true;
         self.wake_fluid(position);
         self.enqueue_neighbor_checks(position);
@@ -45,22 +82,34 @@ impl WorldState {
     }
 
     fn index_override(&mut self, position: BlockCoord, state: i32) {
-        // La luz de una celda depende de sus vecinos: se tira la caché del chunk y de sus ocho vecinos.
-        let (chunk_x, chunk_z) = (position.x.div_euclid(16), position.z.div_euclid(16));
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                self.light_cache.remove(&(chunk_x + dx, chunk_z + dz));
-            }
-        }
-        let y = (position.y - MIN_Y) as usize;
-        let index = (y / 16) * 4096
-            + (y % 16) * 256
-            + position.z.rem_euclid(16) as usize * 16
-            + position.x.rem_euclid(16) as usize;
+        self.invalidate_light_at(position);
         self.chunk_overrides
             .entry((position.x.div_euclid(16), position.z.div_euclid(16)))
             .or_default()
-            .insert(index, state);
+            .insert(override_index(position), state);
+    }
+
+    /// Quita una celda del índice por chunk; un chunk sin ediciones deja de contar como editado.
+    fn forget_override(&mut self, position: BlockCoord) {
+        self.invalidate_light_at(position);
+        let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+        if let Some(cells) = self.chunk_overrides.get_mut(&chunk) {
+            cells.remove(&override_index(position));
+            if cells.is_empty() {
+                self.chunk_overrides.remove(&chunk);
+            }
+        }
+    }
+
+    /// Tira la luz guardada de los chunks que dependen de esta celda.
+    fn invalidate_light_at(&mut self, position: BlockCoord) {
+        for chunk in light_dependents(position) {
+            self.light_cache.remove(&chunk);
+        }
+    }
+
+    pub fn override_count(&self) -> usize {
+        self.overrides.len()
     }
 
     pub fn overrides(&self) -> impl Iterator<Item = (BlockCoord, i32)> + '_ {

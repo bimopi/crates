@@ -3,12 +3,11 @@ impl WorldState {
         self.time
     }
 
-    /// Avanza el reloj del mundo `ticks` tics. Se guarda con el resto del mundo.
+    /// Avanza el reloj del mundo `ticks` tics. No marca el mundo como cambiado: si lo
+    /// hiciera, el archivo entero se reescribiría cada 2 s aunque nadie tocara nada. La
+    /// hora se guarda con el siguiente cambio real y siempre al cerrar.
     pub fn advance_time(&mut self, ticks: i64) {
-        if ticks != 0 {
-            self.time += ticks;
-            self.dirty = true;
-        }
+        self.time += ticks;
     }
 
     pub fn set_time(&mut self, ticks: i64) {

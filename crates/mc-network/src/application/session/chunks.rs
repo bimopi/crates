@@ -201,11 +201,19 @@ where
         Ok(ids)
     }
 
-    /// Recalcula y anuncia la luz del chunk que contiene `position`.
+    /// Recalcula y anuncia la luz de los chunks que dependen de `position`: solo el suyo
+    /// si la celda es interior, y el vecino si está en su borde (antes, siempre 9 chunks
+    /// enteros por cada bloque, unos 300 KB a cada jugador).
     fn update_light(&mut self, position: BlockCoord) -> Result<(), SessionError> {
-        let chunk_x = chunk_coord(f64::from(position.x));
-        let chunk_z = chunk_coord(f64::from(position.z));
-        self.broadcast_light_around(chunk_x, chunk_z)
+        let chunks = light_dependents(position);
+        {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.prefill_light(&chunks);
+        }
+        for (x, z) in chunks {
+            self.broadcast_light(x, z)?;
+        }
+        Ok(())
     }
 
     /// Anuncia la luz del chunk y de sus ocho vecinos: un cambio cerca del borde

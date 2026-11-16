@@ -104,3 +104,42 @@ cargo test -p mc-server loot_drops         # el adaptador con blocks.json real
 ```powershell
 $env:MC_DATA_DIR = "original/src/data/minecraft"; cargo run -p mc-server
 ```
+
+## Auditoría de rendimiento, memoria y lógica (después de fusionar #2, #3 y #4)
+
+Se revisó todo el código fusionado. Esto quedó **corregido** (con tests):
+
+| Problema | Efecto | Arreglo |
+|---|---|---|
+| Un cliente colgado (sin FIN o que no lee) nunca se desconectaba | Hilo bloqueado para siempre y su cola de difusión crecía sin límite (fuga de memoria) | `set_write_timeout` + `TCP_NODELAY`; el keepalive del cliente (`0x1C`) se lee y sin respuesta en 30 s se corta; colas por conexión acotadas (`sync_channel` de 4096) y quien se llena se retira |
+| El terreno generado (~400 KB por chunk) no se liberaba nunca | Explorar hacía crecer la RAM sin límite | `WorldState::evict_far_terrain`: cada 2 s se libera lo que está a más de 12 chunks de todo jugador, sin ediciones cerca, sin criaturas y con más de 60 s; se regenera igual si alguien vuelve |
+| Una celda que volvía a su valor de terreno seguía guardada como edición | El chunk quedaba "editado" para siempre (luz cara), y el archivo del mundo y la caché de luz solo crecían | `set_block_state` la olvida si el terreno está en memoria |
+| El reloj marcaba el mundo como cambiado cada tic | `world-overrides.txt` entero se reescribía y sincronizaba cada 2 s, con el mundo bloqueado | La hora ya no marca cambios; el texto se arma con el candado y el disco va después (`world_file::render` + `write_rendered`) |
+| Cada bloque cambiado reenviaba la luz de 9 chunks enteros (~300 KB) a cada jugador, y el tick la recalculaba sin caché con el mundo bloqueado | Tirones de tick y mucho trabajo de luz en el cliente (FPS) | `light_dependents`: solo el chunk de la celda y los vecinos si está en su borde (`light::compute` mira un bloque más allá); el tick usa la caché y `prefill_light` en paralelo y manda tras soltar el candado |
+| La paleta de un chunk con >256 estados o >8 biomas daba error | El jugador se desconectaba cada vez que se acercaba a esa sección | Paleta global como vanilla (`Strategy`: 16 bits bloques, 7 bits biomas); índice de paleta con `HashMap` en vez de búsqueda lineal |
+| El bucle de 20 TPS dormía 50 ms **después** del trabajo | El servidor iba por debajo de 20 TPS con carga | Reloj por fecha límite |
+| La supervivencia tiraba el resto de cada intervalo | Hambre, ahogo y vacío iban más lentos que en vanilla | Se consume solo el tiempo de los tics enteros |
+| Buscar la propia posición copiaba la lista entera de jugadores, varias veces por paquete | O(N²) con muchos jugadores | `PlayerRegistry::get` y `count` |
+| Cada jugador reescribía y sincronizaba `players.txt` cada 2 s aunque no se moviera | E/S constante | Solo se guarda si cambió |
+| Un bloque que cae y no cabe dejaba un objeto invisible | Objeto perdido y fuga en la lista de objetos | `FallingEvents::dropped`: se anuncia y se revela |
+| La arena que cae al vacío caía para siempre | Paquete de posición a todos cada tic, para siempre | Se retira por debajo de `MIN_Y - 64` |
+| La cola de fluidos desbordada perdía su deduplicación | Inundaciones grandes llenaban la cola de duplicados | Solo salen del conjunto las celdas del lote |
+| `max-players` se leía pero no se aplicaba, y la lista mostraba 0 jugadores | Configuración sin efecto | Login rechazado con "El servidor está lleno"; la lista muestra los conectados de verdad |
+| "salió del juego" al cortar una conexión que nunca entró | Mensaje falso | Solo para quien llegó a entrar |
+| Los bloques que caen por falta de soporte (#4) usaban "un objeto por bloque" | Trigo maduro arrancado así sin semillas extra, etc. | Pasan por las tablas de botín (`tick_neighbor_updates_with_drops`) |
+
+**Pendiente** (detectado, no tocado aún; por impacto):
+
+1. **Filtrar paquetes por distancia**: hoy movimiento, criaturas, objetos y luz van a todos los jugadores aunque no tengan cargado ese chunk. Etiquetar cada difusión con su chunk y filtrar en `flush_outgoing` con `loaded_chunks`. Es lo que más carga quita al cliente (FPS) con varios jugadores.
+2. **Comprimir una vez por difusión**: cada sesión descomprime y vuelve a comprimir cada paquete difundido (O(N²) de CPU). Comprimir en el difusor y compartir con `Arc<[u8]>`.
+3. **Criaturas con movimiento relativo** (`MoveEntityPos`) en vez de posición absoluta cada tic, y agrupar cambios de bloque por sección (`SectionBlocksUpdate`).
+4. **Ritmo de envío de chunks**: hoy van los 441 de golpe; usar `ChunkBatchReceived` para no dar tirones al entrar o al teletransportarse.
+5. **Un solo grupo de generadores** compartido por el servidor (hoy hasta 8 por conexión).
+6. **Luz entre chunks**: `light::compute` solo mira 1 bloque del vecino, así que una antorcha a 2–14 bloques del borde no ilumina el chunk de al lado (costuras de luz). Arreglarlo cuesta más cálculo: hacerlo junto con una luz incremental.
+7. Fusión de objetos del suelo O(n²) por tic (agrupar por celda), tope para criaturas persistentes y `BufWriter` en el transporte.
+
+### Compatibilidad de versiones y Bedrock (#2), estado verificado
+
+- `server.properties` tiene `server-version` (hoy solo `26.3`), `server-port`, `max-players`, `enable-java-compatibility` y `enable-bedrock-compatibility`. El archivo se crea al primer arranque.
+- El handshake acepta solo el protocolo nativo (777). Los clientes 1.21–26.2 (767–776) reciben un mensaje claro con su versión; los desconocidos también.
+- **Aún no hay traductor de versiones ni puerta Bedrock**: los dos interruptores existen, pero activarlos impide arrancar a propósito, con un mensaje, hasta que existan los adaptadores. Es la fase 10 del ROADMAP. Encaja como adaptadores en `mc-network` (un códec por protocolo que traduzca al modelo de 26.3) y, para Bedrock, un listener UDP/RakNet aparte, con su `bedrock-port` en `server.properties`.

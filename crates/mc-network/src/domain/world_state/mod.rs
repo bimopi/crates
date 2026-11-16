@@ -122,6 +122,10 @@ pub struct FallingEvents {
     pub placed: Vec<(BlockCoord, i32)>,
     /// Casillas a revisar por si encadenan otra caída (encima de las que aterrizaron).
     pub pending: Vec<BlockCoord>,
+    /// Objetos que soltó un bloque que no pudo colocarse. Aún no son visibles: el
+    /// llamante los anuncia y los revela (antes nadie lo hacía y se quedaban ocultos
+    /// para siempre en la lista de objetos, sin caducar ni poder recogerse).
+    pub dropped: Vec<GroundDrop>,
 }
 
 /// UUID de la entidad de un bloque que cae, con el prefijo `0xFA00`, como el TNT.
@@ -162,6 +166,9 @@ pub struct WorldState {
     neighbor_check_set: HashSet<BlockCoord>,
     /// Luz ya calculada de los chunks editados; se tira al cambiar el chunk o un vecino.
     light_cache: HashMap<(i32, i32), ChunkLight>,
+    /// Cuándo se generó cada chunk de `terrain`: uno recién hecho no se libera aunque el
+    /// registro de jugadores aún no refleje el teletransporte que lo pidió.
+    terrain_born: HashMap<(i32, i32), Instant>,
     /// Terreno de los chunks ya calculados, por columna en orden z·16 + x.
     terrain: HashMap<(i32, i32), ChunkTerrain>,
     mobs: Vec<Mob>,
@@ -191,6 +198,7 @@ impl Default for WorldState {
             neighbor_check_set: HashSet::new(),
             light_cache: HashMap::new(),
             terrain: HashMap::new(),
+            terrain_born: HashMap::new(),
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
@@ -235,14 +243,61 @@ mod tests {
     }
 
     #[test]
-    fn the_clock_advances_and_is_saved() {
+    fn light_only_depends_on_the_chunk_unless_the_cell_is_on_its_border() {
+        let mut inner = light_dependents(BlockCoord::new(5, 70, 9));
+        inner.sort();
+        assert_eq!(inner, vec![(0, 0)]);
+        let mut edge = light_dependents(BlockCoord::new(15, 70, 9));
+        edge.sort();
+        assert_eq!(edge, vec![(0, 0), (1, 0)]);
+        let mut corner = light_dependents(BlockCoord::new(-16, 70, 0));
+        corner.sort();
+        assert_eq!(corner, vec![(-2, -1), (-2, 0), (-1, -1), (-1, 0)]);
+    }
+
+    #[test]
+    fn far_untouched_terrain_is_freed_and_edited_or_near_terrain_is_kept() {
+        let mut world = WorldState::flat();
+        let before = world.terrain_chunks();
+        assert!(before > 4);
+        // Un chunk con ediciones lejos de todos: se conserva él y sus vecinos.
+        world.set_block_state(BlockCoord::new(0, 90, 0), BLOCK_STATE_STONE);
+        let freed = world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO);
+        assert!(freed > 0);
+        assert!(world.has_terrain(0, 0));
+        assert!(world.has_terrain(1, 1));
+        assert_eq!(world.terrain_chunks(), before - freed);
+        // Con un jugador cerca no se libera nada más.
+        let freed = world.evict_far_terrain(&[(0.0, 0.0)], 10, Duration::ZERO);
+        assert_eq!(freed, 0);
+    }
+
+    #[test]
+    fn a_cell_put_back_to_its_terrain_is_forgotten() {
+        let mut world = WorldState::flat();
+        let cell = BlockCoord::new(3, 90, 3);
+        let original = world.block_state(cell);
+        assert!(world.set_block_state(cell, BLOCK_STATE_STONE));
+        assert!(world.chunk_is_edited(0, 0));
+        assert!(world.set_block_state(cell, original));
+        assert!(!world.chunk_is_edited(0, 0), "el chunk vuelve a ser terreno puro");
+        assert_eq!(world.overrides().count(), 0);
+        assert_eq!(world.block_state(cell), original);
+    }
+
+    #[test]
+    fn the_clock_advances_without_forcing_a_save() {
+        // Antes cada tic marcaba el mundo y el archivo entero se reescribía cada 2 s.
         let mut world = WorldState::flat();
         assert!(!world.take_dirty());
         world.advance_time(20);
         assert_eq!(world.time(), 20);
-        assert!(world.take_dirty());
-        world.advance_time(0);
         assert!(!world.take_dirty());
+        // La hora viaja con el siguiente guardado real.
+        world.set_block_state(BlockCoord::new(0, 90, 0), BLOCK_STATE_STONE);
+        assert!(world.take_dirty());
+        assert!(crate::adapters::world_file::render(&world).starts_with("@time 20
+"));
     }
 
     #[test]
@@ -553,6 +608,9 @@ mod tests {
         let events = world.step_falling(1);
         assert!(events.removed.contains(&12));
         assert!(events.placed.is_empty());
+        // El tick tiene que anunciarlo: antes el objeto se quedaba oculto para siempre.
+        assert_eq!(events.dropped.len(), 1);
+        assert_eq!(events.dropped[0].entity_id, 12);
         assert_eq!(
             world.block_state(BlockCoord::new(4, 70, 4)),
             BLOCK_STATE_AIR + 1
@@ -562,6 +620,48 @@ mod tests {
         let drops = world.drops();
         assert_eq!(drops.len(), 1);
         assert_eq!(drops[0].stack, ItemStack::one(88));
+    }
+
+    #[test]
+    fn an_overflowing_fluid_queue_keeps_no_duplicates() {
+        let mut world = WorldState::flat();
+        let cells: Vec<BlockCoord> = (0..80)
+            .flat_map(|x| (0..80).map(move |z| BlockCoord::new(x, 100, z)))
+            .collect();
+        for cell in &cells {
+            world.set_block_state(*cell, fluid::WATER);
+        }
+        assert!(world.fluids.len() > MAX_FLUID_UPDATES);
+        world.step_fluids();
+        // Las que quedaron para el siguiente tic se vuelven a despertar: no se duplican.
+        for cell in &cells {
+            world.wake_fluid(*cell);
+        }
+        let unique: HashSet<BlockCoord> = world.fluids.iter().copied().collect();
+        assert_eq!(unique.len(), world.fluids.len());
+        assert_eq!(world.fluid_pending.len(), world.fluids.len());
+    }
+
+    #[test]
+    fn a_block_falling_into_the_void_is_removed() {
+        let mut world = WorldState::flat();
+        // Una columna vacía hasta el fondo del mundo.
+        for y in MIN_Y..=70 {
+            world.set_block_state(BlockCoord::new(6, y, 6), BLOCK_STATE_AIR);
+        }
+        world.set_block_state(BlockCoord::new(6, 70, 6), sand());
+        world
+            .check_falling(13, BlockCoord::new(6, 70, 6))
+            .expect("empieza a caer");
+        let mut removed = false;
+        for _ in 0..2000 {
+            if world.step_falling(1).removed.contains(&13) {
+                removed = true;
+                break;
+            }
+        }
+        assert!(removed, "cae al vacío y se retira");
+        assert!(world.falling().is_empty());
     }
 
     #[test]

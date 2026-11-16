@@ -103,17 +103,27 @@ fn parse_setting(
 }
 
 pub fn save(path: &Path, world: &WorldState) -> io::Result<()> {
-    let mut text = String::new();
-    text.push_str(&format!("@time {}\n", world.time()));
-    text.push_str(&format!("@difficulty {}\n", world.difficulty()));
-    text.push_str(&format!("@weather {}\n", world.weather()));
+    write_rendered(path, &render(world))
+}
+
+/// El texto del archivo del mundo. Es lo único que necesita el mundo bloqueado: el
+/// llamante puede soltar el candado antes de `write_rendered`, que hace la E/S y el
+/// `fsync`, para que el tick y las sesiones no esperen al disco.
+pub fn render(world: &WorldState) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::with_capacity(64 + world.override_count() * 20);
+    // Escribir en un `String` no falla.
+    let _ = writeln!(text, "@time {}", world.time());
+    let _ = writeln!(text, "@difficulty {}", world.difficulty());
+    let _ = writeln!(text, "@weather {}", world.weather());
     for (position, state) in world.overrides() {
-        text.push_str(&format!(
-            "{} {} {} {}\n",
-            position.x, position.y, position.z, state
-        ));
+        let _ = writeln!(text, "{} {} {} {}", position.x, position.y, position.z, state);
     }
-    crate::adapters::atomic_file::write(path, &text)
+    text
+}
+
+pub fn write_rendered(path: &Path, text: &str) -> io::Result<()> {
+    crate::adapters::atomic_file::write(path, text)
 }
 
 #[cfg(test)]

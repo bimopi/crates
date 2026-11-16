@@ -13,6 +13,11 @@ const MIN_BLOCK_BITS: u32 = 4;
 const MAX_BLOCK_BITS: u32 = 8;
 const MIN_BIOME_BITS: u32 = 1;
 const MAX_BIOME_BITS: u32 = 3;
+/// Bits de la paleta global (`Strategy.globalPaletteBitsInMemory`): techo de log2 del
+/// tamaño del registro. 26.3 tiene 35 723 estados de bloque (16 bits) y 67 biomas (7).
+/// Por encima de `MAX_*_BITS` vanilla deja de usar paleta y escribe los ids tal cual.
+const GLOBAL_BLOCK_BITS: u32 = 16;
+const GLOBAL_BIOME_BITS: u32 = 7;
 const LIGHT_SECTION_BYTES: usize = 2048;
 
 pub fn write_chunk(
@@ -46,7 +51,13 @@ fn write_chunk_body(
 fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result<Vec<u8>, CodecError> {
     // Los biomas son iguales en todas las secciones: su contenedor se codifica una vez.
     let mut biome_container = Vec::new();
-    write_palette(&mut biome_container, &biome_cells(biomes), MIN_BIOME_BITS, MAX_BIOME_BITS)?;
+    write_palette(
+        &mut biome_container,
+        &biome_cells(biomes),
+        MIN_BIOME_BITS,
+        MAX_BIOME_BITS,
+        GLOBAL_BIOME_BITS,
+    )?;
     let mut out = Vec::new();
     for section in 0..SECTION_COUNT {
         let cells = &block_states[section * SECTION_CELLS..(section + 1) * SECTION_CELLS];
@@ -56,7 +67,7 @@ fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result
             .count() as i16;
         out.extend_from_slice(&non_air.to_be_bytes());
         out.extend_from_slice(&0i16.to_be_bytes());
-        write_palette(&mut out, cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS)?;
+        write_palette(&mut out, cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS, GLOBAL_BLOCK_BITS)?;
         out.extend_from_slice(&biome_container);
     }
     Ok(out)
@@ -68,12 +79,16 @@ fn biome_cells(biomes: &[i32; BIOME_COLUMNS]) -> Vec<i32> {
 }
 
 /// Contenedor paletizado de vanilla: si todas las celdas son iguales va un solo valor;
-/// si no, una paleta con los estados y los índices empaquetados en longs.
+/// si no, una paleta con los estados y los índices empaquetados en longs; y si la
+/// paleta no cabe en `max_bits`, la paleta global (los ids directos, sin lista).
+/// Antes ese último caso devolvía error y el jugador se desconectaba cada vez que se
+/// acercaba a una sección con más de 256 estados o más de 8 biomas distintos.
 fn write_palette(
     out: &mut Vec<u8>,
     cells: &[i32],
     min_bits: u32,
     max_bits: u32,
+    global_bits: u32,
 ) -> Result<(), CodecError> {
     if let Some(&first) = cells.first() {
         if cells.iter().all(|state| *state == first) {
@@ -82,11 +97,15 @@ fn write_palette(
             return Ok(());
         }
     }
+    // Paleta en orden de aparición, con su índice en un mapa: buscarlo celda a celda
+    // en la lista costaba 4096 × tamaño de paleta por sección.
     let mut palette: Vec<i32> = Vec::new();
+    let mut index_of: std::collections::HashMap<i32, u64> = std::collections::HashMap::new();
     for state in cells {
-        if !palette.contains(state) {
+        index_of.entry(*state).or_insert_with(|| {
             palette.push(*state);
-        }
+            (palette.len() - 1) as u64
+        });
     }
 
     let mut bits = min_bits;
@@ -94,7 +113,12 @@ fn write_palette(
         bits += 1;
     }
     if bits > max_bits {
-        return Err(CodecError::PaletteTooLarge(palette.len()));
+        if cells.iter().any(|state| *state < 0 || (*state as u64) >> global_bits != 0) {
+            return Err(CodecError::PaletteTooLarge(palette.len()));
+        }
+        out.push(global_bits as u8);
+        write_packed(out, cells.iter().map(|state| *state as u64), cells.len(), global_bits);
+        return Ok(());
     }
 
     out.push(bits as u8);
@@ -102,22 +126,22 @@ fn write_palette(
     for state in &palette {
         varint::write(out, *state);
     }
+    write_packed(out, cells.iter().map(|state| index_of[state]), cells.len(), bits);
+    Ok(())
+}
 
+/// Empaqueta valores de `bits` bits en longs sin partir ninguno entre dos longs
+/// (`SimpleBitStorage`), sin prefijo de longitud (formato de 1.21.5+).
+fn write_packed(out: &mut Vec<u8>, values: impl Iterator<Item = u64>, count: usize, bits: u32) {
     let per_long = (64 / bits) as usize;
-    let mut data = vec![0u64; cells.len().div_ceil(per_long)];
-    for (index, state) in cells.iter().enumerate() {
-        let value = palette
-            .iter()
-            .position(|candidate| candidate == state)
-            .unwrap_or(0) as u64;
-        let long = index / per_long;
+    let mut data = vec![0u64; count.div_ceil(per_long)];
+    for (index, value) in values.enumerate() {
         let shift = (index % per_long) as u32 * bits;
-        data[long] |= value << shift;
+        data[index / per_long] |= value << shift;
     }
     for long in data {
         out.extend_from_slice(&long.to_be_bytes());
     }
-    Ok(())
 }
 
 /// Escribe la luz de un chunk: cuatro máscaras y las secciones con datos.
@@ -182,7 +206,7 @@ mod tests {
     #[test]
     fn one_biome_everywhere_is_a_single_value_container() {
         let mut out = Vec::new();
-        write_palette(&mut out, &biome_cells(&[7; 16]), MIN_BIOME_BITS, MAX_BIOME_BITS).unwrap();
+        write_palette(&mut out, &biome_cells(&[7; 16]), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS).unwrap();
         assert_eq!(out, vec![0, 7]);
     }
 
@@ -191,10 +215,41 @@ mod tests {
         let mut biomes = [1; 16];
         biomes[15] = 2;
         let mut out = Vec::new();
-        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS).unwrap();
+        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS).unwrap();
         // Bits por índice, tamaño de la paleta y las dos entradas.
         assert_eq!(out[0], 1);
         assert_eq!(out[1], 2);
         assert_eq!(&out[2..4], &[1, 2]);
+    }
+
+    #[test]
+    fn nine_biomes_switch_to_the_global_palette_instead_of_failing() {
+        // Más de 8 biomas no caben en 3 bits.
+        let mut biomes = [1; 16];
+        for (index, biome) in [2, 3, 4, 5, 6, 7, 8, 66].into_iter().enumerate() {
+            biomes[index] = biome;
+        }
+        let mut out = Vec::new();
+        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS)
+            .unwrap();
+        // 7 bits, sin paleta, 64 celdas a 9 por long = 8 longs.
+        assert_eq!(out[0], 7);
+        assert_eq!(out.len(), 1 + 8 * 8);
+        let first = u64::from_be_bytes(out[1..9].try_into().unwrap());
+        assert_eq!(first & 0x7f, 2, "la celda 0 lleva el id directo");
+        assert_eq!((first >> 7) & 0x7f, 3);
+    }
+
+    #[test]
+    fn a_section_with_300_states_uses_16_bit_global_ids() {
+        let cells: Vec<i32> = (0..4096).map(|index| index % 300 + 1).collect();
+        let mut out = Vec::new();
+        write_palette(&mut out, &cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS, GLOBAL_BLOCK_BITS).unwrap();
+        assert_eq!(out[0], 16);
+        // 4096 celdas a 4 por long.
+        assert_eq!(out.len(), 1 + 1024 * 8);
+        let first = u64::from_be_bytes(out[1..9].try_into().unwrap());
+        assert_eq!(first & 0xffff, 1);
+        assert_eq!((first >> 16) & 0xffff, 2);
     }
 }

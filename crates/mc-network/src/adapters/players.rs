@@ -104,6 +104,21 @@ impl PlayerRegistry for InMemoryPlayers {
             .unwrap_or_default()
     }
 
+    fn get(&self, entity_id: i32) -> Option<PlayerSnapshot> {
+        self.players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&entity_id)
+            .cloned()
+    }
+
+    fn count(&self) -> usize {
+        self.players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
     fn snapshot(&self) -> Vec<PlayerSnapshot> {
         self.players
             .lock()

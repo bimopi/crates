@@ -145,9 +145,7 @@ where
 
     fn feet(&self) -> Option<(f64, f64, f64)> {
         self.entities
-            .snapshot()
-            .into_iter()
-            .find(|player| player.entity_id == self.entity_id)
+            .get(self.entity_id)
             .map(|player| (player.x, player.y, player.z))
     }
 
@@ -183,9 +181,7 @@ where
     /// Ángulos actuales del jugador según el registro de entidades.
     fn look_angles(&self) -> (f32, f32) {
         self.entities
-            .snapshot()
-            .into_iter()
-            .find(|player| player.entity_id == self.entity_id)
+            .get(self.entity_id)
             .map(|player| (player.yaw, player.pitch))
             .unwrap_or((self.sent_yaw, self.sent_pitch))
     }

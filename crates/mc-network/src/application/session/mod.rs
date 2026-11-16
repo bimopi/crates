@@ -27,7 +27,7 @@ use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
 use crate::domain::vanilla_chunk::VanillaChunkGen;
 use crate::domain::{
-    falling_entity_uuid, is_valid_player_name, BlockCoord, ClientIntent, ClientboundPacket,
+    falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent, ClientboundPacket,
     ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
     PlayerSnapshot, ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState,
     FALLING_ENTITY_TYPE,
@@ -44,6 +44,10 @@ use crate::application::world_tick;
 
 const VANILLA_FEATURE: &str = "minecraft:vanilla";
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+/// Sin respuesta al keepalive en este tiempo, el cliente se da por caído (vanilla: 15 s;
+/// aquí más margen para clientes lentos). Así una conexión muerta sin FIN no queda
+/// para siempre con su cola de difusión creciendo.
+const KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Cada cuánto se guarda al jugador, para que un cierre no pierda lo último.
 const PLAYER_SAVE_INTERVAL: Duration = Duration::from_secs(2);
 /// Cada cuánto se reenvía una corrección que el cliente aún no ha confirmado.
@@ -127,6 +131,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     configuration_stage: ConfigurationStage,
     last_keep_alive: Instant,
     keep_alive_id: i64,
+    /// Cuándo se mandó el keepalive que el cliente aún no ha contestado.
+    keep_alive_pending: Option<Instant>,
     teleport_id: i32,
     awaiting_teleport: Option<PendingTeleport>,
     /// Radio de chunks efectivo: el de la distancia de vista del cliente, sin pasar del máximo.
@@ -152,6 +158,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     breath: Breath,
     vitals_at: Instant,
     last_player_save: Instant,
+    /// Lo último que se guardó de este jugador, para no reescribir lo mismo.
+    last_saved_player: Option<StoredPlayer>,
     fall_distance: f32,
     dead: bool,
     breaking: Option<(BlockCoord, Instant)>,
@@ -210,6 +218,7 @@ where
             configuration_stage: ConfigurationStage::AwaitingKnownPacks,
             last_keep_alive: Instant::now(),
             keep_alive_id: 0,
+            keep_alive_pending: None,
             teleport_id: 0,
             awaiting_teleport: None,
             view_distance: MAX_VIEW_DISTANCE,
@@ -234,6 +243,7 @@ where
             breath: Breath::FRESH,
             vitals_at: Instant::now(),
             last_player_save: Instant::now(),
+            last_saved_player: None,
             fall_distance: 0.0,
             dead: false,
             breaking: None,
@@ -292,9 +302,17 @@ where
 
     fn flush_outgoing(&mut self) -> Result<(), SessionError> {
         let mut pending = Vec::new();
+        let mut dropped = false;
         if let Some(receiver) = &self.chat_rx {
-            while let Ok(bytes) = receiver.try_recv() {
-                pending.push(bytes);
+            loop {
+                match receiver.try_recv() {
+                    Ok(bytes) => pending.push(bytes),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => break,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                        dropped = true;
+                        break;
+                    }
+                }
             }
         }
         for bytes in pending {
@@ -306,6 +324,13 @@ where
             } else {
                 self.transport.write_all(&bytes)?;
             }
+        }
+        if dropped {
+            // El difusor nos retiró por tener la cola llena: el cliente no da abasto.
+            return Err(SessionError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "el cliente no lee lo que se le envía",
+            )));
         }
         Ok(())
     }
@@ -350,7 +375,11 @@ where
                     return Ok(false);
                 }
                 self.status_requested = true;
-                let status = self.status_source.current_status();
+                let mut status = self.status_source.current_status();
+                // La lista de servidores muestra cuántos hay de verdad, no un número fijo.
+                if let Some(players) = status.players.as_mut() {
+                    players.online = i32::try_from(self.entities.count()).unwrap_or(i32::MAX);
+                }
                 self.send(&ClientboundPacket::StatusResponse(status))?;
                 Ok(true)
             }
@@ -366,6 +395,15 @@ where
                     let reason = "Nombre de jugador no válido".to_owned();
                     self.send(&ClientboundPacket::LoginDisconnect { reason })?;
                     return Ok(false);
+                }
+                // `max-players` de server.properties: lleno es lleno, como vanilla.
+                if let Some(players) = self.status_source.current_status().players {
+                    let online = i32::try_from(self.entities.count()).unwrap_or(i32::MAX);
+                    if online >= players.max {
+                        let reason = "El servidor está lleno".to_owned();
+                        self.send(&ClientboundPacket::LoginDisconnect { reason })?;
+                        return Ok(false);
+                    }
                 }
                 let profile = self.profiles.offline_profile(&name);
                 let session_id = self.profiles.new_session_id();
@@ -513,6 +551,12 @@ where
             }
             ServerboundPacket::ContainerButtonClick { .. } => Ok(true),
             ServerboundPacket::ContainerClose { .. } => Ok(true),
+            ServerboundPacket::KeepAlive { id } => {
+                if id == self.keep_alive_id {
+                    self.keep_alive_pending = None;
+                }
+                Ok(true)
+            }
             ServerboundPacket::Chat { message } => {
                 let text = format!("<{}> {}", self.player_name, message);
                 println!("[chat] {text}");

@@ -57,12 +57,25 @@ where
     }
 
     fn keep_alive_if_due(&mut self) -> Result<(), SessionError> {
-        if self.state != ProtocolState::Play || self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL
+        if self.state != ProtocolState::Play {
+            return Ok(());
+        }
+        if self
+            .keep_alive_pending
+            .is_some_and(|sent| sent.elapsed() >= KEEP_ALIVE_TIMEOUT)
         {
+            return Err(SessionError::Io(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "el cliente no responde al keepalive",
+            )));
+        }
+        if self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL {
             return Ok(());
         }
         self.keep_alive_id += 1;
         self.last_keep_alive = Instant::now();
+        // Solo se espera al más antiguo sin contestar: el reloj no se reinicia.
+        self.keep_alive_pending.get_or_insert(self.last_keep_alive);
         self.send(&ClientboundPacket::KeepAlive {
             id: self.keep_alive_id,
         })

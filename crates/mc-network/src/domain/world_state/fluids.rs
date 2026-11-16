@@ -67,9 +67,14 @@ impl WorldState {
     /// vecinos para el siguiente tic. Devuelve los cambios `(posición, estado)`.
     pub fn step_fluids(&mut self) -> Vec<(BlockCoord, i32)> {
         let pending = std::mem::take(&mut self.fluids);
-        self.fluid_pending.clear();
         let mut pending = pending.into_iter();
         let batch: Vec<_> = pending.by_ref().take(MAX_FLUID_UPDATES).collect();
+        // Solo salen del conjunto las celdas de este lote. Las que esperan al siguiente
+        // tic siguen marcadas: si no, cada `wake_fluid` las volvía a encolar y en una
+        // inundación grande la cola se llenaba de duplicados y nunca se ponía al día.
+        for cell in &batch {
+            self.fluid_pending.remove(cell);
+        }
         self.fluids.extend(pending);
 
         let mut writes: Vec<(BlockCoord, i32)> = Vec::new();

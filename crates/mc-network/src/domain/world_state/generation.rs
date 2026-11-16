@@ -123,6 +123,66 @@ impl WorldState {
     pub fn insert_terrain(&mut self, chunk_x: i32, chunk_z: i32, generated: GeneratedChunk) {
         self.terrain
             .insert((chunk_x, chunk_z), ChunkTerrain::from_generated(generated));
+        self.terrain_born.insert((chunk_x, chunk_z), Instant::now());
+    }
+
+    /// Chunks de terreno en memoria.
+    pub fn terrain_chunks(&self) -> usize {
+        self.terrain.len()
+    }
+
+    /// Libera el terreno (≈400 KB por chunk) y la luz guardada de los chunks que nadie
+    /// puede estar viendo. Antes se quedaban para siempre: explorar hacía crecer la
+    /// memoria sin límite. El generador es determinista, así que un chunk liberado se
+    /// regenera igual si alguien vuelve.
+    ///
+    /// Se conserva un chunk si: está a `keep_radius` chunks o menos de algún jugador
+    /// (la distancia de vista más margen); él o un vecino tiene ediciones (el agua, la
+    /// luz y la física leen su terreno); hay una criatura encima; o se generó hace menos
+    /// de `min_age`. Devuelve cuántos se liberaron.
+    pub fn evict_far_terrain(
+        &mut self,
+        players: &[(f64, f64)],
+        keep_radius: i32,
+        min_age: Duration,
+    ) -> usize {
+        let player_chunks: Vec<(i32, i32)> = players
+            .iter()
+            .map(|(x, z)| (x.floor() as i32 >> 4, z.floor() as i32 >> 4))
+            .collect();
+        let mob_chunks: HashSet<(i32, i32)> = self
+            .mobs
+            .iter()
+            .map(|mob| (mob.x.floor() as i32 >> 4, mob.z.floor() as i32 >> 4))
+            .collect();
+        let near = |chunk: (i32, i32)| {
+            player_chunks.iter().any(|player| {
+                (chunk.0 - player.0).abs() <= keep_radius && (chunk.1 - player.1).abs() <= keep_radius
+            })
+        };
+        let doomed: Vec<(i32, i32)> = self
+            .terrain
+            .keys()
+            .copied()
+            .filter(|chunk| {
+                !near(*chunk)
+                    && !self.chunk_needs_light(chunk.0, chunk.1)
+                    && !mob_chunks.contains(chunk)
+                    && self
+                        .terrain_born
+                        .get(chunk)
+                        .is_none_or(|born| born.elapsed() >= min_age)
+            })
+            .collect();
+        for chunk in &doomed {
+            self.terrain.remove(chunk);
+            self.terrain_born.remove(chunk);
+            self.light_cache.remove(chunk);
+        }
+        // La luz guardada de chunks lejanos que ya no tienen terreno tampoco sirve.
+        let terrain = &self.terrain;
+        self.light_cache.retain(|chunk, _| terrain.contains_key(chunk));
+        doomed.len()
     }
 
     /// Estado de un bloque según el terreno generado, sin contar los cambios del jugador.

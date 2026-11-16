@@ -46,15 +46,19 @@ where
             return;
         }
         self.last_player_save = Instant::now();
-        self.player_store.save(&self.player_name, self.stored_player());
+        let current = self.stored_player();
+        // Un jugador quieto no reescribe ni sincroniza `players.txt` cada 2 s.
+        if self.last_saved_player.as_ref() == Some(&current) {
+            return;
+        }
+        self.player_store.save(&self.player_name, current.clone());
+        self.last_saved_player = Some(current);
     }
 
     fn stored_player(&self) -> StoredPlayer {
         let position = self
             .entities
-            .snapshot()
-            .into_iter()
-            .find(|player| player.entity_id == self.entity_id)
+            .get(self.entity_id)
             .map(|player| StoredPosition {
                 x: player.x,
                 y: player.y,
@@ -122,8 +126,8 @@ where
             ) {
                 self.broadcaster.broadcast(frame::encode(&payload));
             }
-        }
-        if !self.player_name.is_empty() {
+            // Solo quien llegó a entrar sale: una conexión cortada en el login o la
+            // configuración no anuncia una salida que nadie vio empezar.
             let text = format!("{} salió del juego", self.player_name);
             let _ = self.broadcast_system(text);
         }

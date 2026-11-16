@@ -107,7 +107,13 @@ impl WorldState {
                 events.moved.push((block.entity_id, after.1));
             }
             if !block.body.on_ground {
-                survivors.push(block);
+                // Por debajo del vacío ya no hay suelo que encontrar: se retira en vez de
+                // caer para siempre mandando su posición a todos cada tic.
+                if block.body.y < f64::from(MIN_Y) - 64.0 {
+                    events.removed.push(block.entity_id);
+                } else {
+                    survivors.push(block);
+                }
                 continue;
             }
             let cell = BlockCoord::new(
@@ -120,14 +126,16 @@ impl WorldState {
                     events.placed.push((cell, block.state));
                 }
             } else if let Some(item) = block_items::item_for_state(block.state) {
-                self.spawn_drop(GroundDrop::new(
+                let drop = GroundDrop::new(
                     block.entity_id,
                     block.uuid,
                     block.body.x,
                     block.body.y,
                     block.body.z,
                     ItemStack::one(item),
-                ));
+                );
+                self.spawn_drop(drop);
+                events.dropped.push(drop);
             }
             events.removed.push(block.entity_id);
             events.pending.push(cell.offset((0, 1, 0)));

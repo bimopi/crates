@@ -69,6 +69,6 @@ pub use server_status::{Players, ServerStatus, Version};
 pub use synchronized_registry::SynchronizedRegistry;
 pub use uuid::Uuid;
 pub use world_state::{
-    falling_entity_uuid, AbsoluteDrop, DropEvents, FallingBlock, FallingEvents, GroundDrop,
+    falling_entity_uuid, light_dependents, AbsoluteDrop, DropEvents, FallingBlock, FallingEvents, GroundDrop,
     PrimedTnt, RelativeDrop, WorldState,
 };

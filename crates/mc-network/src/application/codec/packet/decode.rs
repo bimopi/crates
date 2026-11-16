@@ -174,6 +174,10 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x13) => ServerboundPacket::ContainerClose {
             container_id: reader.read_varint()?,
         },
+        // `ServerboundKeepAlivePacket` en el juego de 26.3.
+        (ProtocolState::Play, 0x1C) => ServerboundPacket::KeepAlive {
+            id: reader.read_i64()?,
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
             return Ok(Decoded::Unknown { id })
         }

@@ -18,6 +18,7 @@ use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{Players, ServerStatus, Version};
+use mc_network::ports::PlayerRegistry;
 
 mod loot_drops;
 mod server_properties;
@@ -25,6 +26,11 @@ mod server_properties;
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// El terreno a más de esta distancia (en chunks) de todo jugador se libera: la
+/// distancia de vista máxima y dos de margen.
+const TERRAIN_KEEP_RADIUS: i32 = mc_network::domain::flat_world::MAX_VIEW_DISTANCE + 2;
+/// Un chunk recién generado no se libera antes de esto.
+const TERRAIN_MIN_AGE: Duration = Duration::from_secs(60);
 
 /// Cierre limpio: Ctrl+C pide guardar y salir en vez de cortar el proceso.
 #[cfg(windows)]
@@ -162,8 +168,21 @@ fn main() -> std::io::Result<()> {
         let world_path = &world_path;
         scope.spawn(move || {
             let encoder = StdJsonEncoder;
+            // Reloj por fecha límite: el trabajo del tic no se suma a la espera, así que el
+            // mundo va a 20 tics por segundo de verdad (antes 50 ms + lo que tardara el tic).
+            let mut next_tick = Instant::now() + TICK_INTERVAL;
             while !shutdown::requested() {
-                thread::sleep(TICK_INTERVAL);
+                let now = Instant::now();
+                if next_tick > now {
+                    thread::sleep(next_tick - now);
+                    next_tick += TICK_INTERVAL;
+                } else if now - next_tick > TICK_INTERVAL * 20 {
+                    // Más de un segundo atrás (pausa del sistema): se sigue desde ahora en
+                    // vez de encadenar cientos de tics seguidos.
+                    next_tick = now + TICK_INTERVAL;
+                } else {
+                    next_tick += TICK_INTERVAL;
+                }
                 let events = world
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -172,7 +191,7 @@ fn main() -> std::io::Result<()> {
                 world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
                 world_tick::tick_falling(world, players, chat, &encoder);
                 world_tick::tick_fluids(world, chat, &encoder);
-                world_tick::tick_neighbor_updates(world, players, chat, &encoder);
+                world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
                 world_tick::tick_mobs(world, players, chat, &encoder);
@@ -181,11 +200,22 @@ fn main() -> std::io::Result<()> {
         scope.spawn(move || {
             while !shutdown::requested() {
                 thread::sleep(SAVE_INTERVAL);
-                let mut guard = world
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if guard.take_dirty() {
-                    if let Err(error) = world_file::save(world_path, &guard) {
+                // Solo el texto se arma con el mundo bloqueado; el disco va después.
+                let positions: Vec<(f64, f64)> = players
+                    .snapshot()
+                    .iter()
+                    .map(|player| (player.x, player.z))
+                    .collect();
+                let text = {
+                    let mut guard = world
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
+                    guard.evict_far_terrain(&positions, TERRAIN_KEEP_RADIUS, TERRAIN_MIN_AGE);
+                    guard.take_dirty().then(|| world_file::render(&guard))
+                };
+                if let Some(text) = text {
+                    if let Err(error) = world_file::write_rendered(world_path, &text) {
                         eprintln!("no se pudo guardar el mundo: {error}");
                     }
                 }

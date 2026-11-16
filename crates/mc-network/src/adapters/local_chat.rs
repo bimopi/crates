@@ -1,20 +1,42 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
 use std::sync::{Mutex, PoisonError};
 
 use crate::ports::Broadcaster;
 
+/// Marcos pendientes que se le guardan a cada conexión. Un cliente sano vacía su cola
+/// cada 50 ms; uno que se queda atrás más de esto está colgado o es demasiado lento, y
+/// se le desconecta en vez de dejar que su cola crezca sin límite.
+pub const PEER_QUEUE_CAPACITY: usize = 4096;
+
 #[derive(Default)]
 pub struct LocalChat {
-    peers: Mutex<HashMap<u64, Sender<Vec<u8>>>>,
+    peers: Mutex<HashMap<u64, SyncSender<Vec<u8>>>>,
     next_id: AtomicU64,
+}
+
+impl LocalChat {
+    /// Envía a todos los que cumplan `wanted`; quien tiene la cola llena o ya cerró se
+    /// retira (su receptor queda desconectado y la sesión termina).
+    fn send_where(&self, framed: Vec<u8>, wanted: impl Fn(u64) -> bool) {
+        let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
+        peers.retain(|id, sender| {
+            if !wanted(*id) {
+                return true;
+            }
+            match sender.try_send(framed.clone()) {
+                Ok(()) => true,
+                Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+            }
+        });
+    }
 }
 
 impl Broadcaster for LocalChat {
     fn register(&self) -> (u64, Receiver<Vec<u8>>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        let (sender, receiver) = channel();
+        let (sender, receiver) = sync_channel(PEER_QUEUE_CAPACITY);
         self.peers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -30,18 +52,37 @@ impl Broadcaster for LocalChat {
     }
 
     fn broadcast(&self, framed: Vec<u8>) {
-        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        for sender in peers.values() {
-            let _ = sender.send(framed.clone());
-        }
+        self.send_where(framed, |_| true);
     }
 
     fn broadcast_except(&self, exclude: u64, framed: Vec<u8>) {
-        let peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
-        for (id, sender) in peers.iter() {
-            if *id != exclude {
-                let _ = sender.send(framed.clone());
-            }
+        self.send_where(framed, |id| id != exclude);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_peer_that_never_reads_is_dropped_instead_of_growing() {
+        let chat = LocalChat::default();
+        let (_, stalled) = chat.register();
+        let (_, healthy) = chat.register();
+        for _ in 0..PEER_QUEUE_CAPACITY + 10 {
+            chat.broadcast(vec![1, 2, 3]);
+            while healthy.try_recv().is_ok() {}
         }
+        assert_eq!(chat.peers.lock().unwrap().len(), 1, "el atascado se retira");
+        // Lo que ya tenía en cola se puede leer y luego aparece la desconexión.
+        let mut queued = 0;
+        while stalled.try_recv().is_ok() {
+            queued += 1;
+        }
+        assert_eq!(queued, PEER_QUEUE_CAPACITY);
+        assert!(matches!(
+            stalled.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
     }
 }

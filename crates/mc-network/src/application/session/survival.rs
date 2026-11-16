@@ -107,10 +107,17 @@ where
         }
         self.autosave_player();
         let elapsed = self.vitals_at.elapsed();
-        self.vitals_at = Instant::now();
-        let ticks = i32::try_from(elapsed.as_millis() / 50)
-            .unwrap_or(40)
-            .min(40);
+        let whole = elapsed.as_millis() / 50;
+        let ticks = i32::try_from(whole).unwrap_or(40).min(40);
+        // Solo se consume el tiempo de los tics enteros: el resto cuenta para el siguiente.
+        // Antes se tiraba, y como esto corre tras cada paquete (a menudo cada <50 ms), el
+        // hambre, el ahogo y el vacío avanzaban más lentos que en vanilla. Tras una pausa
+        // larga (más del tope) se descarta lo atrasado.
+        if whole > 40 {
+            self.vitals_at = Instant::now();
+        } else {
+            self.vitals_at += Duration::from_millis(whole as u64 * 50);
+        }
         if ticks > 0 && !self.dead && !self.creative {
             let difficulty = self.difficulty();
             let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);

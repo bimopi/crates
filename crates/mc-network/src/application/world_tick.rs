@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use crate::application::codec::{frame, packet};
-use crate::domain::flat_world::{BLOCK_STATE_AIR, chunk_coord};
+use crate::domain::flat_world::BLOCK_STATE_AIR;
 use crate::domain::light;
 use crate::domain::mobs;
 use crate::domain::redstone;
@@ -9,10 +9,12 @@ use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
 use crate::domain::{
-    falling_entity_uuid, BlockCoord, ClientboundPacket, DropEvents, GroundDrop, ItemStack, Uuid,
+    falling_entity_uuid, light_dependents, BlockCoord, ClientboundPacket, DropEvents, GroundDrop, ItemStack, Uuid,
     WorldState, FALLING_ENTITY_TYPE,
 };
-use crate::ports::{BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry};
+use crate::ports::{
+    BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry,
+};
 
 /// Avanza un tic los TNT encendidos: caen y se mueven, y los que acaban su mecha
 /// explotan donde están. Las explosiones empujan a los demás TNT y encienden los
@@ -202,42 +204,13 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
             },
         );
     }
-    // Un aviso de luz por cada chunk que la explosión tocó, sin repetir.
-    let mut light_chunks: Vec<(i32, i32)> = Vec::new();
-    for (position, _) in &updates {
-        let chunk = (
-            chunk_coord(f64::from(position.x)),
-            chunk_coord(f64::from(position.z)),
-        );
-        if !light_chunks.contains(&chunk) {
-            light_chunks.push(chunk);
-        }
-    }
-    // La explosión cambia la luz también de los chunks vecinos: se anuncian los ocho.
-    let mut around: Vec<(i32, i32)> = Vec::new();
-    for (chunk_x, chunk_z) in light_chunks {
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                if !around.contains(&(chunk_x + dx, chunk_z + dz)) {
-                    around.push((chunk_x + dx, chunk_z + dz));
-                }
-            }
-        }
-    }
-    for (chunk_x, chunk_z) in around {
-        let light = {
-            let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-            light::compute(chunk_x, chunk_z, |p| guard.block_state(p))
+    // Un aviso de luz por cada chunk cuya luz depende de lo destruido, sin repetir.
+    if !updates.is_empty() {
+        let lights = {
+            let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            lights_for(&mut guard, updates.iter().map(|(position, _)| *position))
         };
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::LightUpdate {
-                x: chunk_x,
-                z: chunk_z,
-                light,
-            },
-        );
+        send_lights(broadcaster, encoder, lights);
     }
     if !detonating.is_empty() {
         send(
@@ -310,6 +283,16 @@ pub fn tick_falling<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             },
         );
     }
+    // El objeto reutiliza el id del bloque que cae: se anuncia después de retirarlo.
+    for drop in &events.dropped {
+        announce_drop(broadcaster, encoder, drop);
+    }
+    if !events.dropped.is_empty() {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        for drop in &events.dropped {
+            guard.reveal_drop(drop.entity_id);
+        }
+    }
     for (position, state) in &events.placed {
         send(
             broadcaster,
@@ -369,9 +352,21 @@ pub fn tick_neighbor_updates<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     broadcaster: &B,
     encoder: &E,
 ) {
+    tick_neighbor_updates_with_drops(world, players, broadcaster, encoder, None);
+}
+
+/// Como `tick_neighbor_updates`, y lo que cae sale de la tabla de botín del bloque
+/// (sin herramienta ni entidad, como cuando vanilla rompe un bloque sin soporte).
+pub fn tick_neighbor_updates_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+    block_drops: Option<&dyn BlockDrops>,
+) {
     let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
     let updates = guard.step_neighbor_updates();
-    let mut light_chunks = Vec::new();
+    let mut light_positions = Vec::new();
     for update in updates {
         send(
             broadcaster,
@@ -381,72 +376,120 @@ pub fn tick_neighbor_updates<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 state: BLOCK_STATE_AIR,
             },
         );
-        let chunk = (
-            chunk_coord(f64::from(update.position.x)),
-            chunk_coord(f64::from(update.position.z)),
-        );
-        if !light_chunks.contains(&chunk) {
-            light_chunks.push(chunk);
-        }
-        let Some(item_id) = update.drop_item else {
-            continue;
+        light_positions.push(update.position);
+        let stacks: Vec<ItemStack> = match block_drops {
+            Some(tables) => {
+                let at = update.position;
+                let neighbour =
+                    |dx: i32, dy: i32, dz: i32| guard.block_state(at.offset((dx, dy, dz)));
+                tables
+                    .drops(&BlockBreak {
+                        state: update.old_state,
+                        held_item: None,
+                        explosion_radius: None,
+                        by_entity: false,
+                        neighbour: &neighbour,
+                    })
+                    .unwrap_or_else(|| update.drop_item.map(ItemStack::one).into_iter().collect())
+            }
+            None => update.drop_item.map(ItemStack::one).into_iter().collect(),
         };
-        let entity_id = players.allocate_entity_id();
-        let drop = GroundDrop::new(
-            entity_id,
-            Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
-            f64::from(update.position.x) + 0.5,
-            f64::from(update.position.y) + 0.5,
-            f64::from(update.position.z) + 0.5,
-            ItemStack::one(item_id),
-        );
-        guard.spawn_drop(drop);
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::AddEntity {
+        for stack in stacks {
+            let entity_id = players.allocate_entity_id();
+            let drop = GroundDrop::new(
                 entity_id,
-                uuid: drop.uuid,
-                entity_type: ITEM_ENTITY_TYPE,
-                x: drop.x,
-                y: drop.y,
-                z: drop.z,
-                data: 0,
-            },
-        );
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::SetItemEntity {
-                entity_id,
-                item: drop.stack,
-            },
-        );
-        guard.reveal_drop(entity_id);
+                Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
+                f64::from(update.position.x) + 0.5,
+                f64::from(update.position.y) + 0.5,
+                f64::from(update.position.z) + 0.5,
+                stack,
+            );
+            guard.spawn_drop(drop);
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::AddEntity {
+                    entity_id,
+                    uuid: drop.uuid,
+                    entity_type: ITEM_ENTITY_TYPE,
+                    x: drop.x,
+                    y: drop.y,
+                    z: drop.z,
+                    data: 0,
+                },
+            );
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::SetItemEntity {
+                    entity_id,
+                    item: drop.stack,
+                },
+            );
+            guard.reveal_drop(entity_id);
+        }
     }
 
-    let mut around = Vec::new();
-    for (chunk_x, chunk_z) in light_chunks {
-        for dx in -1..=1 {
-            for dz in -1..=1 {
-                let chunk = (chunk_x + dx, chunk_z + dz);
-                if !around.contains(&chunk) {
-                    around.push(chunk);
-                }
-            }
-        }
+    if light_positions.is_empty() {
+        return;
     }
-    for (chunk_x, chunk_z) in around {
-        let light = light::compute(chunk_x, chunk_z, |position| guard.block_state(position));
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::LightUpdate {
-                x: chunk_x,
-                z: chunk_z,
-                light,
-            },
-        );
+    let lights = lights_for(&mut guard, light_positions.into_iter());
+    drop(guard);
+    send_lights(broadcaster, encoder, lights);
+}
+
+/// Luz de los chunks que dependen de estas celdas, sin repetir. Usa la caché del mundo
+/// y la calcula en paralelo (`prefill_light`), en vez de recalcular 9 chunks enteros
+/// por cada bloque.
+fn lights_for(
+    world: &mut WorldState,
+    positions: impl Iterator<Item = BlockCoord>,
+) -> Vec<((i32, i32), light::ChunkLight)> {
+    let mut seen = std::collections::HashSet::new();
+    let chunks: Vec<(i32, i32)> = positions
+        .flat_map(light_dependents)
+        .filter(|chunk| seen.insert(*chunk))
+        .collect();
+    world.prefill_light(&chunks);
+    chunks
+        .into_iter()
+        .map(|chunk| (chunk, world.light_for_chunk(chunk.0, chunk.1)))
+        .collect()
+}
+
+/// Anuncia un objeto del suelo a todos: la entidad y la pila que lleva.
+fn announce_drop<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, drop: &GroundDrop) {
+    send(
+        broadcaster,
+        encoder,
+        &ClientboundPacket::AddEntity {
+            entity_id: drop.entity_id,
+            uuid: drop.uuid,
+            entity_type: ITEM_ENTITY_TYPE,
+            x: drop.x,
+            y: drop.y,
+            z: drop.z,
+            data: 0,
+        },
+    );
+    send(
+        broadcaster,
+        encoder,
+        &ClientboundPacket::SetItemEntity {
+            entity_id: drop.entity_id,
+            item: drop.stack,
+        },
+    );
+}
+
+/// Manda la luz ya calculada, con el mundo ya libre.
+fn send_lights<B: Broadcaster, E: JsonEncoder>(
+    broadcaster: &B,
+    encoder: &E,
+    lights: Vec<((i32, i32), light::ChunkLight)>,
+) {
+    for ((x, z), light) in lights {
+        send(broadcaster, encoder, &ClientboundPacket::LightUpdate { x, z, light });
     }
 }
 
@@ -631,7 +674,11 @@ const EXPLOSION_MERGE_LIMIT: i32 = 16;
 
 /// `ServerExplosion.addOrAppendStack`: el botín igual se junta en la primera pila
 /// hasta 16, así una explosión grande no llena el suelo de entidades sueltas.
-fn merge_explosion_loot(loot: &mut Vec<(BlockCoord, ItemStack)>, cell: BlockCoord, mut stack: ItemStack) {
+fn merge_explosion_loot(
+    loot: &mut Vec<(BlockCoord, ItemStack)>,
+    cell: BlockCoord,
+    mut stack: ItemStack,
+) {
     for (_, existing) in loot.iter_mut() {
         if existing.item_id == stack.item_id && existing.count < EXPLOSION_MERGE_LIMIT {
             let moved = (EXPLOSION_MERGE_LIMIT - existing.count).min(stack.count);

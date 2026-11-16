@@ -17,4 +17,16 @@ pub trait PlayerRegistry {
     fn take_damage(&self, entity_id: i32) -> Vec<PlayerDamage>;
     fn snapshot(&self) -> Vec<PlayerSnapshot>;
     fn remove(&self, entity_id: i32) -> Option<PlayerSnapshot>;
+    /// Un jugador por su id de entidad. Por defecto busca en la instantánea; los
+    /// adaptadores lo sirven sin copiar a todos (se pide en cada paquete de movimiento).
+    fn get(&self, entity_id: i32) -> Option<PlayerSnapshot> {
+        self.snapshot()
+            .into_iter()
+            .find(|player| player.entity_id == entity_id)
+    }
+    /// Jugadores dentro del mundo. Por defecto cuenta la instantánea; los adaptadores
+    /// pueden contarlos sin copiar a nadie.
+    fn count(&self) -> usize {
+        self.snapshot().len()
+    }
 }
