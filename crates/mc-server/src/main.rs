@@ -152,6 +152,7 @@ fn main() -> std::io::Result<()> {
                 world_tick::step_primed(world, players, chat, &encoder);
                 world_tick::tick_falling(world, players, chat, &encoder);
                 world_tick::tick_fluids(world, chat, &encoder);
+                world_tick::tick_neighbor_updates(world, players, chat, &encoder);
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
                 world_tick::tick_mobs(world, players, chat, &encoder);

@@ -30,6 +30,7 @@ impl WorldState {
         self.index_override(position, state);
         self.dirty = true;
         self.wake_fluid(position);
+        self.enqueue_neighbor_checks(position);
         true
     }
 

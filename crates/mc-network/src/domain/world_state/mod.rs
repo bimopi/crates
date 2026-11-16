@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use super::block_items;
@@ -157,6 +157,9 @@ pub struct WorldState {
     fluids: Vec<BlockCoord>,
     /// Evita encolar dos veces la misma celda de fluido.
     fluid_pending: HashSet<BlockCoord>,
+    /// Casillas cuyo bloque puede depender del soporte de otro bloque.
+    neighbor_checks: VecDeque<BlockCoord>,
+    neighbor_check_set: HashSet<BlockCoord>,
     /// Luz ya calculada de los chunks editados; se tira al cambiar el chunk o un vecino.
     light_cache: HashMap<(i32, i32), ChunkLight>,
     /// Terreno de los chunks ya calculados, por columna en orden z·16 + x.
@@ -184,6 +187,8 @@ impl Default for WorldState {
             falling: Vec::new(),
             fluids: Vec::new(),
             fluid_pending: HashSet::new(),
+            neighbor_checks: VecDeque::new(),
+            neighbor_check_set: HashSet::new(),
             light_cache: HashMap::new(),
             terrain: HashMap::new(),
             mobs: Vec::new(),
@@ -199,6 +204,7 @@ include!("settings.rs");
 include!("drops.rs");
 include!("falling.rs");
 include!("fluids.rs");
+include!("neighbors.rs");
 include!("blocks.rs");
 include!("collision.rs");
 include!("physics.rs");
@@ -263,6 +269,72 @@ mod tests {
         assert!(world.take_dirty());
         assert!(!world.set_block_state(BlockCoord::new(0, 63, 0), 0));
         assert!(!world.take_dirty());
+    }
+
+    #[test]
+    fn unsupported_torches_break_and_report_their_item() {
+        let mut world = WorldState::flat();
+        let torch = BlockCoord::new(4, 80, 4);
+        let support = torch.offset((0, -1, 0));
+        world.set_block_state(support, BLOCK_STATE_STONE);
+        world.set_block_state(torch, 4926);
+        assert!(world.step_neighbor_updates().is_empty());
+
+        world.set_block_state(support, BLOCK_STATE_AIR);
+        let updates = world.step_neighbor_updates();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].position, torch);
+        assert_eq!(updates[0].old_state, 4926);
+        assert_eq!(updates[0].drop_item, Some(395));
+        assert_eq!(world.block_state(torch), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn crops_break_when_farmland_is_removed() {
+        let mut world = WorldState::flat();
+        let farmland = BlockCoord::new(-2, 79, 3);
+        let crop = farmland.offset((0, 1, 0));
+        world.set_block_state(farmland, 6882);
+        world.set_block_state(crop, 6867);
+        assert!(world.step_neighbor_updates().is_empty());
+
+        world.set_block_state(farmland, BLOCK_STATE_AIR);
+        let updates = world.step_neighbor_updates();
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].position, crop);
+        assert_eq!(updates[0].drop_item, Some(1065));
+        assert_eq!(world.block_state(crop), BLOCK_STATE_AIR);
+    }
+
+    #[test]
+    fn breaking_a_door_support_removes_both_halves_and_drops_one_door() {
+        let mut world = WorldState::flat();
+        let lower = BlockCoord::new(2, 64, 2);
+        let (lower_state, upper_state) = super::super::neighbor_updates::door_placement(889, 0.0)
+            .expect("puerta de roble");
+        world.set_block_state(lower, lower_state);
+        world.set_block_state(lower.offset((0, 1, 0)), upper_state);
+        assert!(world.step_neighbor_updates().is_empty());
+
+        world.set_block_state(lower.offset((0, -1, 0)), BLOCK_STATE_AIR);
+        let updates = world.step_neighbor_updates();
+        assert_eq!(updates.len(), 2);
+        assert_eq!(world.block_state(lower), BLOCK_STATE_AIR);
+        assert_eq!(world.block_state(lower.offset((0, 1, 0))), BLOCK_STATE_AIR);
+        assert_eq!(
+            updates
+                .iter()
+                .filter(|update| update.drop_item == Some(889))
+                .count(),
+            1
+        );
+        assert_eq!(
+            updates
+                .iter()
+                .filter(|update| update.drop_item.is_none())
+                .count(),
+            1
+        );
     }
 
     #[test]

@@ -21,6 +21,7 @@ use crate::domain::food_items;
 use crate::domain::game_version::GameVersion;
 use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::java_client_protocol::{route_for_server, JavaClientRoute};
+use crate::domain::neighbor_updates;
 use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;

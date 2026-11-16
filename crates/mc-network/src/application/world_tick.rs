@@ -1,15 +1,16 @@
 use std::sync::{Mutex, PoisonError};
 
 use crate::application::codec::{frame, packet};
-use crate::domain::flat_world::{chunk_coord, BLOCK_STATE_AIR};
+use crate::domain::flat_world::{BLOCK_STATE_AIR, chunk_coord};
 use crate::domain::light;
 use crate::domain::mobs;
 use crate::domain::redstone;
+use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
 use crate::domain::{
-    falling_entity_uuid, BlockCoord, ClientboundPacket, DropEvents, WorldState,
-    FALLING_ENTITY_TYPE,
+    BlockCoord, ClientboundPacket, DropEvents, FALLING_ENTITY_TYPE, GroundDrop, ItemStack, Uuid,
+    WorldState, falling_entity_uuid,
 };
 use crate::ports::{Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry};
 
@@ -289,6 +290,95 @@ pub fn tick_fluids<B: Broadcaster, E: JsonEncoder>(
     }
 }
 
+/// Revisa los bloques que perdieron soporte, anuncia las roturas en cadena y deja
+/// visibles en el suelo los objetos que producen.
+pub fn tick_neighbor_updates<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+    let updates = guard.step_neighbor_updates();
+    let mut light_chunks = Vec::new();
+    for update in updates {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate {
+                position: update.position,
+                state: BLOCK_STATE_AIR,
+            },
+        );
+        let chunk = (
+            chunk_coord(f64::from(update.position.x)),
+            chunk_coord(f64::from(update.position.z)),
+        );
+        if !light_chunks.contains(&chunk) {
+            light_chunks.push(chunk);
+        }
+        let Some(item_id) = update.drop_item else {
+            continue;
+        };
+        let entity_id = players.allocate_entity_id();
+        let drop = GroundDrop::new(
+            entity_id,
+            Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
+            f64::from(update.position.x) + 0.5,
+            f64::from(update.position.y) + 0.5,
+            f64::from(update.position.z) + 0.5,
+            ItemStack::one(item_id),
+        );
+        guard.spawn_drop(drop);
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::AddEntity {
+                entity_id,
+                uuid: drop.uuid,
+                entity_type: ITEM_ENTITY_TYPE,
+                x: drop.x,
+                y: drop.y,
+                z: drop.z,
+                data: 0,
+            },
+        );
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::SetItemEntity {
+                entity_id,
+                item: drop.stack,
+            },
+        );
+        guard.reveal_drop(entity_id);
+    }
+
+    let mut around = Vec::new();
+    for (chunk_x, chunk_z) in light_chunks {
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let chunk = (chunk_x + dx, chunk_z + dz);
+                if !around.contains(&chunk) {
+                    around.push(chunk);
+                }
+            }
+        }
+    }
+    for (chunk_x, chunk_z) in around {
+        let light = light::compute(chunk_x, chunk_z, |position| guard.block_state(position));
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::LightUpdate {
+                x: chunk_x,
+                z: chunk_z,
+                light,
+            },
+        );
+    }
+}
+
 /// Paquete que muestra un bloque que cae: el estado del bloque viaja en `data`.
 fn falling_add_packet(entity_id: i32, state: i32, x: f64, y: f64, z: f64) -> ClientboundPacket {
     ClientboundPacket::AddEntity {
@@ -481,8 +571,9 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     use super::*;
-    use crate::domain::fluid;
+    use crate::adapters::players::InMemoryPlayers;
     use crate::domain::flat_world::BLOCK_STATE_STONE;
+    use crate::domain::fluid;
     use crate::ports::{Broadcaster, JsonEncoder};
 
     struct UnusedEncoder;
@@ -537,6 +628,34 @@ mod tests {
             &UnusedEncoder,
         );
         assert!(held.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn neighbor_updates_spawn_and_announce_the_matching_drop() {
+        let world = Mutex::new(WorldState::flat());
+        let torch = BlockCoord::new(4, 80, 4);
+        world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_block_state(torch, 4926);
+        let players = InMemoryPlayers::default();
+        let held = AtomicBool::new(false);
+
+        tick_neighbor_updates(
+            &world,
+            &players,
+            &LockProbe {
+                world: &world,
+                held: &held,
+            },
+            &UnusedEncoder,
+        );
+
+        assert!(held.load(Ordering::Relaxed));
+        let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(guard.block_state(torch), BLOCK_STATE_AIR);
+        assert_eq!(guard.drops().len(), 1);
+        assert_eq!(guard.drops()[0].stack, ItemStack::one(395));
     }
 
     #[test]
