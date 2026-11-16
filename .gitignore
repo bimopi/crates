@@ -19,3 +19,23 @@ Thumbs.db
 *.log
 .env
 .env.*
+
+# original/: referencia para transcribir a Rust.
+# Se versiona el fuente descompilado y los datos del juego (original/src y los
+# listados de META-INF). No se sube el bytecode, los jars ni las librerías.
+/original/libraries/
+/original/minecraft-26.3/
+/original/net/
+/original/tools/
+/original/META-INF/libraries/
+/original/META-INF/versions/
+/original/META-INF/logs/
+/original/src/META-INF/
+/original/**/*.class
+/original/**/*.jar
+/original/**/*.so
+/original/**/*.dll
+/original/**/*.dylib
+/original/**/*.jnilib
+/original/**/*.SF
+/original/**/*.RSA
