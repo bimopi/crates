@@ -448,10 +448,19 @@ pub fn encode(out: &mut Vec<u8>, packet: &ProgressionPacket) {
                 out.push(u8::from(*filtering));
             }
         }
-        ProgressionPacket::UpdateRecipes { stonecutter } => {
+        ProgressionPacket::UpdateRecipes {
+            property_sets,
+            stonecutter,
+        } => {
             varint::write(out, UPDATE_RECIPES);
-            // Sin conjuntos de propiedades: el cliente los usa solo para resaltar casillas.
-            varint::write(out, 0);
+            varint::write(out, property_sets.len() as i32);
+            for (key, items) in property_sets {
+                writer::write_string(out, key);
+                varint::write(out, items.len() as i32);
+                for item in items {
+                    varint::write(out, *item);
+                }
+            }
             varint::write(out, stonecutter.len() as i32);
             for (input, result) in stonecutter {
                 write_holder_set(out, input);

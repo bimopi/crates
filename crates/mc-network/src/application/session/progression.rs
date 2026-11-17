@@ -127,6 +127,58 @@ fn recipe_display(
     })
 }
 
+/// `RecipeManager.propertySets`: lo que el cliente deja poner en cada casilla de
+/// hornos, herrería y soporte de pociones.
+fn property_sets(recipes: &crate::domain::crafting::Recipes) -> Vec<(String, Vec<i32>)> {
+    use crate::domain::crafting::{CookingKind, Recipe};
+    let mut sets: Vec<(&str, std::collections::BTreeSet<i32>)> = [
+        "smithing_base",
+        "smithing_template",
+        "smithing_addition",
+        "furnace_input",
+        "blast_furnace_input",
+        "smoker_input",
+        "campfire_input",
+        "brewing_input",
+        "brewing_reagent",
+    ]
+    .into_iter()
+    .map(|key| (key, std::collections::BTreeSet::new()))
+    .collect();
+    let mut add = |key: &str, items: &[i32]| {
+        if let Some((_, set)) = sets.iter_mut().find(|(name, _)| *name == key) {
+            set.extend(items.iter().copied());
+        }
+    };
+    for entry in &recipes.entries {
+        match &entry.recipe {
+            Recipe::SmithingTransform { template, base, addition, .. }
+            | Recipe::SmithingTrim { template, base, addition, .. } => {
+                add("smithing_template", &template.0);
+                add("smithing_base", &base.0);
+                add("smithing_addition", &addition.0);
+            }
+            Recipe::Cooking { kind, ingredient, .. } => {
+                let key = match kind {
+                    CookingKind::Smelting => "furnace_input",
+                    CookingKind::Blasting => "blast_furnace_input",
+                    CookingKind::Smoking => "smoker_input",
+                    CookingKind::Campfire => "campfire_input",
+                };
+                add(key, &ingredient.0);
+            }
+            Recipe::Brewing { input, reagent, .. } => {
+                add("brewing_input", &input.0);
+                add("brewing_reagent", &reagent.0);
+            }
+            _ => {}
+        }
+    }
+    sets.into_iter()
+        .map(|(key, set)| (format!("minecraft:{key}"), set.into_iter().collect()))
+        .collect()
+}
+
 fn now_millis() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -166,6 +218,7 @@ where
             })
             .collect();
         self.send_progression(crate::domain::progression_packets::ProgressionPacket::UpdateRecipes {
+            property_sets: property_sets(&gameplay.recipes),
             stonecutter,
         })?;
         self.send_progression(crate::domain::progression_packets::ProgressionPacket::RecipeBookSettings(

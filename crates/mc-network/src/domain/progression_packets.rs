@@ -138,6 +138,8 @@ pub enum ProgressionPacket {
     RecipeBookSettings([(bool, bool); 4]),
     /// Lista del cortapiedras (`ClientboundUpdateRecipesPacket`): entrada y resultado.
     UpdateRecipes {
+        /// Conjuntos de propiedades (`RecipePropertySet`): qué admite cada casilla.
+        property_sets: Vec<(String, Vec<i32>)>,
         stonecutter: Vec<(Vec<i32>, ItemStack)>,
     },
     /// Sonido en una posición (`ClientboundSoundPacket`, por id de registro).
