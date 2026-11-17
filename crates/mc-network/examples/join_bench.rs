@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::application::codec::{frame, packet};
-use mc_network::domain::vanilla_chunk::{VanillaChunkGen, WORLD_SEED};
+use mc_network::application::worldgen_pool::WorldgenPool;
+use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{ClientboundPacket, WorldState};
 
 fn main() {
@@ -16,32 +17,12 @@ fn main() {
         .collect();
 
     let started = Instant::now();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let mut generators: Vec<VanillaChunkGen> = (0..workers)
-        .map(|_| VanillaChunkGen::new(&root, WORLD_SEED).unwrap())
-        .collect();
-    println!("generadores ({workers}): {:?}", started.elapsed());
+    let pool = WorldgenPool::start(&root, WORLD_SEED, std::thread::available_parallelism().map_or(1, |n| n.get()))
+        .unwrap();
+    println!("grupo de generación ({} hilos): {:?}", pool.threads(), started.elapsed());
 
     let started = Instant::now();
-    let per = chunks.len().div_ceil(workers);
-    let generated: Vec<_> = std::thread::scope(|scope| {
-        let handles: Vec<_> = generators
-            .iter_mut()
-            .zip(chunks.chunks(per))
-            .map(|(generator, part)| {
-                scope.spawn(move || {
-                    part.iter()
-                        .map(|&(x, z)| {
-                            let chunk = generator.generate(x, z).unwrap();
-                            generator.clear_caches();
-                            ((x, z), chunk)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let generated = pool.generate(&chunks).unwrap();
     println!("generar {} chunks: {:?}", chunks.len(), started.elapsed());
 
     let mut world = WorldState::default();
