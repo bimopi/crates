@@ -232,7 +232,7 @@ pub fn block_at(light: &ChunkLight, x: usize, y: i32, z: usize) -> u8 {
 
 /// Emisión y opacidad de un estado, con atajos para el aire y la piedra.
 #[inline]
-fn state_light(state: i32) -> (u8, u8) {
+pub fn state_light(state: i32) -> (u8, u8) {
     if let Some(light) = super::foliage::light_override(state) {
         return light;
     }
