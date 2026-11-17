@@ -47,6 +47,7 @@ where
             self.ignite_nearby_tnt(&[position])?;
             self.update_light(position)?;
             self.settle_gravity(position)?;
+            self.check_portals_near(position)?;
         }
         Ok(changed)
     }
@@ -171,7 +172,10 @@ where
     /// `ServerLevel.mayInteract`: dentro del borde y fuera del spawn protegido. El
     /// creativo hace de operador mientras no haya lista de operadores.
     fn may_interact(&self, position: BlockCoord) -> bool {
-        self.rules.may_interact(position, self.creative)
+        // La protección del spawn solo cubre la dimensión de reaparición (el overworld),
+        // como `MinecraftServer.isUnderSpawnProtection`; el borde vale en todas.
+        let exempt = self.creative || self.dimension != Dimension::Overworld;
+        self.rules.may_interact(position, exempt)
     }
 
     fn block_state(&self, position: BlockCoord) -> i32 {
@@ -344,6 +348,10 @@ where
             self.resend_block(position)?;
             self.resend_block(beside)?;
             return self.resync_held();
+        }
+        // Cama, ancla, mechero y ojo de ender: lo propio de las dimensiones va primero.
+        if self.use_dimension_block(position, offset)? {
+            return Ok(());
         }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {

@@ -188,6 +188,8 @@ pub struct WorldState {
     edits_unsaved: HashSet<(i32, i32)>,
     /// Chunks de los jugadores y distancia de simulación. `None`: se simula todo.
     simulation: Option<(Vec<(i32, i32)>, i32)>,
+    /// La dimensión de este mundo: decide qué ve el cliente de cada chunk.
+    dimension: super::dimensions::Dimension,
 }
 
 impl Default for WorldState {
@@ -218,6 +220,7 @@ impl Default for WorldState {
             terrain_unsaved: HashSet::new(),
             edits_unsaved: HashSet::new(),
             simulation: None,
+            dimension: super::dimensions::Dimension::Overworld,
         }
     }
 }
@@ -236,6 +239,7 @@ include!("generation.rs");
 include!("creatures.rs");
 include!("storage.rs");
 include!("simulation.rs");
+include!("dimension.rs");
 
 #[cfg(test)]
 mod tests {

@@ -149,6 +149,16 @@ pub enum ClientboundPacket {
         entity_id: i32,
         dimension_type_id: i32,
         view_radius: i32,
+        /// El nivel en el que entra el jugador.
+        dimension: super::dimensions::Dimension,
+    },
+    /// Cambio de dimensión o reaparición (`ClientboundRespawnPacket`).
+    Respawn {
+        dimension_type_id: i32,
+        dimension: super::dimensions::Dimension,
+        game_mode: i32,
+        /// Qué conserva el cliente: 1 atributos, 2 datos de entidad, 3 todo.
+        data_to_keep: u8,
     },
     GameEvent {
         event: u8,

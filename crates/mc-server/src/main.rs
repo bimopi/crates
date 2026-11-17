@@ -1,6 +1,5 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -10,11 +9,12 @@ use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
 use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
-use mc_network::adapters::region_file::RegionStore;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
-use mc_network::adapters::world_file;
+use mc_network::adapters::{dimension_worlds, world_file};
+use mc_network::application::dimensions::Dimensions;
 use mc_network::application::world_tick;
+use mc_network::domain::dimensions::Dimension;
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
@@ -131,30 +131,11 @@ fn main() -> std::io::Result<()> {
     };
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
-    let mut loaded_world = world_file::load(&world_path)?;
-    // Chunks por regiones junto al archivo del mundo (`region/`, como vanilla). Las
-    // ediciones de `world-overrides.txt` se migran a su región en el primer guardado
-    // y el texto se queda con la cabecera (hora, dificultad y clima).
-    let region_dir = std::env::var("MC_REGION_DIR").map(PathBuf::from).unwrap_or_else(|_| {
-        world_path
-            .parent()
-            .filter(|parent| !parent.as_os_str().is_empty())
-            .map_or_else(|| PathBuf::from("region"), |parent| parent.join("region"))
-    });
-    let legacy_edits = loaded_world.override_count();
-    loaded_world.set_chunk_store(std::sync::Arc::new(RegionStore::open(&region_dir)?));
-    let stored_edits = loaded_world.load_stored_edits()?;
-    println!(
-        "chunks en {} ({stored_edits} ediciones guardadas, {legacy_edits} de {})",
-        region_dir.display(),
-        world_path.display()
+    // Un mundo y un difusor por dimensión: overworld, Nether y End.
+    let dimensions = Dimensions::new(
+        dimension_worlds::load_all_with_regions(&world_path)?,
+        [LocalChat::default(), LocalChat::default(), LocalChat::default()],
     );
-    if legacy_edits > 0 {
-        let migrated = loaded_world.save_unsaved_chunks()?;
-        world_file::save(&world_path, &loaded_world)?;
-        println!("migradas {legacy_edits} ediciones a {migrated} chunks de las regiones");
-    }
-    let world = Mutex::new(loaded_world);
     // Borde, protección del spawn y distancia de simulación de `server.properties`.
     let rules = WorldRules {
         border: WorldBorder::with_max_world_size(properties.max_world_size),
@@ -162,7 +143,6 @@ fn main() -> std::io::Result<()> {
         simulation_distance: properties.simulation_distance,
         ..WorldRules::default()
     };
-    let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
     let positions_path = PathBuf::from(
         std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()),
@@ -198,8 +178,7 @@ fn main() -> std::io::Result<()> {
     }
 
     thread::scope(|scope| {
-        let world = &world;
-        let chat = &chat;
+        let dimensions = &dimensions;
         let players = &players;
         let positions = &positions;
         let world_path = &world_path;
@@ -220,70 +199,85 @@ fn main() -> std::io::Result<()> {
                 } else {
                     next_tick += TICK_INTERVAL;
                 }
-                // Solo avanza lo que está a la distancia de simulación de algún jugador.
-                let around: Vec<(f64, f64)> =
-                    players.snapshot().iter().map(|player| (player.x, player.z)).collect();
-                let events = {
-                    let mut guard = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.set_simulation_area(&around, rules.simulation_distance);
-                    guard.step_drops(Instant::now())
-                };
-                world_tick::publish_drop_events(chat, &encoder, &events);
-                world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_falling(world, players, chat, &encoder);
-                world_tick::tick_fluids(world, chat, &encoder);
-                world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_clock(world, chat, &encoder);
-                world_tick::tick_weather(world, chat, &encoder);
-                world_tick::tick_mobs(world, players, chat, &encoder);
+                // Cada dimensión simula su mundo y avisa solo a los suyos. La hora y el
+                // clima solo avanzan en el overworld: el Nether y el End tienen la hora
+                // fija y no llueve.
+                let snapshot = players.snapshot();
+                for (dimension, world, chat) in dimensions.each() {
+                    // Solo avanza lo que está a la distancia de simulación de algún jugador
+                    // de esta dimensión.
+                    let around: Vec<(f64, f64)> = snapshot
+                        .iter()
+                        .filter(|player| dimensions.player_dimension(player.entity_id) == dimension)
+                        .map(|player| (player.x, player.z))
+                        .collect();
+                    let events = {
+                        let mut guard = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        guard.set_simulation_area(&around, rules.simulation_distance);
+                        guard.step_drops(Instant::now())
+                    };
+                    world_tick::publish_drop_events(chat, &encoder, &events);
+                    world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
+                    world_tick::tick_falling(world, players, chat, &encoder);
+                    world_tick::tick_fluids(world, chat, &encoder);
+                    world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
+                    if dimension == Dimension::Overworld {
+                        world_tick::tick_clock(world, chat, &encoder);
+                        world_tick::tick_weather(world, chat, &encoder);
+                        world_tick::tick_mobs(world, players, chat, &encoder);
+                    }
+                }
             }
         });
         scope.spawn(move || {
             while !shutdown::requested() {
                 thread::sleep(SAVE_INTERVAL);
-                // Solo el texto se arma con el mundo bloqueado; el disco va después.
-                let positions: Vec<(f64, f64)> = players
-                    .snapshot()
-                    .iter()
-                    .map(|player| (player.x, player.z))
-                    .collect();
-                let (text, chunks, store) = {
-                    let mut guard = world
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Memoria: el terreno que nadie puede ver se libera (lo que cambió
-                    // se guarda antes en su región; el resto se regenera igual).
-                    guard.evict_far_terrain(
-                        &positions,
-                        TERRAIN_KEEP_RADIUS,
-                        TERRAIN_MIN_AGE,
-                        TERRAIN_MAX_CHUNKS,
-                    );
-                    (
-                        guard.take_dirty().then(|| world_file::render(&guard)),
-                        guard.take_unsaved_chunks(),
-                        guard.chunk_store(),
-                    )
-                };
-                // Los chunks se comprimen y escriben sin el mundo bloqueado.
-                if let Some(store) = store {
-                    let mut failed = Vec::new();
-                    for (chunk, data) in &chunks {
-                        if let Err(error) = store.save(*chunk, data) {
-                            eprintln!("no se pudo guardar el chunk {chunk:?}: {error}");
-                            failed.push(*chunk);
+                let snapshot = players.snapshot();
+                for (dimension, world, _) in dimensions.each() {
+                    // Solo el texto se arma con el mundo bloqueado; el disco va después.
+                    let positions: Vec<(f64, f64)> = snapshot
+                        .iter()
+                        .filter(|player| dimensions.player_dimension(player.entity_id) == dimension)
+                        .map(|player| (player.x, player.z))
+                        .collect();
+                    let (text, chunks, store) = {
+                        let mut guard = world
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        // Memoria: el terreno que nadie puede ver se libera (lo que cambió
+                        // se guarda antes en su región; el resto se regenera igual).
+                        guard.evict_far_terrain(
+                            &positions,
+                            TERRAIN_KEEP_RADIUS,
+                            TERRAIN_MIN_AGE,
+                            TERRAIN_MAX_CHUNKS,
+                        );
+                        (
+                            guard.take_dirty().then(|| world_file::render(&guard)),
+                            guard.take_unsaved_chunks(),
+                            guard.chunk_store(),
+                        )
+                    };
+                    // Los chunks se comprimen y escriben sin el mundo bloqueado.
+                    if let Some(store) = store {
+                        let mut failed = Vec::new();
+                        for (chunk, data) in &chunks {
+                            if let Err(error) = store.save(*chunk, data) {
+                                eprintln!("no se pudo guardar el chunk {chunk:?}: {error}");
+                                failed.push(*chunk);
+                            }
+                        }
+                        if !failed.is_empty() {
+                            world
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .requeue_unsaved(&failed);
                         }
                     }
-                    if !failed.is_empty() {
-                        world
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            .requeue_unsaved(&failed);
-                    }
-                }
-                if let Some(text) = text {
-                    if let Err(error) = world_file::write_rendered(world_path, &text) {
-                        eprintln!("no se pudo guardar el mundo: {error}");
+                    if let Some(text) = text {
+                        if let Err(error) = dimension_worlds::write_rendered(world_path, dimension, &text) {
+                            eprintln!("no se pudo guardar {}: {error}", dimension.key());
+                        }
                     }
                 }
             }
@@ -321,14 +315,14 @@ fn main() -> std::io::Result<()> {
                             profiles,
                             catalog,
                             game_version,
-                            world,
-                            chat,
+                            dimensions.world(Dimension::Overworld),
+                            dimensions.broadcaster(Dimension::Overworld),
                             players,
                             positions,
                             data_root.clone(),
                             WORLD_SEED,
                         );
-                        session = session.with_world_rules(rules);
+                        session = session.with_dimensions(dimensions).with_world_rules(rules);
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }
@@ -348,15 +342,14 @@ fn main() -> std::io::Result<()> {
         }
 
         // Salida limpia: el mundo queda escrito antes de terminar.
-        {
-            let mut guard = world
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (dimension, world, _) in dimensions.each() {
+            let mut guard = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Err(error) = guard.save_unsaved_chunks() {
-                eprintln!("no se pudieron guardar los chunks al salir: {error}");
+                eprintln!("no se pudieron guardar los chunks de {} al salir: {error}", dimension.key());
             }
-            if let Err(error) = world_file::save(world_path, &guard) {
-                eprintln!("no se pudo guardar el mundo al salir: {error}");
+            let text = world_file::render(&guard);
+            if let Err(error) = dimension_worlds::write_rendered(world_path, dimension, &text) {
+                eprintln!("no se pudo guardar {} al salir: {error}", dimension.key());
             }
         }
         println!("guardado; saliendo");

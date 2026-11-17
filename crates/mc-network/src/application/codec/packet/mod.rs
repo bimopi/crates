@@ -360,4 +360,50 @@ mod tests {
         assert_eq!(encoded[2] & 0x80, 0x80);
         assert_eq!(encoded, vec![0x68, 5, 0x80, 64, 2, 0, 0, 1, 1, 3, 0, 0]);
     }
+
+    #[test]
+    fn respawn_lleva_la_dimensión_y_los_datos_que_se_conservan() {
+        use crate::domain::dimensions::Dimension;
+
+        let encoded = encode_clientbound(
+            &ClientboundPacket::Respawn {
+                dimension_type_id: 2,
+                dimension: Dimension::Nether,
+                game_mode: 0,
+                data_to_keep: 3,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        let mut expected = vec![0x54, 2, 20];
+        expected.extend_from_slice(b"minecraft:the_nether");
+        expected.extend_from_slice(&[0; 8]);
+        // Modo, sin modo anterior, ni depuración ni plano, sin lugar de muerte,
+        // enfriamiento 0, nivel del mar 32 y los datos que se conservan.
+        expected.extend_from_slice(&[0, 0, 0, 0, 0, 0, 32, 3]);
+        assert_eq!(encoded, expected);
+    }
+
+    #[test]
+    fn la_entrada_anuncia_los_tres_niveles() {
+        use crate::domain::dimensions::Dimension;
+
+        let encoded = encode_clientbound(
+            &ClientboundPacket::PlayLogin {
+                entity_id: 1,
+                dimension_type_id: 0,
+                view_radius: 10,
+                dimension: Dimension::End,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(&encoded[..7], &[0x32, 0, 0, 0, 1, 0, 3]);
+        let text = String::from_utf8_lossy(&encoded);
+        assert!(text.contains("minecraft:overworld"));
+        assert!(text.contains("minecraft:the_nether"));
+        // Las dos booleanas finales (modo en línea y chat seguro) y antes el mar a 0.
+        assert_eq!(&encoded[encoded.len() - 3..], &[0, 0, 0]);
+        assert_eq!(text.matches("minecraft:the_end").count(), 2);
+    }
 }
