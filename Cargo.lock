@@ -56,6 +56,7 @@ name = "mc-network"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "mc-registry",
  "md5",
  "serde_json",
 ]
@@ -64,7 +65,7 @@ dependencies = [
 name = "mc-progress"
 version = "0.1.0"
 dependencies = [
- "mc-shared",
+ "serde_json",
 ]
 
 [[package]]
