@@ -93,7 +93,8 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
             if tnt::is_tnt(state) {
                 if guard.set_block_state(cell, BLOCK_STATE_AIR) {
                     let entity_id = players.allocate_entity_id();
-                    guard.prime(entity_id, cell, tnt::chain_fuse(entity_id));
+                    let fuse = tnt::chain_fuse(guard.block_random());
+                    guard.prime(entity_id, cell, fuse);
                     if let Some(chained) = guard.primed_mut().last_mut() {
                         push_from(&mut chained.body, at);
                     }
@@ -122,7 +123,7 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
     let origins: Vec<BlockCoord> = updates.iter().map(|(position, _)| *position).collect();
     let changes: Vec<redstone::Change> = origins
         .iter()
-        .flat_map(|cell| redstone::refresh(*cell, |near| guard.block_state(near)))
+        .flat_map(|cell| guard.wire_changes(*cell))
         .collect();
     for change in changes {
         if guard.set_block_state(change.position, change.state) {

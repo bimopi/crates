@@ -13,7 +13,7 @@ use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::world_file;
-use mc_network::application::world_tick;
+use mc_network::application::{block_tick, world_tick};
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
@@ -197,6 +197,7 @@ fn main() -> std::io::Result<()> {
                 world_tick::tick_falling(world, players, chat, &encoder);
                 world_tick::tick_fluids(world, chat, &encoder);
                 world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
+                block_tick::tick_blocks(world, players, chat, &encoder, block_drops);
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
                 world_tick::tick_mobs(world, players, chat, &encoder);

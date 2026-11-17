@@ -176,6 +176,8 @@ pub struct WorldState {
     rng: u64,
     /// Lo que costó el último tic de criaturas, en microsegundos.
     mob_tick_micros: u64,
+    /// Ticks programados, cambios por avisar y azar de la simulación de bloques.
+    block_sim: super::scheduled_ticks::BlockSimulation,
 }
 
 impl Default for WorldState {
@@ -202,6 +204,7 @@ impl Default for WorldState {
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
+            block_sim: super::scheduled_ticks::BlockSimulation::default(),
         }
     }
 }
@@ -218,6 +221,7 @@ include!("collision.rs");
 include!("physics.rs");
 include!("generation.rs");
 include!("creatures.rs");
+include!("ticks.rs");
 
 #[cfg(test)]
 mod tests {

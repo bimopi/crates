@@ -33,6 +33,7 @@ pub mod network_tags;
 pub mod packet;
 pub mod player_name;
 pub mod player_profile;
+pub mod placement_rules;
 pub mod player_snapshot;
 pub mod protocol_state;
 pub mod random_tick;

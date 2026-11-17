@@ -49,7 +49,8 @@ impl WorldState {
         if !is_in_world(position.y) {
             return false;
         }
-        if self.block_state(position) == state {
+        let old = self.block_state(position);
+        if old == state {
             return false;
         }
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
@@ -63,9 +64,15 @@ impl WorldState {
             self.overrides.insert(position, state);
             self.index_override(position, state);
         }
+        // La luz solo cambia si cambia la emisión o la opacidad: la hierba que se
+        // extiende o el trigo que crece no obligan a recalcular el chunk.
+        if light::state_light(old) != light::state_light(state) {
+            self.invalidate_light_at(position);
+        }
         self.dirty = true;
         self.wake_fluid(position);
         self.enqueue_neighbor_checks(position);
+        self.block_sim.note_change(position);
         true
     }
 
@@ -75,12 +82,12 @@ impl WorldState {
         }
         self.overrides.insert(position, state);
         self.index_override(position, state);
+        self.invalidate_light_at(position);
         self.wake_fluid(position);
         true
     }
 
     fn index_override(&mut self, position: BlockCoord, state: i32) {
-        self.invalidate_light_at(position);
         self.chunk_overrides
             .entry((position.x.div_euclid(16), position.z.div_euclid(16)))
             .or_default()
@@ -89,7 +96,6 @@ impl WorldState {
 
     /// Quita una celda del índice por chunk; un chunk sin ediciones deja de contar como editado.
     fn forget_override(&mut self, position: BlockCoord) {
-        self.invalidate_light_at(position);
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
         if let Some(cells) = self.chunk_overrides.get_mut(&chunk) {
             cells.remove(&override_index(position));
