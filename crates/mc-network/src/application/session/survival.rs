@@ -149,7 +149,15 @@ where
         if self.dead {
             return Ok(());
         }
-        self.drop_inventory()?;
+        let keep_inventory = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_rules()
+            .bool("keep_inventory");
+        if !keep_inventory {
+            self.drop_inventory()?;
+        }
         self.dead = true;
         self.using_item = None;
         self.vitals.health = 0.0;

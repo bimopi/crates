@@ -14,6 +14,7 @@ PREFIXES = (
     "commands.", "command.", "argument.", "arguments.", "parsing.", "multiplayer.",
     "gameMode.", "chat.type.", "permissions.", "options.difficulty.", "disconnect.",
     "selectWorld.gameMode.", "team.", "death.attack.generic", "death.attack.outOfWorld",
+    "clear.failed.", "chat.copy",
 )
 
 

@@ -176,6 +176,8 @@ pub struct WorldState {
     rng: u64,
     /// Lo que costó el último tic de criaturas, en microsegundos.
     mob_tick_micros: u64,
+    /// Reglas de juego (`/gamerule`).
+    game_rules: mc_commands::domain::gamerules::GameRules,
 }
 
 impl Default for WorldState {
@@ -202,6 +204,7 @@ impl Default for WorldState {
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
+            game_rules: mc_commands::domain::gamerules::GameRules::default(),
         }
     }
 }
@@ -209,6 +212,7 @@ impl Default for WorldState {
 // El mundo se parte por tema. Cada archivo es otro `impl` del mismo módulo,
 // así los campos siguen siendo privados.
 include!("settings.rs");
+include!("rules.rs");
 include!("drops.rs");
 include!("falling.rs");
 include!("fluids.rs");

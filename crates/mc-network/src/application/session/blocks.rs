@@ -197,6 +197,11 @@ where
             PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND => return self.swap_offhand(),
             _ => {}
         }
+        // Aventura, espectador, zona protegida del origen y alcance de rotura.
+        if !self.may_edit(position) || !self.within_reach(position) {
+            self.breaking = None;
+            return self.resend_block(position);
+        }
         if self.creative {
             if action == 0 || action == BLOCK_ACTION_STOP_DESTROY {
                 self.break_block(position)?;
@@ -323,6 +328,11 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Espectador no interactúa; nadie toca bloques fuera de su alcance.
+        if self.server.game_mode == 3 || !self.within_reach(position) {
+            self.resend_block(position)?;
+            return self.resend_block(position.offset(offset));
+        }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {
             let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {
@@ -351,6 +361,10 @@ where
             }
             Interaction::Blocked => return self.resend_block(position),
             Interaction::Place => {}
+        }
+        // Aventura y la zona protegida: se puede usar lo interactivo, no colocar.
+        if !self.may_edit(position.offset(offset)) {
+            return self.resend_block(position.offset(offset));
         }
         // Los cubos no colocan bloques: se usan con `use_item`, con la mirada del cliente.
         let held = self.inventory.held();

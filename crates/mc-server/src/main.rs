@@ -138,10 +138,12 @@ fn main() -> std::io::Result<()> {
     let positions = PlayerPositions::new(positions_path)?;
     let listener = TcpListener::bind(address)?;
     let status = StaticStatus::new(ServerStatus {
+        favicon: None,
         description: "Servidor de prueba en Rust".to_owned(),
         players: Some(Players {
             max: properties.max_players,
             online: 0,
+            sample: Vec::new(),
         }),
         version: Some(Version {
             name: game_version.name.to_owned(),

@@ -2,7 +2,7 @@
 //! Textos en inglés de las claves de comandos, chat y desconexión.
 
 /// Pares (clave, texto), ordenados por clave para buscar por bisección.
-static ENTRIES: [(&str, &str); 972] = [
+static ENTRIES: [(&str, &str); 976] = [
     ("argument.anchor.invalid", "Invalid entity anchor position %s"),
     ("argument.angle.incomplete", "Incomplete (expected 1 angle)"),
     ("argument.angle.invalid", "Invalid angle"),
@@ -138,6 +138,8 @@ static ENTRIES: [(&str, &str); 972] = [
     ("arguments.operation.div0", "Cannot divide by zero"),
     ("arguments.operation.invalid", "Invalid operation"),
     ("arguments.swizzle.invalid", "Invalid swizzle: expected combination of 'x', 'y' and 'z'"),
+    ("chat.copy", "Copy to Clipboard"),
+    ("chat.copy.click", "Click to Copy to Clipboard"),
     ("chat.type.admin", "[%s: %s]"),
     ("chat.type.advancement.challenge", "%s has completed the challenge %s"),
     ("chat.type.advancement.goal", "%s has reached the goal %s"),
@@ -149,6 +151,8 @@ static ENTRIES: [(&str, &str); 972] = [
     ("chat.type.team.text", "%s <%s> %s"),
     ("chat.type.text", "<%s> %s"),
     ("chat.type.text.narrate", "%s says %s"),
+    ("clear.failed.multiple", "No items were found on %s players"),
+    ("clear.failed.single", "No items were found on player %s"),
     ("command.compute.result.named.exact", "%s returned value %s"),
     ("command.compute.result.named.invalid", "%s returned invalid value (%s)"),
     ("command.compute.result.named.rounded", "%s returned value %s (rounded to %s)"),

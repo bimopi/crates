@@ -4,11 +4,12 @@ pub mod json_encoder;
 pub mod player_registry;
 pub mod player_store;
 pub mod profile_resolver;
+pub mod server_admin;
 pub mod status_source;
 pub mod transport;
 
 pub use block_drops::{BlockBreak, BlockDrops};
-pub use broadcaster::Broadcaster;
+pub use broadcaster::{Broadcaster, Outbound, Outgoing};
 pub use json_encoder::JsonEncoder;
 pub use player_registry::{PlayerDamage, PlayerRegistry};
 pub use player_store::{PlayerStore, StoredPlayer, StoredPosition};
