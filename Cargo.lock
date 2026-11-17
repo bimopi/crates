@@ -41,6 +41,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4"
 
 [[package]]
+name = "mc-bedrock"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "mc-commands"
 version = "0.1.0"
 
@@ -68,6 +75,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-protocol-java"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mc-network",
+]
+
+[[package]]
 name = "mc-registry"
 version = "0.1.0"
 dependencies = [
@@ -78,10 +93,12 @@ dependencies = [
 name = "mc-server"
 version = "0.1.0"
 dependencies = [
+ "mc-bedrock",
  "mc-commands",
  "mc-loot",
  "mc-network",
  "mc-progress",
+ "mc-protocol-java",
  "mc-registry",
  "mc-shared",
  "mc-world",
