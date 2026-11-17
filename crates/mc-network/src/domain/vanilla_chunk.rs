@@ -1,22 +1,30 @@
 //! Generación de chunks completos con el generador de terreno de vanilla 26.3.
 //!
 //! Reúne las piezas ya portadas y verificadas: el árbol de densidad del overworld
-//! (`VanillaWorldgen` + `Router`), la elección de biomas multi-ruido (`ParameterList` +
-//! `ClimateSampler`) y las reglas de superficie (`SurfaceRules` + `SurfaceSystem`). El
-//! resultado es la lista de estados de bloque de un chunk de 16×384×16 y sus 16 biomas.
+//! (`VanillaWorldgen` + `Router`, compilado en un `DensityProgram`), la elección de
+//! biomas multi-ruido (`ParameterList`) y las reglas de superficie (`SurfaceRules` +
+//! `SurfaceSystem`). El resultado es la lista de estados de bloque de un chunk de
+//! 16×384×16 y sus 16 biomas.
+//!
+//! Todo lo inmutable (árbol compilado, ruidos, reglas, biomas) vive en un
+//! `WorldgenShared` que se construye una vez por datos y semilla y se comparte con `Arc`
+//! entre hilos. Cada `VanillaChunkGen` solo añade su memoria de trabajo, así que crear
+//! uno por hilo es casi gratis.
 //!
 //! Lo que **no** está portado y se deja como aproximación explícita (ver los `TODO`):
 //! los acuíferos (`Aquifer`) de vanilla. Por eso el agua se rellena de forma tosca bajo
 //! el nivel del mar, y el bloque sólido es siempre piedra (sin la capa de pizarra).
 
-use std::path::Path;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use super::flat_world::{
     BLOCK_STATE_AIR, BLOCK_STATE_STONE, FLOOR_TOP_Y, MIN_Y, SECTION_COUNT, WORLD_HEIGHT,
 };
 use super::fluid;
-use super::vanilla_biomes::{ClimateSampler, ParameterList};
+use super::vanilla_biomes::{quantize, ParameterList, TargetPoint};
+use super::vanilla_compiled::{DensityCompiler, DensityProgram, DensityScratch, NodeId};
 use super::vanilla_density::{BinaryOp, Density, Simple, UnaryOp};
 use super::vanilla_noise::lerp3;
 use super::vanilla_surface::{BlockStates, Rule, SurfaceRules, SurfaceSystem, SurfaceWorld};
@@ -43,6 +51,10 @@ const OVERWORLD_SETTINGS: &str = "overworld";
 /// La función de densidad que da el nivel de superficie preliminar por columna.
 const PRELIMINARY_SURFACE_LEVEL: &str = "minecraft:overworld/preliminary_surface_level";
 
+/// Celdas de bioma (4×4×4) de un chunk: 4 por eje horizontal y 96 en altura.
+const BIOME_CELLS_Y: usize = WORLD_HEIGHT / 4;
+const BIOME_CELLS: usize = 4 * 4 * BIOME_CELLS_Y;
+
 /// El chunk generado: los estados de bloque y sus 16 biomas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct GeneratedChunk {
@@ -55,109 +67,191 @@ pub struct GeneratedChunk {
     pub biomes: [String; 16],
 }
 
-/// Generador de chunks del overworld: densidad, biomas y superficie.
-pub struct VanillaChunkGen {
-    worldgen: Arc<VanillaWorldgen>,
-    router: Arc<Router>,
+/// Los nodos del programa que forman `final_density` cuando tiene la forma del
+/// overworld: `beard + min(squeeze(terreno), noodle)`, con las cinco funciones
+/// interpoladas en celdas del mismo tamaño. Ver `fill_final_density`.
+struct FinalShape {
+    cell_xz: i32,
+    cell_y: i32,
+    /// Entradas (sin interpolar) de terreno, noodle, grosor y las dos crestas.
+    inputs: [NodeId; 5],
+    noodle_min: f32,
+    noodle_max: f32,
+    in_value: f32,
+    ridge_scale: f32,
+}
+
+/// Los campos del clima del router, en el orden de `TargetPoint`.
+struct ClimateNodes {
+    temperature: NodeId,
+    vegetation: NodeId,
+    continents: NodeId,
+    erosion: NodeId,
+    depth: NodeId,
+    ridges: NodeId,
+}
+
+/// Todo lo que no cambia entre chunks: se construye una vez por datos y semilla.
+struct WorldgenShared {
+    program: DensityProgram,
+    final_density: NodeId,
+    final_shape: Option<FinalShape>,
+    climate: ClimateNodes,
+    preliminary: NodeId,
+    /// Funciones de densidad de las reglas de superficie, por la dirección de su árbol
+    /// (las reglas viven aquí y no se copian, así que la dirección es estable).
+    surface_densities: Vec<(usize, NodeId)>,
     biomes: ParameterList,
-    sampler: ClimateSampler,
     surface: SurfaceSystem,
     rule: Rule,
-    preliminary_surface: Arc<Density>,
 }
 
-/// Datos del data pack ya leídos, por carpeta y semilla. El primer generador los
-/// construye; los siguientes (uno por núcleo) solo copian los árboles y vacían las cachés.
-struct PackTemplate {
-    root: std::path::PathBuf,
-    seed: i64,
-    worldgen: VanillaWorldgen,
-    blocks: Arc<BlockStates>,
-    biomes: ParameterList,
-    rule: Rule,
-}
+// `ParameterList` guarda la última hoja encontrada en un `RefCell`; cada generador
+// trabaja con su propia copia (`VanillaChunkGen::biomes`), y la de aquí solo se clona.
+unsafe impl Sync for WorldgenShared {}
+unsafe impl Send for WorldgenShared {}
 
-fn pack_template(data_root: &Path, seed: i64) -> Result<PackTemplate, String> {
-    let worldgen = VanillaWorldgen::load(data_root, seed)?;
-    let blocks = Arc::new(BlockStates::load(&data_root.join(BLOCKS_JSON))?);
-    let biomes = ParameterList::load(&data_root.join(BIOME_PARAMETERS))?;
-    let rule = SurfaceRules::load(data_root, OVERWORLD_SETTINGS, &blocks, &worldgen)?.rule;
-    Ok(PackTemplate {
-        root: data_root.to_path_buf(),
-        seed,
-        worldgen,
-        blocks,
-        biomes,
-        rule,
-    })
-}
-
-static PACKS: std::sync::Mutex<Vec<PackTemplate>> = std::sync::Mutex::new(Vec::new());
-
-impl VanillaChunkGen {
-    /// Carga todos los registros del data pack y fija la semilla del mundo.
-    pub fn new(data_root: &Path, seed: i64) -> Result<Self, String> {
-        let (worldgen, blocks, biomes, rule) = {
-            let mut packs = PACKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            let found = packs.iter().position(|pack| pack.root == data_root && pack.seed == seed);
-            let template = if let Some(index) = found {
-                &packs[index]
-            } else {
-                packs.push(pack_template(data_root, seed)?);
-                packs.last().expect("la plantilla se acaba de insertar")
-            };
-            (
-                Arc::new(template.worldgen.blank_copy()),
-                Arc::clone(&template.blocks),
-                template.biomes.clone(),
-                template.rule.clone(),
-            )
-        };
-        let router = Arc::new(Router::build(&worldgen, OVERWORLD_SETTINGS)?);
-        let sampler = ClimateSampler::new(router.clone());
+impl WorldgenShared {
+    fn build(data_root: &Path, seed: i64) -> Result<Self, String> {
+        let worldgen = Arc::new(VanillaWorldgen::load(data_root, seed)?);
+        let blocks = BlockStates::load(&data_root.join(BLOCKS_JSON))?;
+        let biomes = ParameterList::load(&data_root.join(BIOME_PARAMETERS))?;
+        let rule = SurfaceRules::load(data_root, OVERWORLD_SETTINGS, &blocks, &worldgen)?.rule;
+        let router = Router::build(&worldgen, OVERWORLD_SETTINGS)?;
         // El mismo marco que el overworld de vanilla: de -64 a 319, mar en 63.
-        let surface = SurfaceSystem::new(worldgen.clone(), &blocks, MIN_Y, MAX_Y, SEA_LEVEL)?;
-        let preliminary_surface = worldgen.resolved(PRELIMINARY_SURFACE_LEVEL)?;
+        let surface = SurfaceSystem::new(&worldgen, &blocks, MIN_Y, MAX_Y, SEA_LEVEL)?;
+
+        let mut compiler = DensityCompiler::new(&worldgen, MIN_Y, WORLD_HEIGHT as i32);
+        let final_density = compiler.add(&router.final_density)?;
+        let final_shape = match final_parts(&router.final_density) {
+            Some(parts) => {
+                let mut inputs = [0; 5];
+                for (slot, tree) in inputs.iter_mut().zip(parts.inputs) {
+                    *slot = compiler.add(tree)?;
+                }
+                Some(FinalShape {
+                    cell_xz: parts.cell_xz,
+                    cell_y: parts.cell_y,
+                    inputs,
+                    noodle_min: parts.noodle_min,
+                    noodle_max: parts.noodle_max,
+                    in_value: parts.in_value,
+                    ridge_scale: parts.ridge_scale,
+                })
+            }
+            None => None,
+        };
+        let climate = ClimateNodes {
+            temperature: compiler.add(&router.temperature)?,
+            vegetation: compiler.add(&router.vegetation)?,
+            continents: compiler.add(&router.continents)?,
+            erosion: compiler.add(&router.erosion)?,
+            depth: compiler.add(&router.depth)?,
+            ridges: compiler.add(&router.ridges)?,
+        };
+        let preliminary = compiler.add(&*worldgen.resolved(PRELIMINARY_SURFACE_LEVEL)?)?;
+        let mut trees = Vec::new();
+        rule_densities(&rule, &mut trees);
+        let mut surface_densities = Vec::with_capacity(trees.len());
+        for tree in trees {
+            surface_densities.push((Arc::as_ptr(tree) as usize, compiler.add(tree)?));
+        }
         Ok(Self {
-            worldgen,
-            router,
+            program: compiler.finish(),
+            final_density,
+            final_shape,
+            climate,
+            preliminary,
+            surface_densities,
             biomes,
-            sampler,
             surface,
             rule,
-            preliminary_surface,
+        })
+    }
+}
+
+/// Las funciones de densidad que usan las reglas (las vetas de mineral).
+fn rule_densities<'a>(rule: &'a Rule, out: &mut Vec<&'a Arc<Density>>) {
+    match rule {
+        Rule::Block(_) | Rule::Bandlands => {}
+        Rule::Condition { then_run, .. } => rule_densities(then_run, out),
+        Rule::Sequence(rules) => rules.iter().for_each(|rule| rule_densities(rule, out)),
+        Rule::OreVein { density, richness, filler_gap, .. } => {
+            out.extend([density, richness, filler_gap]);
+        }
+    }
+}
+
+/// Generadores ya construidos, por carpeta y semilla. El primero lee el data pack; los
+/// demás (uno por hilo y por conexión) comparten el mismo `Arc`.
+static SHARED: std::sync::Mutex<Vec<(PathBuf, i64, Arc<WorldgenShared>)>> = std::sync::Mutex::new(Vec::new());
+
+fn shared_for(data_root: &Path, seed: i64) -> Result<Arc<WorldgenShared>, String> {
+    let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, _, found)) = shared.iter().find(|(root, stored, _)| root == data_root && *stored == seed) {
+        return Ok(Arc::clone(found));
+    }
+    let built = Arc::new(WorldgenShared::build(data_root, seed)?);
+    shared.push((data_root.to_path_buf(), seed, Arc::clone(&built)));
+    Ok(built)
+}
+
+/// Generador de chunks del overworld: densidad, biomas y superficie. La parte cara es
+/// común a todos (`Arc`); cada generador solo tiene su memoria de trabajo, así que se
+/// usa desde un hilo a la vez (`&mut self`) y se puede mover entre hilos.
+pub struct VanillaChunkGen {
+    shared: Arc<WorldgenShared>,
+    scratch: DensityScratch,
+    /// Copia propia: guarda la última hoja buscada, como el `ThreadLocal` de vanilla.
+    biomes: ParameterList,
+    /// Esquinas de las cinco funciones interpoladas del chunk en curso.
+    corners: Vec<f32>,
+}
+
+// `ParameterList` usa un `RefCell` interno; el generador entero se mueve con él y nunca
+// lo comparten dos hilos a la vez (`generate` pide `&mut self`).
+unsafe impl Send for VanillaChunkGen {}
+
+impl VanillaChunkGen {
+    /// Carga todos los registros del data pack y fija la semilla del mundo. Solo la
+    /// primera llamada por datos y semilla lee el data pack; las demás reutilizan lo
+    /// ya construido.
+    pub fn new(data_root: &Path, seed: i64) -> Result<Self, String> {
+        let shared = shared_for(data_root, seed)?;
+        Ok(Self {
+            scratch: DensityScratch::new(&shared.program),
+            biomes: shared.biomes.clone(),
+            corners: Vec::new(),
+            shared,
         })
     }
 
-    /// Descarta la memoria por bloque que el generador guarda de cada evaluación
-    /// (`Cache`). Se llama entre chunks: sin esto la memoización crece con el mundo
-    /// entero. Los ruidos ya creados se conservan.
-    pub fn clear_caches(&self) {
-        self.worldgen.clear_caches();
-    }
+    /// Se conservaba por compatibilidad: la memoria de trabajo ya se recicla sola entre
+    /// chunks (por marcas, sin crecer), así que no hay nada que vaciar.
+    pub fn clear_caches(&self) {}
 
     /// Estados de bloque de un chunk (índice = `sección·4096 + y_local·256 + z·16 + x`) y
     /// sus 16 biomas. La misma semilla y coordenadas dan siempre el mismo chunk.
     pub fn generate(&mut self, chunk_x: i32, chunk_z: i32) -> Result<GeneratedChunk, String> {
+        let shared = Arc::clone(&self.shared);
+        let program = &shared.program;
         let mut states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
+        self.scratch.set_chunk(chunk_x, chunk_z);
 
         // 1. Bloques por densidad: `final_density > 0` pone el bloque por defecto (piedra).
         // TODO: vanilla elige pizarra profunda bajo y = 0 y aplica vetas de mineral aquí;
         // de momento todo lo sólido es piedra.
-        if !fill_final_density(
-            &self.worldgen,
-            &self.router.final_density,
-            chunk_x,
-            chunk_z,
-            &mut states,
-        ) {
-            for local_z in 0..16i32 {
-                for local_x in 0..16i32 {
-                    let x = chunk_x * 16 + local_x;
-                    let z = chunk_z * 16 + local_z;
-                    for y in MIN_Y..=MAX_Y {
-                        if self.worldgen.eval(&self.router.final_density, x, y, z) > 0.0 {
-                            states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
+        match &shared.final_shape {
+            Some(shape) => self.fill_final_density(program, shape, chunk_x, chunk_z, &mut states),
+            None => {
+                for local_z in 0..16i32 {
+                    for local_x in 0..16i32 {
+                        let x = chunk_x * 16 + local_x;
+                        let z = chunk_z * 16 + local_z;
+                        for y in MIN_Y..=MAX_Y {
+                            if self.scratch.sample(program, shared.final_density, x, y, z) > 0.0 {
+                                states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
+                            }
                         }
                     }
                 }
@@ -170,14 +264,9 @@ impl VanillaChunkGen {
         // celda de aire decide por su cuenta si es aire de cueva o un acuífero, y solo
         // entonces se inunda. Sin ese modelo esto llena cualquier hueco por debajo del
         // mar (también las cuevas) y nunca crea acuíferos por encima del mar.
-        for local_z in 0..16i32 {
-            for local_x in 0..16i32 {
-                for local_y in 0..=(SEA_LEVEL - MIN_Y) as usize {
-                    let index = cell_index(local_x, local_y, local_z);
-                    if states[index] == BLOCK_STATE_AIR {
-                        states[index] = BLOCK_STATE_WATER;
-                    }
-                }
+        for state in &mut states[..=(SEA_LEVEL - MIN_Y) as usize * 256 + 255] {
+            if *state == BLOCK_STATE_AIR {
+                *state = BLOCK_STATE_WATER;
             }
         }
 
@@ -198,11 +287,12 @@ impl VanillaChunkGen {
             states: &mut states,
             heights,
             prelims,
-            sampler: &self.sampler,
+            shared: &shared,
             biomes: &self.biomes,
-            biome_cache: std::cell::RefCell::new(std::collections::HashMap::new()),
+            scratch: RefCell::new(&mut self.scratch),
+            biome_cells: RefCell::new([None; BIOME_CELLS]),
         };
-        self.surface.build_surface(&self.rule, &mut world);
+        shared.surface.build_surface(&shared.rule, &mut world);
 
         Ok(GeneratedChunk { block_states: states, biomes })
     }
@@ -210,7 +300,7 @@ impl VanillaChunkGen {
     /// El bioma de cada celda horizontal de 4×4 del chunk, en orden de filas de z. Se
     /// muestrea el centro de la celda a la altura de su superficie (el nivel del mar si la
     /// columna queda inundada, como en un océano).
-    fn chunk_biomes(&self, chunk_x: i32, chunk_z: i32, heights: &[i32; 256]) -> [String; 16] {
+    fn chunk_biomes(&mut self, chunk_x: i32, chunk_z: i32, heights: &[i32; 256]) -> [String; 16] {
         std::array::from_fn(|cell| {
             let local_x = (cell % 4) as i32 * 4 + 2;
             let local_z = (cell / 4) as i32 * 4 + 2;
@@ -220,21 +310,129 @@ impl VanillaChunkGen {
         })
     }
 
-    /// El bioma en una posición de bloque, con el muestreador de clima del overworld.
-    fn biome_name(&self, x: i32, y: i32, z: i32) -> &str {
-        let target = self.sampler.target_at(x, y, z);
+    /// El bioma en una posición de bloque, con el clima del router del overworld.
+    fn biome_name(&mut self, x: i32, y: i32, z: i32) -> &str {
+        let target = target_at(&self.shared, &mut self.scratch, x, y, z);
         self.biomes.find_value(&target)
     }
 
     /// Nivel de superficie preliminar de cada columna del chunk, ya redondeado hacia abajo.
-    fn preliminary_levels(&self, chunk_x: i32, chunk_z: i32) -> [i32; 256] {
+    fn preliminary_levels(&mut self, chunk_x: i32, chunk_z: i32) -> [i32; 256] {
+        let program = &self.shared.program;
+        let node = self.shared.preliminary;
+        let scratch = &mut self.scratch;
         std::array::from_fn(|cell| {
             let x = chunk_x * 16 + (cell % 16) as i32;
             let z = chunk_z * 16 + (cell / 16) as i32;
-            self.worldgen
-                .eval(&self.preliminary_surface, x, 0, z)
-                .floor() as i32
+            scratch.sample(program, node, x, 0, z).floor() as i32
         })
+    }
+
+    /// Rellena la piedra del chunk con la forma del overworld (`FinalShape`).
+    ///
+    /// Como `NoiseChunk` de vanilla: primero las esquinas de todas las celdas de 4×8×4 del
+    /// chunk (5×49×5 por función, columna a columna para que la caché por columna sirva a
+    /// toda la altura) y luego cada bloque es una interpolación de su celda.
+    fn fill_final_density(
+        &mut self,
+        program: &DensityProgram,
+        shape: &FinalShape,
+        chunk_x: i32,
+        chunk_z: i32,
+        states: &mut [i32],
+    ) {
+        let (cell_xz, cell_y) = (shape.cell_xz, shape.cell_y);
+        let cells_xz = 16 / cell_xz;
+        let cells_y = (MAX_Y - MIN_Y + 1) / cell_y;
+        let corners_xz = (cells_xz + 1) as usize;
+        let corners_y = (cells_y + 1) as usize;
+        let per_function = corners_xz * corners_xz * corners_y;
+        self.corners.clear();
+        self.corners.resize(per_function * 5, 0.0);
+        // Índice de una esquina: función, columna (z, x) y altura.
+        let at = |function: usize, i: usize, j: usize, k: usize| -> usize {
+            function * per_function + (k * corners_xz + i) * corners_y + j
+        };
+        for k in 0..corners_xz {
+            for i in 0..corners_xz {
+                let x = chunk_x * 16 + i as i32 * cell_xz;
+                let z = chunk_z * 16 + k as i32 * cell_xz;
+                for j in 0..corners_y {
+                    let y = MIN_Y + j as i32 * cell_y;
+                    for (function, &node) in shape.inputs.iter().enumerate() {
+                        self.corners[at(function, i, j, k)] = self.scratch.sample(program, node, x, y, z);
+                    }
+                }
+            }
+        }
+
+        let corners = &self.corners;
+        let cell = |function: usize, i: usize, j: usize, k: usize| -> [f32; 8] {
+            [
+                corners[at(function, i, j, k)],
+                corners[at(function, i + 1, j, k)],
+                corners[at(function, i, j + 1, k)],
+                corners[at(function, i + 1, j + 1, k)],
+                corners[at(function, i, j, k + 1)],
+                corners[at(function, i + 1, j, k + 1)],
+                corners[at(function, i, j + 1, k + 1)],
+                corners[at(function, i + 1, j + 1, k + 1)],
+            ]
+        };
+        for cell_z in 0..cells_xz as usize {
+            for cell_x in 0..cells_xz as usize {
+                for cell_y_index in 0..cells_y as usize {
+                    let base_y = MIN_Y + cell_y_index as i32 * cell_y;
+                    let terrain_corners = cell(0, cell_x, cell_y_index, cell_z);
+                    let noodle_corners = cell(1, cell_x, cell_y_index, cell_z);
+                    let thickness_corners = cell(2, cell_x, cell_y_index, cell_z);
+                    let ridge_a_corners = cell(3, cell_x, cell_y_index, cell_z);
+                    let ridge_b_corners = cell(4, cell_x, cell_y_index, cell_z);
+                    for dz in 0..cell_xz {
+                        for dx in 0..cell_xz {
+                            for dy in 0..cell_y {
+                                let alpha = [
+                                    dx as f32 / cell_xz as f32,
+                                    dy as f32 / cell_y as f32,
+                                    dz as f32 / cell_xz as f32,
+                                ];
+                                let squeezed = squeeze(lerp3(alpha, terrain_corners));
+                                let sample = lerp3(alpha, noodle_corners);
+                                let noodle_value = if sample >= shape.noodle_min && sample < shape.noodle_max {
+                                    shape.in_value
+                                } else {
+                                    let thick = lerp3(alpha, thickness_corners);
+                                    let ridge = lerp3(alpha, ridge_a_corners)
+                                        .abs()
+                                        .max(lerp3(alpha, ridge_b_corners).abs());
+                                    thick + ridge * shape.ridge_scale
+                                };
+                                let y = base_y + dy;
+                                if squeezed.min(noodle_value) > 0.0 {
+                                    let local_x = cell_x as i32 * cell_xz + dx;
+                                    let local_z = cell_z as i32 * cell_xz + dz;
+                                    states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `Climate.Sampler.sample`: los seis valores del router en la posición del bloque.
+fn target_at(shared: &WorldgenShared, scratch: &mut DensityScratch, x: i32, y: i32, z: i32) -> TargetPoint {
+    let program = &shared.program;
+    let climate = &shared.climate;
+    TargetPoint {
+        temperature: quantize(scratch.sample(program, climate.temperature, x, y, z)),
+        humidity: quantize(scratch.sample(program, climate.vegetation, x, y, z)),
+        continentalness: quantize(scratch.sample(program, climate.continents, x, y, z)),
+        erosion: quantize(scratch.sample(program, climate.erosion, x, y, z)),
+        depth: quantize(scratch.sample(program, climate.depth, x, y, z)),
+        weirdness: quantize(scratch.sample(program, climate.ridges, x, y, z)),
     }
 }
 
@@ -244,145 +442,91 @@ fn squeeze(value: f32) -> f32 {
     clamped / 2.0 - clamped * clamped * clamped / 24.0
 }
 
-/// Rellena la piedra del chunk sin entrar en `eval` por cada bloque.
-///
-/// `final_density` del overworld es `beard + min(squeeze(interpolado), noodle)`.
-/// Las dos ramas interpolan en celdas de 4×8×4: se calculan las esquinas una vez y el
-/// resto de la celda es un lerp. Si la forma no es esa, devuelve `false` y el llamante
-/// usa el recorrido bloque a bloque.
-fn fill_final_density(
-    worldgen: &VanillaWorldgen,
-    node: &Density,
-    chunk_x: i32,
-    chunk_z: i32,
-    states: &mut [i32],
-) -> bool {
+/// Las piezas de `final_density` cuando tiene la forma del overworld, en árboles.
+struct FinalParts<'a> {
+    cell_xz: i32,
+    cell_y: i32,
+    inputs: [&'a Density; 5],
+    noodle_min: f32,
+    noodle_max: f32,
+    in_value: f32,
+    ridge_scale: f32,
+}
+
+/// Reconoce `final_density` del overworld: `beard + min(squeeze(interpolado), noodle)`,
+/// con noodle = `range_choice(interpolado, …, constante, grosor + max(|cresta a|, |cresta b|)·k)`
+/// y todo interpolado en celdas del mismo tamaño. Si la forma no es esa, `None` y el
+/// llamante usa el recorrido bloque a bloque.
+fn final_parts(node: &Density) -> Option<FinalParts<'_>> {
     let Density::Binary { op: BinaryOp::Add, left, right } = node else {
-        return false;
+        return None;
     };
     if !matches!(right.as_ref(), Density::Simple(Simple::Beardifier) | Density::Constant(0.0)) {
-        return false;
+        return None;
     }
     let Density::Binary { op: BinaryOp::Min, left, right: noodle } = left.as_ref() else {
-        return false;
+        return None;
     };
     let Density::Unary { op: UnaryOp::Squeeze, input } = left.as_ref() else {
-        return false;
+        return None;
     };
     let Density::Interpolated { input: terrain, cell_size_xz, cell_size_y } = input.as_ref() else {
-        return false;
+        return None;
     };
     let (cell_xz, cell_y) = (*cell_size_xz, *cell_size_y);
     if cell_xz <= 0 || cell_y <= 0 || 16 % cell_xz != 0 {
-        return false;
+        return None;
     }
     let height = MAX_Y - MIN_Y + 1;
     if MIN_Y.rem_euclid(cell_y) != 0 || height % cell_y != 0 {
-        return false;
+        return None;
     }
-    let noodle_cell = match noodle.as_ref() {
-        Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
-            match input.as_ref() {
-                Density::Interpolated { input, cell_size_xz: nx, cell_size_y: ny }
-                    if *nx == cell_xz && *ny == cell_y =>
-                {
-                    Some((input.as_ref(), *min_inclusive, *max_exclusive, when_in_range.as_ref(), when_out_of_range.as_ref()))
-                }
-                _ => None,
+    fn interpolated(node: &Density, cell_xz: i32, cell_y: i32) -> Option<&Density> {
+        match node {
+            Density::Interpolated { input, cell_size_xz, cell_size_y }
+                if *cell_size_xz == cell_xz && *cell_size_y == cell_y =>
+            {
+                Some(input.as_ref())
             }
+            _ => None,
         }
-        _ => None,
+    }
+    let Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } =
+        noodle.as_ref()
+    else {
+        return None;
     };
-    let Some((noodle_input, noodle_min, noodle_max, when_in, when_out)) = noodle_cell else {
-        return false;
-    };
-    let Density::Constant(_) = when_in else {
-        return false;
+    let noodle_input = interpolated(input, cell_xz, cell_y)?;
+    let Density::Constant(in_value) = when_in_range.as_ref() else {
+        return None;
     };
     // La rama cara de noodle también es suma de tres celdas interpoladas del mismo tamaño.
-    let caves = match when_out {
-        Density::Binary { op: BinaryOp::Add, left, right } => match (left.as_ref(), right.as_ref()) {
-            (
-                Density::Interpolated { input: thickness, cell_size_xz: tx, cell_size_y: ty },
-                Density::Binary { op: BinaryOp::Mul, left: ridge, right: scale },
-            ) if *tx == cell_xz && *ty == cell_y => match (ridge.as_ref(), scale.as_ref()) {
-                (
-                    Density::Binary { op: BinaryOp::Max, left: ridge_a, right: ridge_b },
-                    Density::Constant(scale),
-                ) => match (ridge_a.as_ref(), ridge_b.as_ref()) {
-                    (
-                        Density::Unary { op: UnaryOp::Abs, input: ridge_a },
-                        Density::Unary { op: UnaryOp::Abs, input: ridge_b },
-                    ) => match (ridge_a.as_ref(), ridge_b.as_ref()) {
-                        (
-                            Density::Interpolated { input: ridge_a, cell_size_xz: ax, cell_size_y: ay },
-                            Density::Interpolated { input: ridge_b, cell_size_xz: bx, cell_size_y: by },
-                        ) if *ax == cell_xz && *ay == cell_y && *bx == cell_xz && *by == cell_y => {
-                            Some((thickness.as_ref(), ridge_a.as_ref(), ridge_b.as_ref(), *scale))
-                        }
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
-            },
-            _ => None,
-        },
-        _ => None,
+    let Density::Binary { op: BinaryOp::Add, left: thickness, right: ridges } = when_out_of_range.as_ref() else {
+        return None;
     };
-    let Some((thickness, ridge_a, ridge_b, ridge_scale)) = caves else {
-        return false;
+    let thickness = interpolated(thickness, cell_xz, cell_y)?;
+    let Density::Binary { op: BinaryOp::Mul, left: ridge, right: scale } = ridges.as_ref() else {
+        return None;
     };
-
-    let cells_xz = 16 / cell_xz;
-    let cells_y = height / cell_y;
-    let in_value = match when_in {
-        Density::Constant(value) => *value,
-        _ => return false,
+    let (Density::Binary { op: BinaryOp::Max, left: ridge_a, right: ridge_b }, Density::Constant(scale)) =
+        (ridge.as_ref(), scale.as_ref())
+    else {
+        return None;
     };
-    for cell_z in 0..cells_xz {
-        for cell_x in 0..cells_xz {
-            let base_x = chunk_x * 16 + cell_x * cell_xz;
-            let base_z = chunk_z * 16 + cell_z * cell_xz;
-            for cell_y_index in 0..cells_y {
-                let base_y = MIN_Y + cell_y_index * cell_y;
-                let terrain_corners = worldgen.cell_corners(terrain, base_x, base_y, base_z, cell_xz, cell_y);
-                let noodle_corners = worldgen.cell_corners(noodle_input, base_x, base_y, base_z, cell_xz, cell_y);
-                let thickness_corners = worldgen.cell_corners(thickness, base_x, base_y, base_z, cell_xz, cell_y);
-                let ridge_a_corners = worldgen.cell_corners(ridge_a, base_x, base_y, base_z, cell_xz, cell_y);
-                let ridge_b_corners = worldgen.cell_corners(ridge_b, base_x, base_y, base_z, cell_xz, cell_y);
-                for dz in 0..cell_xz {
-                    for dx in 0..cell_xz {
-                        for dy in 0..cell_y {
-                            let alpha = [
-                                dx as f32 / cell_xz as f32,
-                                dy as f32 / cell_y as f32,
-                                dz as f32 / cell_xz as f32,
-                            ];
-                            let squeezed = squeeze(lerp3(alpha, terrain_corners));
-                            let sample = lerp3(alpha, noodle_corners);
-                            let noodle_value = if sample >= noodle_min && sample < noodle_max {
-                                in_value
-                            } else {
-                                let thick = lerp3(alpha, thickness_corners);
-                                let ridge = lerp3(alpha, ridge_a_corners)
-                                    .abs()
-                                    .max(lerp3(alpha, ridge_b_corners).abs());
-                                thick + ridge * ridge_scale
-                            };
-                            let y = base_y + dy;
-                            if squeezed.min(noodle_value) > 0.0 {
-                                let local_x = cell_x * cell_xz + dx;
-                                let local_z = cell_z * cell_xz + dz;
-                                states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    true
+    let (Density::Unary { op: UnaryOp::Abs, input: ridge_a }, Density::Unary { op: UnaryOp::Abs, input: ridge_b }) =
+        (ridge_a.as_ref(), ridge_b.as_ref())
+    else {
+        return None;
+    };
+    Some(FinalParts {
+        cell_xz,
+        cell_y,
+        inputs: [terrain, noodle_input, thickness, interpolated(ridge_a, cell_xz, cell_y)?, interpolated(ridge_b, cell_xz, cell_y)?],
+        noodle_min: *min_inclusive,
+        noodle_max: *max_exclusive,
+        in_value: *in_value,
+        ridge_scale: *scale,
+    })
 }
 
 /// Índice de una celda en `block_states`, con las coordenadas locales del chunk.
@@ -420,10 +564,12 @@ struct ChunkWorld<'a> {
     states: &'a mut Vec<i32>,
     heights: [i32; 256],
     prelims: [i32; 256],
-    sampler: &'a ClimateSampler,
+    shared: &'a WorldgenShared,
     biomes: &'a ParameterList,
-    /// Bioma ya resuelto por celda de 4×4×4, que es la resolución del bioma en vanilla.
-    biome_cache: std::cell::RefCell<std::collections::HashMap<(i32, i32, i32), String>>,
+    scratch: RefCell<&'a mut DensityScratch>,
+    /// Bioma ya resuelto por celda de 4×4×4 del chunk, que es la resolución del bioma en
+    /// vanilla. Índice `(z·4 + x)·96 + y` de celda.
+    biome_cells: RefCell<[Option<&'a str>; BIOME_CELLS]>,
 }
 
 impl ChunkWorld<'_> {
@@ -485,14 +631,25 @@ impl SurfaceWorld for ChunkWorld<'_> {
     fn has_biome(&self, x: i32, y: i32, z: i32, name: &str) -> bool {
         // El bioma de vanilla vive en celdas de 4×4×4 y se muestrea en su origen.
         let key = (x.div_euclid(4), y.div_euclid(4), z.div_euclid(4));
-        if let Some(found) = self.biome_cache.borrow().get(&key) {
-            return found == name;
+        let cell_x = key.0 - self.min_x.div_euclid(4);
+        let cell_z = key.2 - self.min_z.div_euclid(4);
+        let cell_y = key.1 - MIN_Y.div_euclid(4);
+        let index = if (0..4).contains(&cell_x) && (0..4).contains(&cell_z) && (0..BIOME_CELLS_Y as i32).contains(&cell_y) {
+            Some(((cell_z * 4 + cell_x) as usize) * BIOME_CELLS_Y + cell_y as usize)
+        } else {
+            None
+        };
+        if let Some(index) = index {
+            if let Some(found) = self.biome_cells.borrow()[index] {
+                return found == name;
+            }
         }
-        let target = self.sampler.target_at(key.0 * 4, key.1 * 4, key.2 * 4);
-        let found = self.biomes.find_value(&target).to_owned();
-        let matches = found == name;
-        self.biome_cache.borrow_mut().insert(key, found);
-        matches
+        let target = target_at(self.shared, &mut self.scratch.borrow_mut(), key.0 * 4, key.1 * 4, key.2 * 4);
+        let found = self.biomes.find_value(&target);
+        if let Some(index) = index {
+            self.biome_cells.borrow_mut()[index] = Some(found);
+        }
+        found == name
     }
 
     fn preliminary_surface_level(&self, x: i32, z: i32) -> i32 {
@@ -500,6 +657,18 @@ impl SurfaceWorld for ChunkWorld<'_> {
             Some((local_x, local_z)) => self.prelims[(local_z * 16 + local_x) as usize],
             None => MIN_Y,
         }
+    }
+
+    fn density(&self, density: &Density, x: i32, y: i32, z: i32) -> f32 {
+        let address = density as *const Density as usize;
+        let node = self
+            .shared
+            .surface_densities
+            .iter()
+            .find(|(stored, _)| *stored == address)
+            .map(|(_, node)| *node)
+            .expect("función de densidad de superficie sin compilar");
+        self.scratch.borrow_mut().sample(&self.shared.program, node, x, y, z)
     }
 }
 
@@ -543,7 +712,7 @@ mod tests {
     }
 
     /// Busca un chunk cuyo bioma a y = 70 sea el pedido, muestreado como en `chunk_biomes`.
-    fn find_chunk(gen: &VanillaChunkGen, biome: &str) -> (i32, i32) {
+    fn find_chunk(gen: &mut VanillaChunkGen, biome: &str) -> (i32, i32) {
         for cx in -60..60 {
             for cz in -60..60 {
                 if gen.biome_name(cx * 16 + 8, 70, cz * 16 + 8) == biome {
@@ -610,7 +779,7 @@ mod tests {
         // Dos generadores distintos: si algo dependiera del orden de un mapa, cambiaría.
         let mut first = generator!(12_345);
         let mut second = generator!(12_345);
-        let (cx, cz) = find_chunk(&first, "minecraft:plains");
+        let (cx, cz) = find_chunk(&mut first, "minecraft:plains");
         let a = first.generate(cx, cz).expect("chunk A");
         let b = second.generate(cx, cz).expect("chunk B");
         assert_eq!(a, b, "el mismo chunk cambió entre dos generadores");
@@ -624,7 +793,7 @@ mod tests {
         let mut gen = generator!(12_345);
 
         // Llanura: hierba en la superficie.
-        let (px, pz) = find_chunk(&gen, "minecraft:plains");
+        let (px, pz) = find_chunk(&mut gen, "minecraft:plains");
         let plains = gen.generate(px, pz).expect("chunk de llanura");
         assert!(
             plains.biomes.iter().any(|biome| biome == "minecraft:plains"),
@@ -651,7 +820,7 @@ mod tests {
         );
 
         // Nieve: un bioma nevado pone nieve encima de la hierba.
-        let (sx, sz) = find_chunk(&gen, "minecraft:snowy_plains");
+        let (sx, sz) = find_chunk(&mut gen, "minecraft:snowy_plains");
         let snowy = gen.generate(sx, sz).expect("chunk nevado");
         let snow = snowy.block_states.iter().filter(|state| **state == 8598).count();
         assert!(snow > 0, "un chunk nevado sin nieve, biomas {:?}", snowy.biomes);
