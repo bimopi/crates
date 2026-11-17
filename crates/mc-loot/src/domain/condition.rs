@@ -1,6 +1,7 @@
 use std::collections::HashSet;
 
 use super::context::{BlockSnapshot, LootContext};
+use super::entity::{self, EntityPredicate, EntityTarget, LinearLevel};
 use super::number::{IntBound, NumberProvider};
 use crate::ports::LootRandom;
 
@@ -62,6 +63,11 @@ pub struct ToolPredicate {
 }
 
 impl ToolPredicate {
+    /// ¿La herramienta del contexto cumple el predicado? (También para el arma de una entidad.)
+    pub fn matches_tool(&self, context: &LootContext) -> bool {
+        self.matches(context)
+    }
+
     fn matches(&self, context: &LootContext) -> bool {
         let Some(tool) = context.tool else {
             return false;
@@ -107,6 +113,20 @@ pub enum Condition {
     },
     /// `entity_properties` con `entity: this` y predicado vacío: basta con que exista.
     EntityPresent,
+    /// `killed_by_player`: la mató un jugador (o la golpeó en los últimos 5 s).
+    KilledByPlayer,
+    /// `random_chance_with_enchanted_bonus`: con el encantamiento en el arma del
+    /// atacante la probabilidad sube por nivel (Saqueo).
+    RandomChanceWithEnchantedBonus {
+        enchantment: String,
+        unenchanted: f32,
+        enchanted: LinearLevel,
+    },
+    /// `entity_properties` con predicado: llamas, cría, tipo, componentes y arma.
+    EntityProperties {
+        target: EntityTarget,
+        predicate: EntityPredicate,
+    },
     /// Tipo o predicado que aún no se porta. Nunca se cumple: es más seguro no soltar
     /// un objeto de más que inventarlo. El nombre queda para el aviso de carga.
     Unsupported(String),
@@ -153,7 +173,20 @@ impl Condition {
                         .is_some_and(|found| predicate.matches(&found)),
                 }
             }
-            Self::EntityPresent => context.has_entity,
+            Self::EntityPresent => context.has_entity || context.this_entity.is_some(),
+            Self::KilledByPlayer => context.killed_by_player,
+            Self::RandomChanceWithEnchantedBonus {
+                enchantment,
+                unenchanted,
+                enchanted,
+            } => {
+                let level = entity::attacker_level(context, enchantment);
+                let chance = if level > 0 { enchanted.at(level) } else { *unenchanted };
+                random.next_float() < chance
+            }
+            Self::EntityProperties { target, predicate } => target
+                .resolve(context)
+                .is_some_and(|entity| predicate.matches(entity)),
             Self::Unsupported(_) => false,
         }
     }

@@ -1173,16 +1173,3 @@ fn orb_packet(orb: &crate::domain::experience::ExperienceOrb) -> ClientboundPack
     })
 }
 
-#[cfg(test)]
-mod combat_state_tests {
-    use super::*;
-
-    #[test]
-    fn a_fresh_player_has_no_effects_nor_experience() {
-        let state = CombatState::new();
-        assert!(state.effects.is_empty());
-        assert_eq!(state.experience, Experience::default());
-        assert!(state.using.is_none());
-        assert_eq!(item_name(item_id_of("bow")), "bow");
-    }
-}

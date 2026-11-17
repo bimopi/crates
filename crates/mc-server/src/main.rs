@@ -20,6 +20,7 @@ use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{Players, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
 
+mod entity_loot;
 mod loot_drops;
 mod server_properties;
 
@@ -127,6 +128,8 @@ fn main() -> std::io::Result<()> {
             None
         }
     };
+    let entity_drops: Option<&dyn mc_network::ports::EntityDrops> =
+        block_drops.as_ref().map(|drops| drops as _);
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
     let world = Mutex::new(world_file::load(&world_path)?);
@@ -199,7 +202,17 @@ fn main() -> std::io::Result<()> {
                 world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
-                world_tick::tick_mobs(world, players, chat, &encoder);
+                // Criaturas, proyectiles, orbes y explosiones de creeper (con su botín).
+                mc_network::application::combat_tick::tick(
+                    world,
+                    players,
+                    chat,
+                    &encoder,
+                    mc_network::application::combat_tick::Loot {
+                        blocks: block_drops,
+                        entities: entity_drops,
+                    },
+                );
             }
         });
         scope.spawn(move || {

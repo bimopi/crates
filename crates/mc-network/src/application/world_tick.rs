@@ -3,7 +3,6 @@ use std::sync::{Mutex, PoisonError};
 use crate::application::codec::{frame, packet};
 use crate::domain::flat_world::BLOCK_STATE_AIR;
 use crate::domain::light;
-use crate::domain::mobs;
 use crate::domain::redstone;
 use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
@@ -641,30 +640,8 @@ pub fn tick_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     broadcaster: &B,
     encoder: &E,
 ) {
-    let positions: Vec<(f64, f64)> = players
-        .snapshot()
-        .iter()
-        .map(|player| (player.x, player.z))
-        .collect();
-    let events = world
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .step_mobs(&positions, || players.allocate_entity_id());
-    for mob in &events.added {
-        send(broadcaster, encoder, &mobs::add_packet(mob));
-    }
-    for mob in &events.moved {
-        send(broadcaster, encoder, &mobs::sync_packet(mob));
-    }
-    if !events.removed.is_empty() {
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::RemoveEntities {
-                ids: events.removed,
-            },
-        );
-    }
+    // Las criaturas ya pelean, disparan y mueren: el tic vive en `combat_tick`.
+    crate::application::combat_tick::tick(world, players, broadcaster, encoder, Default::default());
 }
 
 /// Tope de una pila al juntar el botín de una explosión (`ItemEntity.merge(..., 16)`).

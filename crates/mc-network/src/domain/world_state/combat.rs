@@ -514,6 +514,11 @@ impl WorldState {
         taken
     }
 
+    /// Entero al azar en `0..len` del generador del mundo (para el botín y la experiencia).
+    pub(crate) fn roll(&mut self, len: usize) -> usize {
+        self.random_index(len.max(1))
+    }
+
     /// Normal estándar para la desviación de los disparos (Box-Muller sobre el xorshift).
     pub(crate) fn random_gaussian(&mut self) -> f64 {
         let u1 = self.random_unit().max(1e-12);
@@ -592,7 +597,7 @@ mod combat_world_tests {
             }
         }
         assert!(hit, "la flecha dio al cerdo");
-        assert!(world.mob(target.entity_id).map_or(true, |pig| pig.health < 10.0));
+        assert!(world.mob(target.entity_id).is_none_or(|pig| pig.health < 10.0));
 
         let down = Projectile::new(72, ProjectileKind::Arrow, Shooter::Player(1), (10.5, y + 3.0, 10.5), (0.0, -1.0, 0.0));
         world.spawn_projectile(Projectile { pickup: true, ..down });

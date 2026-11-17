@@ -29,9 +29,9 @@ struct StateInfo {
 }
 
 pub struct LootBlockDrops {
-    tables: LootTables,
+    pub(crate) tables: LootTables,
     states: HashMap<i32, StateInfo>,
-    random: Mutex<JavaRandom>,
+    pub(crate) random: Mutex<JavaRandom>,
 }
 
 /// Resumen de la carga, para el registro de arranque.
@@ -135,6 +135,17 @@ impl WorldView for Neighbours<'_> {
 }
 
 impl BlockDrops for LootBlockDrops {
+    fn experience(&self, state: i32, _held_item: Option<i32>) -> i32 {
+        let Some(info) = self.states.get(&state) else {
+            return 0;
+        };
+        let Some((min, max)) = crate::entity_loot::ore_experience(&info.block.name) else {
+            return 0;
+        };
+        let mut random = self.random.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        min + mc_loot::ports::LootRandom::next_int(&mut *random, max - min + 1)
+    }
+
     fn drops(&self, event: &BlockBreak) -> Option<Vec<ItemStack>> {
         let info = self.states.get(&event.state)?;
         let Some(table) = &info.table else {
@@ -155,6 +166,7 @@ impl BlockDrops for LootBlockDrops {
             has_entity: event.by_entity,
             world: Some(&world),
             luck: 0.0,
+            ..LootContext::default()
         };
         let stacks = {
             let mut random = self
