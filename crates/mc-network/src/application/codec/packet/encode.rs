@@ -477,6 +477,7 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, *slot);
             item::write(&mut out, *item);
         }
+        ClientboundPacket::Server(packet) => super::server::encode(packet, &mut out),
     }
     Ok(out)
 }

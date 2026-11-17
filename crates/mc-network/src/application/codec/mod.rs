@@ -7,5 +7,7 @@ pub mod nbt;
 pub mod packet;
 pub mod position;
 pub mod reader;
+pub mod routing;
+pub mod text;
 pub mod varint;
 pub mod writer;

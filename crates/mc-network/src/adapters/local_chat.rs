@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TrySendError};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
+use crate::application::codec::routing;
+use crate::ports::broadcaster::{Outbound, Outgoing};
 use crate::ports::Broadcaster;
 
 /// Marcos pendientes que se le guardan a cada conexión. Un cliente sano vacía su cola
@@ -12,7 +14,7 @@ pub const PEER_QUEUE_CAPACITY: usize = 4096;
 
 #[derive(Default)]
 pub struct LocalChat {
-    peers: Mutex<HashMap<u64, SyncSender<Vec<u8>>>>,
+    peers: Mutex<HashMap<u64, SyncSender<Outgoing>>>,
     next_id: AtomicU64,
 }
 
@@ -20,12 +22,15 @@ impl LocalChat {
     /// Envía a todos los que cumplan `wanted`; quien tiene la cola llena o ya cerró se
     /// retira (su receptor queda desconectado y la sesión termina).
     fn send_where(&self, framed: Vec<u8>, wanted: impl Fn(u64) -> bool) {
+        // Un solo marco compartido por todas las colas; el chunk se mira una vez aquí.
+        let chunk = routing::chunk_of(&framed);
+        let outgoing: Outgoing = Arc::new(Outbound::new(framed, chunk));
         let mut peers = self.peers.lock().unwrap_or_else(PoisonError::into_inner);
         peers.retain(|id, sender| {
             if !wanted(*id) {
                 return true;
             }
-            match sender.try_send(framed.clone()) {
+            match sender.try_send(Arc::clone(&outgoing)) {
                 Ok(()) => true,
                 Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
             }
@@ -34,7 +39,7 @@ impl LocalChat {
 }
 
 impl Broadcaster for LocalChat {
-    fn register(&self) -> (u64, Receiver<Vec<u8>>) {
+    fn register(&self) -> (u64, Receiver<Outgoing>) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (sender, receiver) = sync_channel(PEER_QUEUE_CAPACITY);
         self.peers
@@ -57,6 +62,10 @@ impl Broadcaster for LocalChat {
 
     fn broadcast_except(&self, exclude: u64, framed: Vec<u8>) {
         self.send_where(framed, |id| id != exclude);
+    }
+
+    fn send_to(&self, target: u64, framed: Vec<u8>) {
+        self.send_where(framed, |id| id == target);
     }
 }
 

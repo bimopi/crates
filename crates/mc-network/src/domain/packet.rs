@@ -3,6 +3,7 @@ use super::{
     ServerStatus, Uuid,
 };
 use super::light::ChunkLight;
+use super::server_packets::{ServerPacket, ServerboundServerPacket};
 
 /// La luz de un chunk se compara por sus bytes: lo necesitan los paquetes para
 /// poder compararse entre sí.
@@ -100,6 +101,8 @@ pub enum ServerboundPacket {
     ClientCommand {
         action: i32,
     },
+    /// Paquetes del servidor multijugador: autocompletado, canales de plugin, ritmo de chunks...
+    Server(ServerboundServerPacket),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +112,9 @@ pub struct PlayerInfoEntry {
     pub game_mode: i32,
 }
 
+// `Server` lleva textos con estilo: es la variante grande, pero los paquetes se
+// codifican al momento y no se guardan en masa, así que no compensa meterla en una caja.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientboundPacket {
     StatusResponse(ServerStatus),
@@ -320,4 +326,6 @@ pub enum ClientboundPacket {
         player_id: i32,
         amount: i32,
     },
+    /// Paquetes del servidor multijugador: comandos, chat, lista, marcadores, títulos...
+    Server(ServerPacket),
 }
