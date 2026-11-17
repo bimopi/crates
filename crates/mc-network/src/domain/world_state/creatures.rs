@@ -32,7 +32,8 @@ impl WorldState {
             let distance = mobs::SPAWN_MIN_DISTANCE + self.random_unit() * span;
             let x = (px + angle.cos() * distance).floor() as i32;
             let z = (pz + angle.sin() * distance).floor() as i32;
-            if let Some(y) = self.walkable_ground(x, z) {
+            let simulated = self.is_simulated(BlockCoord::new(x, 0, z));
+            if let Some(y) = self.walkable_ground(x, z).filter(|_| simulated) {
                 let kind = MobKind::ALL[self.random_index(MobKind::ALL.len())];
                 let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, y, f64::from(z) + 0.5);
                 self.mobs.push(mob);
@@ -42,6 +43,11 @@ impl WorldState {
 
         for index in 0..self.mobs.len() {
             let mut mob = self.mobs[index];
+            // Fuera de la distancia de simulación la criatura se queda quieta, como una
+            // entidad de un chunk que vanilla no hace avanzar.
+            if !self.is_simulated(BlockCoord::new(mob.x.floor() as i32, 0, mob.z.floor() as i32)) {
+                continue;
+            }
             let moved = self.walk(&mut mob);
             self.mobs[index] = mob;
             if moved {

@@ -150,6 +150,12 @@ where
     }
 
     fn accept_position(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
+        // El borde es una pared para el cuerpo (vanilla lo mete en la colisión del
+        // movimiento): no se cruza hacia fuera. Quien ya está fuera puede volver.
+        let border = &self.rules.border;
+        if border.contains_body(from.0, from.2) && !border.contains_body(to.0, to.2) {
+            return false;
+        }
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         if world.blocks_body(from.0, from.1, from.2) {
             return true;

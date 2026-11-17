@@ -48,6 +48,7 @@ pub mod vanilla_random;
 pub mod vanilla_surface;
 pub mod uuid;
 pub mod weather;
+pub mod world_rules;
 pub mod world_state;
 
 pub use block_coord::BlockCoord;

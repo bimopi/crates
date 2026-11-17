@@ -168,6 +168,12 @@ where
         self.settle_gravity(position)
     }
 
+    /// `ServerLevel.mayInteract`: dentro del borde y fuera del spawn protegido. El
+    /// creativo hace de operador mientras no haya lista de operadores.
+    fn may_interact(&self, position: BlockCoord) -> bool {
+        self.rules.may_interact(position, self.creative)
+    }
+
     fn block_state(&self, position: BlockCoord) -> i32 {
         self.world
             .lock()
@@ -196,6 +202,12 @@ where
             }
             PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND => return self.swap_offhand(),
             _ => {}
+        }
+        // Como `ServerPlayerGameMode.handleBlockBreakAction`: fuera del borde o en el
+        // spawn protegido no se pica, y el cliente recibe el bloque de vuelta.
+        if !self.may_interact(position) {
+            self.breaking = None;
+            return self.resend_block(position);
         }
         if self.creative {
             if action == 0 || action == BLOCK_ACTION_STOP_DESTROY {
@@ -271,7 +283,8 @@ where
                 return self.resync_held();
             };
             let state = self.block_state(hit.hit);
-            if !fluid::is_source(state) {
+            if !fluid::is_source(state) || !self.may_interact(hit.hit) {
+                self.resend_block(hit.hit)?;
                 return self.resync_held();
             }
             let full = if fluid::is_water(state) {
@@ -301,7 +314,8 @@ where
         // Antes solo se aceptaba aire: el cliente ya había dibujado la lava en el agua
         // y se quedaba con un bloque fantasma.
         let current = self.block_state(target);
-        if current != BLOCK_STATE_AIR && !fluid::is_fluid(current) {
+        if (current != BLOCK_STATE_AIR && !fluid::is_fluid(current)) || !self.may_interact(target) {
+            self.resend_block(target)?;
             return self.resync_held();
         }
         if self.change_block(target, source)? {
@@ -323,6 +337,14 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // `ServerLevel.mayInteract` en la casilla pulsada y en la de al lado (la que
+        // ocuparía el bloque): si no, se devuelven las dos como hace vanilla.
+        let beside = position.offset(offset);
+        if !self.may_interact(position) || !self.may_interact(beside) {
+            self.resend_block(position)?;
+            self.resend_block(beside)?;
+            return self.resync_held();
+        }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {
             let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {

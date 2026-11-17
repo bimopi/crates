@@ -26,6 +26,7 @@ use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
 use crate::domain::vanilla_chunk::VanillaChunkGen;
+use crate::domain::world_rules::WorldRules;
 use crate::domain::{
     falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent, ClientboundPacket,
     ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
@@ -169,6 +170,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     using_item: Option<(Instant, i16)>,
     /// Compresión de paquetes activa: se activa al enviar set_compression en el login.
     compression: bool,
+    /// Borde, protección del spawn y distancia de simulación (de `server.properties`).
+    rules: WorldRules,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -252,7 +255,14 @@ where
             breaking: None,
             using_item: None,
             compression: false,
+            rules: WorldRules::default(),
         }
+    }
+
+    /// Usa estas reglas del mundo (borde, protección del spawn, simulación).
+    pub fn with_world_rules(mut self, rules: WorldRules) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Usa estas tablas de botín al romper bloques en supervivencia.

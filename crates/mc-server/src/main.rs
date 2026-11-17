@@ -18,6 +18,7 @@ use mc_network::application::world_tick;
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
+use mc_network::domain::world_rules::{WorldBorder, WorldRules};
 use mc_network::domain::{Players, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
 
@@ -154,6 +155,13 @@ fn main() -> std::io::Result<()> {
         println!("migradas {legacy_edits} ediciones a {migrated} chunks de las regiones");
     }
     let world = Mutex::new(loaded_world);
+    // Borde, protección del spawn y distancia de simulación de `server.properties`.
+    let rules = WorldRules {
+        border: WorldBorder::with_max_world_size(properties.max_world_size),
+        spawn_protection: properties.spawn_protection,
+        simulation_distance: properties.simulation_distance,
+        ..WorldRules::default()
+    };
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
     let positions_path = PathBuf::from(
@@ -212,10 +220,14 @@ fn main() -> std::io::Result<()> {
                 } else {
                     next_tick += TICK_INTERVAL;
                 }
-                let events = world
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .step_drops(Instant::now());
+                // Solo avanza lo que está a la distancia de simulación de algún jugador.
+                let around: Vec<(f64, f64)> =
+                    players.snapshot().iter().map(|player| (player.x, player.z)).collect();
+                let events = {
+                    let mut guard = world.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                    guard.set_simulation_area(&around, rules.simulation_distance);
+                    guard.step_drops(Instant::now())
+                };
                 world_tick::publish_drop_events(chat, &encoder, &events);
                 world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
                 world_tick::tick_falling(world, players, chat, &encoder);
@@ -316,6 +328,7 @@ fn main() -> std::io::Result<()> {
                             data_root.clone(),
                             WORLD_SEED,
                         );
+                        session = session.with_world_rules(rules);
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }

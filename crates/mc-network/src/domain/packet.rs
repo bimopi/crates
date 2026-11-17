@@ -289,6 +289,20 @@ pub enum ClientboundPacket {
     SetChunkCacheRadius {
         radius: i32,
     },
+    /// `ClientboundSetSimulationDistancePacket`: radio de chunks que el servidor simula.
+    SetSimulationDistance {
+        distance: i32,
+    },
+    /// `ClientboundInitializeBorderPacket`: el borde del mundo, quieto (sin cambio de
+    /// tamaño en curso: el tamaño viejo y el nuevo son el mismo).
+    InitializeBorder {
+        center_x: f64,
+        center_z: f64,
+        size: f64,
+        absolute_max_size: i32,
+        warning_blocks: i32,
+        warning_time: i32,
+    },
     SetCursorItem {
         item: ItemStack,
     },

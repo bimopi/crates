@@ -78,7 +78,14 @@ impl WorldState {
         self.fluids.extend(pending);
 
         let mut writes: Vec<(BlockCoord, i32)> = Vec::new();
+        let mut deferred = Vec::new();
         for position in batch {
+            // Como los tics programados de vanilla: un fluido lejos de todo jugador (fuera
+            // de la distancia de simulación) espera en la cola hasta que alguien se acerque.
+            if !self.is_simulated(position) {
+                deferred.push(position);
+                continue;
+            }
             let state = self.block_state(position);
             if !fluid::is_fluid(state) {
                 continue;
@@ -110,6 +117,11 @@ impl WorldState {
             }
         }
 
+        for cell in deferred {
+            if self.fluid_pending.insert(cell) {
+                self.fluids.push(cell);
+            }
+        }
         let mut changes = Vec::new();
         for (cell, state) in collapse_writes(writes) {
             // Un bloque ya sólido (el que acaba de colocar el jugador, u otro

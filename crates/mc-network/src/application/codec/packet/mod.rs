@@ -233,6 +233,33 @@ mod tests {
         assert_eq!(encoded, vec![0x61, 10]);
     }
     #[test]
+    fn simulation_distance_and_border_use_the_26_3_ids() {
+        let encoded = encode_clientbound(
+            &ClientboundPacket::SetSimulationDistance { distance: 10 },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded, vec![0x71, 10]);
+        let encoded = encode_clientbound(
+            &ClientboundPacket::InitializeBorder {
+                center_x: 0.0,
+                center_z: 0.0,
+                size: 59_999_968.0,
+                absolute_max_size: 29_999_984,
+                warning_blocks: 5,
+                warning_time: 300,
+            },
+            &UnusedEncoder,
+        )
+        .unwrap();
+        assert_eq!(encoded[0], 0x2c);
+        assert_eq!(&encoded[17..25], &59_999_968.0f64.to_be_bytes());
+        assert_eq!(&encoded[25..33], &59_999_968.0f64.to_be_bytes());
+        // lerpTime 0, máximo 29999984 en varint, avisos 5 y 300.
+        assert_eq!(&encoded[33..], &[0, 0xF0, 0x86, 0xA7, 0x0E, 5, 0xAC, 0x02]);
+    }
+
+    #[test]
     fn accept_teleportation_decodes_its_id() {
         let decoded = decode_serverbound(ProtocolState::Play, &[0x00, 0x07]).unwrap();
         assert_eq!(

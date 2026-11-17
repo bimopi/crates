@@ -200,6 +200,20 @@ where
         self.send(&ClientboundPacket::SetChunkCacheRadius {
             radius: self.view_distance,
         })?;
+        // Como `PlayerList.sendLevelInfo` y `placeNewPlayer`: el borde y la distancia
+        // de simulación, aparte de la de vista.
+        let border = self.rules.border;
+        self.send(&ClientboundPacket::InitializeBorder {
+            center_x: border.center_x,
+            center_z: border.center_z,
+            size: border.size,
+            absolute_max_size: border.absolute_max_size,
+            warning_blocks: border.warning_blocks,
+            warning_time: border.warning_time,
+        })?;
+        self.send(&ClientboundPacket::SetSimulationDistance {
+            distance: self.rules.simulation_distance,
+        })?;
         self.ensure_chunks(spawn_x, spawn_z)?;
         let spawn_y = self.unburied(spawn_x, spawn_y, spawn_z);
         self.send_existing_drops()?;

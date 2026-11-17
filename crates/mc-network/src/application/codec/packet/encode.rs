@@ -464,6 +464,29 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x61);
             varint::write(&mut out, *radius);
         }
+        ClientboundPacket::SetSimulationDistance { distance } => {
+            varint::write(&mut out, 0x71);
+            varint::write(&mut out, *distance);
+        }
+        ClientboundPacket::InitializeBorder {
+            center_x,
+            center_z,
+            size,
+            absolute_max_size,
+            warning_blocks,
+            warning_time,
+        } => {
+            varint::write(&mut out, 0x2c);
+            out.extend_from_slice(&center_x.to_be_bytes());
+            out.extend_from_slice(&center_z.to_be_bytes());
+            // Tamaño viejo y nuevo iguales, sin interpolación (`lerpTime` 0).
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(&size.to_be_bytes());
+            varint::write_long(&mut out, 0);
+            varint::write(&mut out, *absolute_max_size);
+            varint::write(&mut out, *warning_blocks);
+            varint::write(&mut out, *warning_time);
+        }
         ClientboundPacket::SetHeldSlot { slot } => {
             varint::write(&mut out, 0x6b);
             varint::write(&mut out, *slot);

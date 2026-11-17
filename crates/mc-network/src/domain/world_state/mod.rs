@@ -186,6 +186,8 @@ pub struct WorldState {
     terrain_unsaved: HashSet<(i32, i32)>,
     /// Chunks cuyas ediciones del jugador cambiaron desde el último guardado.
     edits_unsaved: HashSet<(i32, i32)>,
+    /// Chunks de los jugadores y distancia de simulación. `None`: se simula todo.
+    simulation: Option<(Vec<(i32, i32)>, i32)>,
 }
 
 impl Default for WorldState {
@@ -215,6 +217,7 @@ impl Default for WorldState {
             chunk_store: None,
             terrain_unsaved: HashSet::new(),
             edits_unsaved: HashSet::new(),
+            simulation: None,
         }
     }
 }
@@ -232,6 +235,7 @@ include!("physics.rs");
 include!("generation.rs");
 include!("creatures.rs");
 include!("storage.rs");
+include!("simulation.rs");
 
 #[cfg(test)]
 mod tests {
