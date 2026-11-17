@@ -81,6 +81,8 @@ impl WorldState {
 
     fn index_override(&mut self, position: BlockCoord, state: i32) {
         self.invalidate_light_at(position);
+        self.edits_unsaved
+            .insert((position.x.div_euclid(16), position.z.div_euclid(16)));
         self.chunk_overrides
             .entry((position.x.div_euclid(16), position.z.div_euclid(16)))
             .or_default()
@@ -91,6 +93,7 @@ impl WorldState {
     fn forget_override(&mut self, position: BlockCoord) {
         self.invalidate_light_at(position);
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+        self.edits_unsaved.insert(chunk);
         if let Some(cells) = self.chunk_overrides.get_mut(&chunk) {
             cells.remove(&override_index(position));
             if cells.is_empty() {

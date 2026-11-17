@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use super::block_items;
@@ -13,6 +14,7 @@ use super::mobs::{self, Mob, MobEvents, MobKind, MobStats};
 use super::terrain::{self, Biome, Column, GRASS_BLOCK};
 use super::tnt::{self, PrimedBody};
 use super::{weather, BlockCoord, ItemStack, Uuid};
+use crate::ports::{ChunkStore, StoredChunk, StoredTerrain};
 
 const DROP_LIFETIME_TICKS: u32 = 6_000;
 const PICKUP_DELAY_TICKS: u32 = 10;
@@ -176,6 +178,14 @@ pub struct WorldState {
     rng: u64,
     /// Lo que costó el último tic de criaturas, en microsegundos.
     mob_tick_micros: u64,
+    /// Dónde se guardan los chunks (las regiones de esta dimensión). Sin almacén, las
+    /// ediciones van a `world-overrides.txt` como antes y el terreno no se guarda.
+    chunk_store: Option<Arc<dyn ChunkStore>>,
+    /// Chunks cuyo terreno cambió desde que se guardó (decorados o con escrituras de
+    /// la decoración de un vecino). Un chunk fuera de aquí se puede soltar sin guardar.
+    terrain_unsaved: HashSet<(i32, i32)>,
+    /// Chunks cuyas ediciones del jugador cambiaron desde el último guardado.
+    edits_unsaved: HashSet<(i32, i32)>,
 }
 
 impl Default for WorldState {
@@ -202,6 +212,9 @@ impl Default for WorldState {
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
+            chunk_store: None,
+            terrain_unsaved: HashSet::new(),
+            edits_unsaved: HashSet::new(),
         }
     }
 }
@@ -218,6 +231,7 @@ include!("collision.rs");
 include!("physics.rs");
 include!("generation.rs");
 include!("creatures.rs");
+include!("storage.rs");
 
 #[cfg(test)]
 mod tests {

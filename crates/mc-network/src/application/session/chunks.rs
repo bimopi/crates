@@ -95,6 +95,11 @@ where
         };
         missing.sort_unstable();
         missing.dedup();
+        // Lo que ya está guardado en las regiones se lee en vez de regenerarse.
+        if !missing.is_empty() {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            missing = world.restore_stored_terrain(&missing);
+        }
         if missing.is_empty() {
             return Ok(());
         }

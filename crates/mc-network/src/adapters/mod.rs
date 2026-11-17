@@ -5,6 +5,7 @@ pub mod local_chat;
 pub mod offline_profiles;
 pub mod player_positions;
 pub mod players;
+pub mod region_file;
 pub mod static_status;
 pub mod tcp;
 pub mod world_file;

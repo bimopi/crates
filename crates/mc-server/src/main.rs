@@ -10,6 +10,7 @@ use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
 use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
+use mc_network::adapters::region_file::RegionStore;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::world_file;
@@ -129,7 +130,30 @@ fn main() -> std::io::Result<()> {
     };
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
-    let world = Mutex::new(world_file::load(&world_path)?);
+    let mut loaded_world = world_file::load(&world_path)?;
+    // Chunks por regiones junto al archivo del mundo (`region/`, como vanilla). Las
+    // ediciones de `world-overrides.txt` se migran a su región en el primer guardado
+    // y el texto se queda con la cabecera (hora, dificultad y clima).
+    let region_dir = std::env::var("MC_REGION_DIR").map(PathBuf::from).unwrap_or_else(|_| {
+        world_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .map_or_else(|| PathBuf::from("region"), |parent| parent.join("region"))
+    });
+    let legacy_edits = loaded_world.override_count();
+    loaded_world.set_chunk_store(std::sync::Arc::new(RegionStore::open(&region_dir)?));
+    let stored_edits = loaded_world.load_stored_edits()?;
+    println!(
+        "chunks en {} ({stored_edits} ediciones guardadas, {legacy_edits} de {})",
+        region_dir.display(),
+        world_path.display()
+    );
+    if legacy_edits > 0 {
+        let migrated = loaded_world.save_unsaved_chunks()?;
+        world_file::save(&world_path, &loaded_world)?;
+        println!("migradas {legacy_edits} ediciones a {migrated} chunks de las regiones");
+    }
+    let world = Mutex::new(loaded_world);
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
     let positions_path = PathBuf::from(
@@ -211,19 +235,40 @@ fn main() -> std::io::Result<()> {
                     .iter()
                     .map(|player| (player.x, player.z))
                     .collect();
-                let text = {
+                let (text, chunks, store) = {
                     let mut guard = world
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
+                    // Memoria: el terreno que nadie puede ver se libera (lo que cambió
+                    // se guarda antes en su región; el resto se regenera igual).
                     guard.evict_far_terrain(
                         &positions,
                         TERRAIN_KEEP_RADIUS,
                         TERRAIN_MIN_AGE,
                         TERRAIN_MAX_CHUNKS,
                     );
-                    guard.take_dirty().then(|| world_file::render(&guard))
+                    (
+                        guard.take_dirty().then(|| world_file::render(&guard)),
+                        guard.take_unsaved_chunks(),
+                        guard.chunk_store(),
+                    )
                 };
+                // Los chunks se comprimen y escriben sin el mundo bloqueado.
+                if let Some(store) = store {
+                    let mut failed = Vec::new();
+                    for (chunk, data) in &chunks {
+                        if let Err(error) = store.save(*chunk, data) {
+                            eprintln!("no se pudo guardar el chunk {chunk:?}: {error}");
+                            failed.push(*chunk);
+                        }
+                    }
+                    if !failed.is_empty() {
+                        world
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .requeue_unsaved(&failed);
+                    }
+                }
                 if let Some(text) = text {
                     if let Err(error) = world_file::write_rendered(world_path, &text) {
                         eprintln!("no se pudo guardar el mundo: {error}");
@@ -291,9 +336,12 @@ fn main() -> std::io::Result<()> {
 
         // Salida limpia: el mundo queda escrito antes de terminar.
         {
-            let guard = world
+            let mut guard = world
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Err(error) = guard.save_unsaved_chunks() {
+                eprintln!("no se pudieron guardar los chunks al salir: {error}");
+            }
             if let Err(error) = world_file::save(world_path, &guard) {
                 eprintln!("no se pudo guardar el mundo al salir: {error}");
             }
