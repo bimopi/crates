@@ -34,6 +34,7 @@ pub mod packet;
 pub mod player_name;
 pub mod player_profile;
 pub mod player_snapshot;
+pub mod progression_packets;
 pub mod protocol_state;
 pub mod redstone;
 pub mod redstone_states;

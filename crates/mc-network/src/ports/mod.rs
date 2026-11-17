@@ -1,5 +1,6 @@
 pub mod block_drops;
 pub mod broadcaster;
+pub mod container_loot;
 pub mod json_encoder;
 pub mod player_registry;
 pub mod player_store;
@@ -9,6 +10,7 @@ pub mod transport;
 
 pub use block_drops::{BlockBreak, BlockDrops};
 pub use broadcaster::Broadcaster;
+pub use container_loot::ContainerLoot;
 pub use json_encoder::JsonEncoder;
 pub use player_registry::{PlayerDamage, PlayerRegistry};
 pub use player_store::{PlayerStore, StoredPlayer, StoredPosition};

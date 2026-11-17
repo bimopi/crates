@@ -25,6 +25,8 @@ pub struct BlockStateRegistry {
     states: HashMap<i32, StateInfo>,
     by_block: HashMap<String, Vec<i32>>,
     defaults: HashMap<String, i32>,
+    /// Id del registro de bloques (orden de `Blocks.java`, el de sus estados).
+    block_ids: HashMap<String, i32>,
 }
 
 impl BlockStateRegistry {
@@ -34,6 +36,27 @@ impl BlockStateRegistry {
             self.defaults.insert(info.block.clone(), id);
         }
         self.states.insert(id, info);
+    }
+
+    /// Calcula los ids del registro de bloques: los estados se numeran en orden de
+    /// registro, así que basta ordenar los bloques por su primer estado.
+    pub fn finish(&mut self) {
+        let mut blocks: Vec<(i32, &String)> = self
+            .by_block
+            .iter()
+            .map(|(block, states)| (states.iter().copied().min().unwrap_or(i32::MAX), block))
+            .collect();
+        blocks.sort();
+        self.block_ids = blocks
+            .into_iter()
+            .enumerate()
+            .map(|(id, (_, block))| (block.clone(), id as i32))
+            .collect();
+    }
+
+    /// Id del registro de bloques (`BlockEvent`, estadística `mined`).
+    pub fn block_id(&self, block: &str) -> Option<i32> {
+        self.block_ids.get(&super::components::full_name(block)).copied()
     }
 
     pub fn len(&self) -> usize {

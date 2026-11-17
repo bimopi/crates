@@ -53,7 +53,10 @@ pub fn load(data_root: &Path) -> LoadedGameplay {
     );
     match fs::read_to_string(data_root.join("blocks.json")) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
-            Ok(json) => loaded.block_states = block_states(&json),
+            Ok(json) => {
+                loaded.block_states = block_states(&json);
+                loaded.block_states.finish();
+            }
             Err(error) => loaded.errors.push(format!("blocks.json: {error}")),
         },
         Err(error) => loaded.errors.push(format!("blocks.json: {error}")),
@@ -631,6 +634,8 @@ mod tests {
         assert!(loaded.block_states.len() > 20000);
         let chest = loaded.block_states.default_state("chest").unwrap();
         assert_eq!(loaded.block_states.property(chest, "type"), Some("single"));
+        assert_eq!(loaded.block_states.block_id("air"), Some(0));
+        assert_eq!(loaded.block_states.block_id("stone"), Some(1));
         let repair = &loaded.item_tags["minecraft:diamond_tool_materials"];
         assert_eq!(repair, &vec![id("diamond")]);
     }

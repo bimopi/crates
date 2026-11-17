@@ -127,6 +127,7 @@ where
         self.chat_rx = None;
         if self.joined {
             self.joined = false;
+            self.leave_phase6();
             self.player_store
                 .save(&self.player_name, self.stored_player());
             self.entities.remove(self.entity_id);
@@ -207,6 +208,7 @@ where
         self.send_abilities()?;
         self.send_inventory()?;
         self.send_health()?;
+        self.join_phase6()?;
         let time = self
             .world
             .lock()

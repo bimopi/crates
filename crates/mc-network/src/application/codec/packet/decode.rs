@@ -183,6 +183,17 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x1C) => ServerboundPacket::KeepAlive {
             id: reader.read_i64()?,
         },
+        (
+            ProtocolState::Play,
+            super::progression::SERVERBOUND_PLACE_RECIPE
+            | super::progression::SERVERBOUND_RECIPE_BOOK_CHANGE_SETTINGS
+            | super::progression::SERVERBOUND_RECIPE_BOOK_SEEN_RECIPE
+            | super::progression::SERVERBOUND_RENAME_ITEM
+            | super::progression::SERVERBOUND_SEEN_ADVANCEMENTS,
+        ) => match super::progression::decode(id, &mut reader)? {
+            Some(packet) => ServerboundPacket::Progression(packet),
+            None => return Ok(Decoded::Unknown { id }),
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
             return Ok(Decoded::Unknown { id })
         }

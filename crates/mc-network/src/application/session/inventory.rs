@@ -66,67 +66,6 @@ where
         self.sync_equipment()
     }
 
-    /// Clic del menú del jugador (contenedor 0). Reenvía lo que cambió o resincroniza
-    /// entero si el cliente manda un `state_id` viejo, y suelta las pilas tiradas.
-    fn handle_container_click(
-        &mut self,
-        container_id: i32,
-        state_id: i32,
-        slot: i16,
-        button: i8,
-        click_type: i32,
-    ) -> Result<(), SessionError> {
-        if container_id != 0 || self.dead {
-            return Ok(());
-        }
-        let input = ContainerInput::from_id(click_type);
-        let outcome = self.inventory.click(slot, button, input, self.creative);
-        if outcome.changed.is_empty()
-            && outcome.dropped.is_empty()
-            && !outcome.carried_changed
-            && !outcome.held_changed
-        {
-            return Ok(());
-        }
-        self.using_item = None;
-        if state_id != self.inventory_state {
-            self.send_inventory()?;
-        } else {
-            let state_id = self.next_inventory_state();
-            for menu_slot in &outcome.changed {
-                let item = self.inventory.slot(*menu_slot);
-                self.send(&ClientboundPacket::SetContainerSlot {
-                    state_id,
-                    slot: *menu_slot as i16,
-                    item,
-                })?;
-            }
-            if outcome.carried_changed {
-                self.send(&ClientboundPacket::SetCursorItem {
-                    item: self.inventory.carried(),
-                })?;
-            }
-            if outcome.held_changed {
-                self.send(&ClientboundPacket::SetHeldSlot {
-                    slot: self.inventory.selected() as i32,
-                })?;
-            }
-        }
-        if let Some(position) = self.feet_block() {
-            for stack in outcome.dropped {
-                self.spawn_drop(position, stack)?;
-            }
-        }
-        let touches_equipment = outcome
-            .changed
-            .iter()
-            .any(|menu_slot| (5..=8).contains(menu_slot) || *menu_slot == 45);
-        if outcome.held_changed || touches_equipment {
-            self.sync_equipment()?;
-        }
-        Ok(())
-    }
-
     fn feet_block(&self) -> Option<BlockCoord> {
         self.feet()
             .map(|(x, y, z)| BlockCoord::new(x as i32, y as i32, z as i32))

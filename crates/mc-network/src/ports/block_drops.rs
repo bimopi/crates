@@ -20,4 +20,11 @@ pub trait BlockDrops: Send + Sync {
     /// Pilas que caen al suelo. `None` si no sabe nada de ese bloque: el llamante
     /// usa entonces su regla de reserva (un objeto del propio bloque).
     fn drops(&self, event: &BlockBreak) -> Option<Vec<ItemStack>>;
+
+    /// Como `drops`, con la pila entera de la mano: sus encantamientos activan el
+    /// toque de seda y la fortuna. Por defecto ignora los componentes.
+    fn drops_with_tool(&self, event: &BlockBreak, tool: ItemStack) -> Option<Vec<ItemStack>> {
+        let _ = tool;
+        self.drops(event)
+    }
 }

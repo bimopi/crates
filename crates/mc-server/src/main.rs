@@ -13,7 +13,8 @@ use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::world_file;
-use mc_network::application::world_tick;
+use mc_network::application::gameplay::Gameplay;
+use mc_network::application::{block_entity_tick, world_tick};
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
@@ -120,15 +121,41 @@ fn main() -> std::io::Result<()> {
             for error in &summary.errors {
                 eprintln!("tabla de botín ignorada: {error}");
             }
-            Some(drops)
+            Some(std::sync::Arc::new(drops))
         }
         Err(error) => {
             eprintln!("sin tablas de botín ({error}); cada bloque suelta su propio objeto");
             None
         }
     };
+    // Fase 6: recetas, encantamientos, logros y entidades de bloque (cofres, hornos...).
+    let block_entities_path = PathBuf::from(
+        std::env::var("MC_BLOCK_ENTITIES_FILE").unwrap_or_else(|_| "block-entities.txt".to_owned()),
+    );
+    let progress_dir = PathBuf::from(
+        std::env::var("MC_PROGRESS_DIR").unwrap_or_else(|_| "player-progress".to_owned()),
+    );
+    let mut gameplay = Gameplay::load(&data_root, &catalog, Some(block_entities_path), Some(progress_dir));
+    if let Some(drops) = &block_drops {
+        gameplay = gameplay.with_chest_loot(Box::new(loot_drops::ChestLoot(drops.clone())));
+    }
+    println!(
+        "recetas: {}, encantamientos: {}, logros: {}, entidades de bloque: {}",
+        gameplay.recipes.len(),
+        gameplay.enchantments.defs.len(),
+        gameplay.advancements.len(),
+        gameplay
+            .block_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    );
+    for error in &gameplay.errors {
+        eprintln!("dato ignorado: {error}");
+    }
+    let gameplay = &gameplay;
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
-        block_drops.as_ref().map(|drops| drops as _);
+        block_drops.as_deref().map(|drops| drops as _);
     let world = Mutex::new(world_file::load(&world_path)?);
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
@@ -200,6 +227,7 @@ fn main() -> std::io::Result<()> {
                 world_tick::tick_clock(world, chat, &encoder);
                 world_tick::tick_weather(world, chat, &encoder);
                 world_tick::tick_mobs(world, players, chat, &encoder);
+                block_entity_tick::tick(world, gameplay, players, chat, &encoder);
             }
         });
         scope.spawn(move || {
@@ -229,6 +257,7 @@ fn main() -> std::io::Result<()> {
                         eprintln!("no se pudo guardar el mundo: {error}");
                     }
                 }
+                gameplay.save_block_entities();
             }
         });
 
@@ -274,6 +303,7 @@ fn main() -> std::io::Result<()> {
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }
+                        session = session.with_gameplay(gameplay);
                         if let Err(error) = session.run() {
                             eprintln!("conexión {peer:?} terminada con error: {error:?}");
                         }
@@ -298,6 +328,7 @@ fn main() -> std::io::Result<()> {
                 eprintln!("no se pudo guardar el mundo al salir: {error}");
             }
         }
+        gameplay.save_block_entities();
         println!("guardado; saliendo");
         std::process::exit(0);
     });

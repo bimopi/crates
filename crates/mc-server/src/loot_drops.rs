@@ -136,14 +136,32 @@ impl WorldView for Neighbours<'_> {
 
 impl BlockDrops for LootBlockDrops {
     fn drops(&self, event: &BlockBreak) -> Option<Vec<ItemStack>> {
-        let info = self.states.get(&event.state)?;
-        let Some(table) = &info.table else {
-            return Some(Vec::new());
-        };
         let tool = event
             .held_item
             .and_then(item_registry::item_name)
             .map(|name| ToolSnapshot::plain(format!("minecraft:{name}")));
+        self.drops_for(event, tool)
+    }
+
+    /// Con los encantamientos de la herramienta: toque de seda, fortuna...
+    fn drops_with_tool(&self, event: &BlockBreak, tool: ItemStack) -> Option<Vec<ItemStack>> {
+        if tool.is_empty() {
+            return self.drops(event);
+        }
+        let tool = item_registry::item_name(tool.item_id).map(|name| ToolSnapshot {
+            item: format!("minecraft:{name}"),
+            enchantments: tool.enchantments().0,
+        });
+        self.drops_for(event, tool)
+    }
+}
+
+impl LootBlockDrops {
+    fn drops_for(&self, event: &BlockBreak, tool: Option<ToolSnapshot>) -> Option<Vec<ItemStack>> {
+        let info = self.states.get(&event.state)?;
+        let Some(table) = &info.table else {
+            return Some(Vec::new());
+        };
         let world = Neighbours {
             states: &self.states,
             lookup: event.neighbour,
@@ -171,6 +189,41 @@ impl BlockDrops for LootBlockDrops {
                 })
                 .collect(),
         )
+    }
+
+    /// Tira una tabla de cofre (`chests/*`) con su semilla y reparte el botín en
+    /// casillas al azar, como `LootTable.fill` (sin partir las pilas).
+    pub fn fill_container(&self, table: &str, seed: i64, size: usize) -> Option<Vec<ItemStack>> {
+        let context = LootContext {
+            has_entity: true,
+            ..LootContext::default()
+        };
+        let mut random = JavaRandom::new(seed);
+        let stacks = self.tables.roll(table, &context, &mut random)?;
+        let mut free: Vec<usize> = (0..size).collect();
+        let mut items = vec![ItemStack::empty(); size];
+        for stack in stacks {
+            let Some(item_id) = item_registry::item_id(&stack.item) else {
+                continue;
+            };
+            if free.is_empty() {
+                break;
+            }
+            let pick = (mc_loot::ports::LootRandom::next_int(&mut random, free.len() as i32).max(0) as usize)
+                .min(free.len() - 1);
+            let slot = free.swap_remove(pick);
+            items[slot] = ItemStack::new(item_id, stack.count);
+        }
+        Some(items)
+    }
+}
+
+/// El botín de cofres para la red, sobre las mismas tablas del botín de bloques.
+pub struct ChestLoot(pub std::sync::Arc<LootBlockDrops>);
+
+impl mc_network::ports::ContainerLoot for ChestLoot {
+    fn fill(&self, table: &str, seed: i64, size: usize) -> Option<Vec<ItemStack>> {
+        self.0.fill_container(table, seed, size)
     }
 }
 

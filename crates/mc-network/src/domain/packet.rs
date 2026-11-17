@@ -100,6 +100,8 @@ pub enum ServerboundPacket {
     ClientCommand {
         action: i32,
     },
+    /// Contenedores, libro de recetas y logros (fase 6).
+    Progression(super::progression_packets::ProgressionServerbound),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,4 +322,6 @@ pub enum ClientboundPacket {
         player_id: i32,
         amount: i32,
     },
+    /// Contenedores, experiencia, estadísticas, logros y libro de recetas (fase 6).
+    Progression(super::progression_packets::ProgressionPacket),
 }
