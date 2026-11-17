@@ -176,6 +176,8 @@ pub struct WorldState {
     rng: u64,
     /// Lo que costó el último tic de criaturas, en microsegundos.
     mob_tick_micros: u64,
+    /// Proyectiles, orbes de experiencia y muertes pendientes (`combat.rs`).
+    combat: CombatWorld,
 }
 
 impl Default for WorldState {
@@ -202,6 +204,7 @@ impl Default for WorldState {
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
+            combat: CombatWorld::default(),
         }
     }
 }
@@ -218,6 +221,7 @@ include!("collision.rs");
 include!("physics.rs");
 include!("generation.rs");
 include!("creatures.rs");
+include!("combat.rs");
 
 #[cfg(test)]
 mod tests {

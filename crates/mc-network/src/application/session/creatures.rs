@@ -30,6 +30,9 @@ where
             .summon_mob(kind, target, entity_id);
         self.broadcast_packet(&mobs::add_packet(&mob))?;
         self.broadcast_packet(&mobs::sync_packet(&mob))?;
+        if let Some(data) = mobs::data_packet(&mob) {
+            self.broadcast_packet(&data)?;
+        }
         if !self.creative {
             self.consume_held()?;
         }
@@ -44,9 +47,15 @@ where
             .unwrap_or_else(PoisonError::into_inner)
             .mobs();
         for mob in mobs {
+            if !mob.is_alive() {
+                continue;
+            }
             self.send(&mobs::add_packet(&mob))?;
             self.send(&mobs::sync_packet(&mob))?;
+            if let Some(data) = mobs::data_packet(&mob) {
+                self.send(&data)?;
+            }
         }
-        Ok(())
+        self.send_combat_world()
     }
 }

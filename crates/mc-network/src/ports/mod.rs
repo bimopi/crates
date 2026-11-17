@@ -1,4 +1,5 @@
 pub mod block_drops;
+pub mod entity_drops;
 pub mod broadcaster;
 pub mod json_encoder;
 pub mod player_registry;
@@ -8,6 +9,7 @@ pub mod status_source;
 pub mod transport;
 
 pub use block_drops::{BlockBreak, BlockDrops};
+pub use entity_drops::{EntityDeath, EntityDrops};
 pub use broadcaster::Broadcaster;
 pub use json_encoder::JsonEncoder;
 pub use player_registry::{PlayerDamage, PlayerRegistry};

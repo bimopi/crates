@@ -169,6 +169,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     using_item: Option<(Instant, i16)>,
     /// Compresión de paquetes activa: se activa al enviar set_compression en el login.
     compression: bool,
+    /// Golpes, efectos, experiencia y objetos de uso (`combat.rs`).
+    combat: CombatState,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -252,6 +254,7 @@ where
             breaking: None,
             using_item: None,
             compression: false,
+            combat: CombatState::new(),
         }
     }
 
@@ -527,6 +530,10 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::Combat(action) => {
+                self.handle_combat(action)?;
+                Ok(true)
+            }
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
                     self.dead = false;
@@ -543,6 +550,7 @@ where
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
                         self.using_item = None;
+                        self.combat.attack_reset = Instant::now();
                         self.sync_equipment()?;
                     }
                 }
@@ -651,4 +659,5 @@ include!("blocks.rs");
 include!("drops.rs");
 include!("creatures.rs");
 include!("survival.rs");
+include!("combat.rs");
 include!("net.rs");

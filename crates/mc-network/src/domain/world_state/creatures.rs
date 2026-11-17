@@ -1,22 +1,61 @@
+use super::mobs::ai;
+use super::combat::packets;
+use super::ClientboundPacket;
+use super::mobs::body::{self as mob_body, Body};
+use super::mobs::spawning;
+
 impl WorldState {
     /// Criaturas vivas, en orden de aparición.
     pub fn mobs(&self) -> Vec<Mob> {
         self.mobs.clone()
     }
 
-    /// Avanza un tic las criaturas: quita las que quedan lejos de todos los jugadores,
-    /// intenta un spawn a distancia de uno de ellos y deja andar a las demás.
-    /// `players` son las posiciones horizontales `(x, z)`; `allocate` da ids de entidad.
-    pub fn step_mobs(&mut self, players: &[(f64, f64)], mut allocate: impl FnMut() -> i32) -> MobEvents {
+    /// Avanza un tic las criaturas viendo solo dónde están los jugadores en el plano:
+    /// nadie es vulnerable, así que nadie es atacado. Lo usan las pruebas antiguas.
+    pub fn step_mobs(&mut self, players: &[(f64, f64)], allocate: impl FnMut() -> i32) -> MobEvents {
+        let targets: Vec<MobTarget> = players
+            .iter()
+            .map(|&(x, z)| MobTarget::bystander(x, z))
+            .collect();
+        self.step_creatures(&targets, allocate)
+    }
+
+    /// Un tic de criaturas: mueren, se van lejos de todos, aparecen (las pasivas en la
+    /// hierba, los monstruos en la oscuridad), y cada una piensa y se mueve.
+    pub fn step_creatures(&mut self, players: &[MobTarget], mut allocate: impl FnMut() -> i32) -> MobEvents {
         let started = Instant::now();
         let mut events = MobEvents::default();
+        let time = self.time;
+        let day = ai::is_day(time);
+        let difficulty = self.difficulty;
+
+        // Animación de muerte: a los 20 tics se quitan con una nube de humo.
         let mut kept = Vec::with_capacity(self.mobs.len());
-        for mob in std::mem::take(&mut self.mobs) {
-            let near = players.iter().any(|&(px, pz)| {
-                let (dx, dz) = (mob.x - px, mob.z - pz);
-                dx * dx + dz * dz <= mobs::DESPAWN_DISTANCE * mobs::DESPAWN_DISTANCE
-            });
-            if near || mob.persistent {
+        for mut mob in std::mem::take(&mut self.mobs) {
+            if let Some(ticks) = mob.dying {
+                if ticks + 1 >= mobs::DEATH_TICKS {
+                    events.entity_events.push((mob.entity_id, packets::EVENT_POOF));
+                    events.removed.push(mob.entity_id);
+                    continue;
+                }
+                mob.dying = Some(ticks + 1);
+                kept.push(mob);
+                continue;
+            }
+            let nearest = players
+                .iter()
+                .map(|player| {
+                    let (dx, dz) = (mob.x - player.x, mob.z - player.z);
+                    dx * dx + dz * dz
+                })
+                .fold(f64::INFINITY, f64::min);
+            let far = nearest > mobs::DESPAWN_DISTANCE * mobs::DESPAWN_DISTANCE;
+            let peaceful_monster = difficulty == 0 && mob.kind.is_monster();
+            let random_leave = mob.kind.is_monster()
+                && nearest > mobs::RANDOM_DESPAWN_DISTANCE * mobs::RANDOM_DESPAWN_DISTANCE
+                && mob.target.is_none()
+                && self.random_unit() < mobs::RANDOM_DESPAWN_CHANCE;
+            if mob.persistent || !(far || peaceful_monster || random_leave) {
                 kept.push(mob);
             } else {
                 events.removed.push(mob.entity_id);
@@ -24,32 +63,478 @@ impl WorldState {
         }
         self.mobs = kept;
 
-        let natural = self.mobs.iter().filter(|mob| !mob.persistent).count();
-        if !players.is_empty() && natural < mobs::MAX_MOBS && self.random_unit() < mobs::SPAWN_CHANCE {
-            let (px, pz) = players[self.random_index(players.len())];
-            let angle = self.random_unit() * std::f64::consts::TAU;
-            let span = mobs::SPAWN_MAX_DISTANCE - mobs::SPAWN_MIN_DISTANCE;
-            let distance = mobs::SPAWN_MIN_DISTANCE + self.random_unit() * span;
-            let x = (px + angle.cos() * distance).floor() as i32;
-            let z = (pz + angle.sin() * distance).floor() as i32;
-            if let Some(y) = self.walkable_ground(x, z) {
-                let kind = MobKind::ALL[self.random_index(MobKind::ALL.len())];
-                let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, y, f64::from(z) + 0.5);
-                self.mobs.push(mob);
-                events.added.push(mob);
-            }
+        self.spawn_passive(players, &mut allocate, &mut events);
+        if difficulty > 0 {
+            self.spawn_monster(players, &mut allocate, &mut events);
         }
 
         for index in 0..self.mobs.len() {
             let mut mob = self.mobs[index];
-            let moved = self.walk(&mut mob);
+            if !mob.is_alive() {
+                continue;
+            }
+            let before = (mob.x, mob.y, mob.z, mob.yaw);
+            self.think(&mut mob, players, day, difficulty, &mut allocate, &mut events);
             self.mobs[index] = mob;
-            if moved {
+            if (mob.x, mob.y, mob.z, mob.yaw) != before {
                 events.moved.push(mob);
             }
         }
+        self.breed_pairs(&mut allocate, &mut events);
+        // Lo que murió este tic (también lo que mataron los jugadores entre tics).
+        events.deaths.extend(self.take_pending_deaths());
         self.mob_tick_micros = started.elapsed().as_micros() as u64;
         events
+    }
+
+    /// Las pasivas aparecen en la hierba de la llanura, como antes.
+    fn spawn_passive(&mut self, players: &[MobTarget], allocate: &mut impl FnMut() -> i32, events: &mut MobEvents) {
+        let natural = self
+            .mobs
+            .iter()
+            .filter(|mob| !mob.persistent && !mob.kind.is_monster())
+            .count();
+        if players.is_empty() || natural >= mobs::MAX_MOBS || self.random_unit() >= mobs::SPAWN_CHANCE {
+            return;
+        }
+        let player = players[self.random_index(players.len())];
+        let (x, z) = self.ring_point(player.x, player.z);
+        if let Some(y) = self.walkable_ground(x, z) {
+            let kind = MobKind::PASSIVE[self.random_index(MobKind::PASSIVE.len())];
+            let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, y, f64::from(z) + 0.5);
+            self.mobs.push(mob);
+            events.added.push(mob);
+        }
+    }
+
+    /// Un punto al azar entre 24 y 48 bloques de `(x, z)`.
+    fn ring_point(&mut self, x: f64, z: f64) -> (i32, i32) {
+        let angle = self.random_unit() * std::f64::consts::TAU;
+        let span = mobs::SPAWN_MAX_DISTANCE - mobs::SPAWN_MIN_DISTANCE;
+        let distance = mobs::SPAWN_MIN_DISTANCE + self.random_unit() * span;
+        (
+            (x + angle.cos() * distance).floor() as i32,
+            (z + angle.sin() * distance).floor() as i32,
+        )
+    }
+
+    /// Los monstruos salen donde está oscuro: en cuevas o de noche, con su tope.
+    fn spawn_monster(&mut self, players: &[MobTarget], allocate: &mut impl FnMut() -> i32, events: &mut MobEvents) {
+        let real: Vec<MobTarget> = players.iter().copied().filter(|player| !player.y.is_nan()).collect();
+        if real.is_empty() {
+            return;
+        }
+        let natural = self
+            .mobs
+            .iter()
+            .filter(|mob| !mob.persistent && mob.kind.is_monster())
+            .count();
+        if natural >= spawning::monster_cap(real.len()) || self.random_unit() >= mobs::MONSTER_SPAWN_CHANCE {
+            return;
+        }
+        let player = real[self.random_index(real.len())];
+        let (x, z) = self.ring_point(player.x, player.z);
+        let chunk = (x.div_euclid(16), z.div_euclid(16));
+        let Some(column) = self.terrain.get(&chunk).map(|terrain| terrain.column(x, z)) else {
+            return;
+        };
+        // Como `NaturalSpawner.getRandomPosWithin`: una altura al azar bajo la superficie.
+        let top = column.height + 1;
+        let low = (player.y as i32 - 40).max(MIN_Y + 1);
+        if top <= low {
+            return;
+        }
+        let y = low + self.random_index((top - low + 1) as usize) as i32;
+        let Some(feet) = self.floor_near(x, y, z, 8) else {
+            return;
+        };
+        let at = BlockCoord::new(x, feet, z);
+        let too_close = real.iter().any(|player| {
+            let (dx, dy, dz) = (player.x - f64::from(x), player.y - f64::from(feet), player.z - f64::from(z));
+            dx * dx + dy * dy + dz * dz < mobs::SPAWN_MIN_DISTANCE * mobs::SPAWN_MIN_DISTANCE
+        });
+        if too_close {
+            return;
+        }
+        let Some((sky, block)) = self.light_levels_at(at) else {
+            return;
+        };
+        let sky_roll = self.random_index(32) as i32;
+        let light_roll = self.random_index(8) as i32;
+        if !spawning::dark_enough(sky, block, ai::sky_darken(self.time), sky_roll, light_roll) {
+            return;
+        }
+        let kind = spawning::pick_monster(self.random_unit());
+        let mob = Mob::new(allocate(), kind, f64::from(x) + 0.5, f64::from(feet), f64::from(z) + 0.5);
+        self.mobs.push(mob);
+        events.added.push(mob);
+    }
+
+    /// Un tic de una criatura viva: relojes, fuego, objetivo, ataque y movimiento.
+    fn think(
+        &mut self,
+        mob: &mut Mob,
+        players: &[MobTarget],
+        day: bool,
+        difficulty: i32,
+        allocate: &mut impl FnMut() -> i32,
+        events: &mut MobEvents,
+    ) {
+        mob.hurt.tick(1);
+        mob.attack_cooldown = mob.attack_cooldown.saturating_sub(1);
+        mob.panic_ticks = mob.panic_ticks.saturating_sub(1);
+        mob.love_ticks = mob.love_ticks.saturating_sub(1);
+        if let Some(blame) = mob.blame.as_mut() {
+            blame.ticks = blame.ticks.saturating_sub(1);
+            if blame.ticks == 0 {
+                mob.blame = None;
+            }
+        }
+        if mob.age < 0 {
+            mob.age += 1;
+            if mob.age == 0 {
+                events.data.push(ClientboundPacket::Combat(packets::CombatPacket::EntityData {
+                    entity_id: mob.entity_id,
+                    values: vec![(mobs::DATA_BABY, packets::DataValue::Bool(false))],
+                }));
+            }
+        } else if mob.age > 0 {
+            mob.age -= 1;
+        }
+        self.burn(mob, day, events);
+        if !mob.is_alive() {
+            return;
+        }
+
+        // Ruido de vez en cuando (`Mob.playAmbientSound`).
+        let sound = mob.kind.stats().sounds;
+        if !sound.ambient.is_empty() && self.random_unit() < 1.0 / 120.0 {
+            events.sounds.push((mob.entity_id, sound.ambient, sound.source));
+        }
+        // La gallina pone un huevo cada 5 a 10 minutos.
+        if mob.kind == MobKind::Chicken && !mob.is_baby() {
+            mob.egg_ticks = mob.egg_ticks.saturating_sub(1);
+            if mob.egg_ticks == 0 {
+                mob.egg_ticks = 6_000 + self.random_index(6_000) as u32;
+                if let Some(egg) = mc_registry::domain::item_registry::item_id("egg") {
+                    events.laid.push((mob.x, mob.y + 0.5, mob.z, egg));
+                    events.sounds.push((mob.entity_id, "minecraft:entity.chicken.egg", packets::SoundSource::Neutral));
+                }
+            }
+        }
+
+        // El enderman se enfada con quien lo mira.
+        if mob.kind == MobKind::Enderman && mob.provoked_by.is_none() {
+            if let Some(player) = players.iter().find(|player| player.vulnerable && ai::stared_at(mob, player)) {
+                mob.provoked_by = Some(player.entity_id);
+                events.sounds.push((mob.entity_id, "minecraft:entity.enderman.stare", packets::SoundSource::Hostile));
+            }
+        }
+        mob.target = ai::choose_target(mob, players, day);
+        let target = mob
+            .target
+            .and_then(|id| players.iter().find(|player| player.entity_id == id).copied());
+
+        let stats = mob.kind.stats();
+        let mut intent: Option<((f64, f64), f64)> = None;
+        match (target, mob.kind) {
+            (Some(target), MobKind::Creeper) => {
+                let distance = ai::distance(mob, &target);
+                let before = mob.swell;
+                mob.swell = ai::creeper_swell(mob.swell, Some(distance));
+                if before == 0 && mob.swell > 0 {
+                    events.sounds.push((mob.entity_id, "minecraft:entity.creeper.primed", packets::SoundSource::Hostile));
+                }
+                if (before > 0) != (mob.swell > before) || before == 0 && mob.swell > 0 {
+                    let direction = if mob.swell > before { 1 } else { -1 };
+                    events.data.push(swell_packet(mob.entity_id, direction));
+                }
+                if mob.swell >= ai::CREEPER_FUSE {
+                    events.explosions.push(mobs::MobExplosion {
+                        mob_id: mob.entity_id,
+                        center: (mob.x, mob.y, mob.z),
+                        radius: ai::CREEPER_RADIUS,
+                    });
+                    // Explota y desaparece sin animación de muerte ni botín.
+                    mob.dying = Some(mobs::DEATH_TICKS);
+                    events.removed.push(mob.entity_id);
+                    return;
+                }
+                if mob.swell == 0 {
+                    intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                        .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
+                }
+                self.face(mob, target.x, target.z);
+            }
+            (Some(target), MobKind::Skeleton) => {
+                let distance = ai::distance(mob, &target);
+                if distance > 12.0 {
+                    intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                        .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
+                } else if distance < 5.0 {
+                    intent = ai::heading((target.x, target.z), (mob.x, mob.z))
+                        .map(|dir| (dir, mob_body::walk_accel(stats.speed * 0.5)));
+                }
+                self.face(mob, target.x, target.z);
+                if distance <= ai::BOW_RANGE && mob.attack_cooldown == 0 {
+                    mob.attack_cooldown = ai::bow_cooldown(difficulty);
+                    self.shoot_arrow(mob, &target, difficulty, allocate);
+                    events.sounds.push((mob.entity_id, "minecraft:entity.skeleton.shoot", packets::SoundSource::Hostile));
+                }
+            }
+            (Some(target), _) => {
+                intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                    .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
+                self.face(mob, target.x, target.z);
+                if ai::in_melee_reach(mob, &target) && mob.attack_cooldown == 0 && stats.attack_damage > 0.0 {
+                    mob.attack_cooldown = ai::MELEE_COOLDOWN;
+                    events.attacks.push(mobs::MobAttack {
+                        mob_id: mob.entity_id,
+                        kind: mob.kind,
+                        target: target.entity_id,
+                        damage: stats.attack_damage,
+                        from: (mob.x, mob.y, mob.z),
+                    });
+                }
+            }
+            (None, _) => {
+                if mob.kind == MobKind::Creeper && mob.swell > 0 {
+                    mob.swell = ai::creeper_swell(mob.swell, None);
+                    if mob.swell == 0 {
+                        events.data.push(swell_packet(mob.entity_id, -1));
+                    }
+                }
+                if mob.panic_ticks > 0 {
+                    intent = self.panic_heading(mob).map(|dir| (dir, mob_body::walk_accel(stats.speed * stats.panic_speed)));
+                } else if mob.love_ticks > 0 {
+                    intent = self.partner_heading(mob).map(|dir| (dir, mob_body::walk_accel(stats.speed)));
+                } else {
+                    intent = self.wander_heading(mob).map(|dir| (dir, mob_body::walk_accel(stats.speed)));
+                }
+            }
+        }
+        if let Some(((dx, dz), _)) = intent {
+            if mob.target.is_none() {
+                mob.yaw = ai::yaw_towards(dx, dz);
+            }
+        }
+        self.move_body(mob, intent);
+    }
+
+    /// Mira hacia un punto del plano.
+    fn face(&self, mob: &mut Mob, x: f64, z: f64) {
+        if let Some((dx, dz)) = ai::heading((mob.x, mob.z), (x, z)) {
+            mob.yaw = ai::yaw_towards(dx, dz);
+        }
+    }
+
+    /// Mueve el cuerpo con gravedad y choques; salta si el paso choca con un bloque.
+    fn move_body(&mut self, mob: &mut Mob, intent: Option<((f64, f64), f64)>) {
+        let (width, height) = mob.size();
+        let mut body = Body {
+            x: mob.x,
+            y: mob.y,
+            z: mob.z,
+            velocity: mob.velocity,
+            on_ground: mob.on_ground,
+            width,
+            height,
+        };
+        let moved = body.step(intent, mob.jump, |cell| self.blocks_movement(cell));
+        // Si el paso chocó con un bloque, salta en el siguiente tic (`JumpControl`).
+        mob.jump = moved.blocked && intent.is_some() && body.on_ground;
+        let in_water = fluid::is_water(self.block_state(BlockCoord::new(
+            body.x.floor() as i32,
+            body.y.floor() as i32,
+            body.z.floor() as i32,
+        )));
+        if in_water {
+            // Flota: el agua empuja hacia arriba y frena.
+            body.velocity.1 = (body.velocity.1 + 0.1).min(0.1);
+            body.velocity.0 *= 0.8;
+            body.velocity.2 *= 0.8;
+            mob.fire_ticks = 0;
+        }
+        mob.x = body.x;
+        mob.y = body.y;
+        mob.z = body.z;
+        mob.velocity = body.velocity;
+        mob.on_ground = body.on_ground;
+        if mob.y < f64::from(MIN_Y - 64) {
+            mob.dying = Some(mobs::DEATH_TICKS);
+        }
+    }
+
+    /// Los muertos vivientes arden al sol; el fuego quita uno por segundo.
+    fn burn(&mut self, mob: &mut Mob, day: bool, events: &mut MobEvents) {
+        let was_burning = mob.fire_ticks > 0;
+        if mob.kind.stats().burns_in_daylight && day && !mob.is_baby() && self.weather == weather::CLEAR {
+            let head = BlockCoord::new(mob.x.floor() as i32, (mob.y + mob.size().1 - 0.2).floor() as i32, mob.z.floor() as i32);
+            if self.sees_sky(head) && self.random_unit() * 30.0 < 1.2 {
+                mob.fire_ticks = mob.fire_ticks.max(160);
+            }
+        }
+        if mob.fire_ticks > 0 {
+            if mob.fire_ticks % 20 == 0 {
+                let id = mob.entity_id;
+                let index = self.mobs.iter().position(|other| other.entity_id == id);
+                if let Some(index) = index {
+                    self.mobs[index] = *mob;
+                    if let Some(hurt) = self.hurt_mob(id, MobHit::new(1.0, DamageKind::OnFire)) {
+                        *mob = hurt.mob;
+                        if hurt.full {
+                            events.hurt.push((id, DamageKind::OnFire));
+                        }
+                    }
+                }
+            }
+            mob.fire_ticks -= 1;
+        }
+        if was_burning != (mob.fire_ticks > 0) {
+            let flags = if mob.fire_ticks > 0 { mobs::FLAG_ON_FIRE } else { 0 };
+            events.data.push(ClientboundPacket::Combat(packets::CombatPacket::EntityData {
+                entity_id: mob.entity_id,
+                values: vec![(mobs::DATA_SHARED_FLAGS, packets::DataValue::Byte(flags))],
+            }));
+        }
+    }
+
+    /// Huye del jugador que la golpeó, o hacia un lado al azar.
+    fn panic_heading(&mut self, mob: &mut Mob) -> Option<(f64, f64)> {
+        if mob.wander.is_none() || self.random_unit() < 0.05 {
+            let dx = (self.random_unit() * 2.0 - 1.0) * 8.0;
+            let dz = (self.random_unit() * 2.0 - 1.0) * 8.0;
+            mob.wander = Some((mob.x + dx, mob.z + dz));
+        }
+        mob.wander.and_then(|to| ai::heading((mob.x, mob.z), to))
+    }
+
+    /// Va hacia la pareja enamorada más cercana de su especie.
+    fn partner_heading(&self, mob: &Mob) -> Option<(f64, f64)> {
+        self.mobs
+            .iter()
+            .filter(|other| {
+                other.entity_id != mob.entity_id
+                    && other.kind == mob.kind
+                    && other.love_ticks > 0
+                    && other.is_alive()
+                    && (other.x - mob.x).powi(2) + (other.z - mob.z).powi(2) < 64.0
+            })
+            .min_by(|a, b| {
+                let da = (a.x - mob.x).powi(2) + (a.z - mob.z).powi(2);
+                let db = (b.x - mob.x).powi(2) + (b.z - mob.z).powi(2);
+                da.total_cmp(&db)
+            })
+            .and_then(|other| ai::heading((mob.x, mob.z), (other.x, other.z)))
+    }
+
+    /// Paseo tranquilo: quieta un rato, luego hacia un punto cercano.
+    fn wander_heading(&mut self, mob: &mut Mob) -> Option<(f64, f64)> {
+        if mob.idle_ticks > 0 {
+            mob.idle_ticks -= 1;
+            return None;
+        }
+        let Some(to) = mob.wander else {
+            if self.random_unit() < mobs::WANDER_CHANCE {
+                let dx = (self.random_unit() * 2.0 - 1.0) * mobs::WANDER_RADIUS;
+                let dz = (self.random_unit() * 2.0 - 1.0) * mobs::WANDER_RADIUS;
+                mob.wander = Some((mob.x + dx, mob.z + dz));
+            }
+            return None;
+        };
+        let (dx, dz) = (to.0 - mob.x, to.1 - mob.z);
+        if dx * dx + dz * dz < 0.25 {
+            mob.wander = None;
+            let span = mobs::IDLE_MAX_TICKS - mobs::IDLE_MIN_TICKS;
+            mob.idle_ticks = mobs::IDLE_MIN_TICKS + (self.random_unit() * f64::from(span)) as u32;
+            return None;
+        }
+        // Los animales no se tiran por un precipicio: si el siguiente paso cae más de un
+        // bloque, se paran y piensan otra cosa.
+        let ahead = (
+            (mob.x + dx.signum() * 0.8).floor() as i32,
+            (mob.z + dz.signum() * 0.8).floor() as i32,
+        );
+        let feet = mob.y.floor() as i32;
+        let drop = (1..=3).all(|down| !self.blocks_movement(BlockCoord::new(ahead.0, feet - down, ahead.1)));
+        if drop && !mob.kind.is_monster() {
+            mob.wander = None;
+            mob.idle_ticks = mobs::BLOCKED_PAUSE_TICKS;
+            return None;
+        }
+        ai::heading((mob.x, mob.z), to)
+    }
+
+    /// Dispara una flecha del esqueleto hacia su objetivo.
+    fn shoot_arrow(&mut self, mob: &Mob, target: &MobTarget, difficulty: i32, allocate: &mut impl FnMut() -> i32) {
+        let from = (mob.x, mob.y + 1.74 - 0.1, mob.z);
+        let direction = ai::aim_arrow(from, target);
+        let gaussians = [self.random_gaussian(), self.random_gaussian(), self.random_gaussian()];
+        let velocity = super::projectiles::aimed_velocity(
+            direction,
+            ai::SKELETON_ARROW_POWER,
+            ai::skeleton_inaccuracy(difficulty),
+            gaussians,
+        );
+        let mut arrow = Projectile::new(allocate(), ProjectileKind::Arrow, Shooter::Mob(mob.entity_id), from, velocity);
+        // `AbstractSkeleton.getArrow`: el daño sube con la dificultad.
+        arrow.damage = 2.0 + f64::from(difficulty) * 0.11 + self.random_gaussian() * 0.25;
+        self.spawn_projectile(arrow);
+    }
+
+    /// Dos enamoradas de la misma especie juntas tienen una cría (`BreedGoal`).
+    fn breed_pairs(&mut self, allocate: &mut impl FnMut() -> i32, events: &mut MobEvents) {
+        let lovers: Vec<usize> = (0..self.mobs.len())
+            .filter(|&index| self.mobs[index].love_ticks > 0 && self.mobs[index].is_alive())
+            .collect();
+        for (position, &first) in lovers.iter().enumerate() {
+            for &second in &lovers[position + 1..] {
+                let (a, b) = (self.mobs[first], self.mobs[second]);
+                if a.kind != b.kind || a.love_ticks == 0 || b.love_ticks == 0 {
+                    continue;
+                }
+                let close = (a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2) < 3.0 * 3.0;
+                if !close {
+                    continue;
+                }
+                for index in [first, second] {
+                    self.mobs[index].love_ticks = 0;
+                    self.mobs[index].age = mobs::BREED_COOLDOWN;
+                }
+                let mut baby = Mob::new(allocate(), a.kind, a.x, a.y, a.z);
+                baby.age = mobs::BABY_AGE;
+                baby.persistent = a.persistent || b.persistent;
+                self.mobs.push(baby);
+                events.added.push(baby);
+                // `Animal.finalizeSpawnChildFromBreeding`: 1 a 7 de experiencia.
+                let points = 1 + self.random_index(7) as i32;
+                events.experience.push((a.x, a.y, a.z, points));
+            }
+        }
+    }
+
+    /// Dar de comer a un animal: se enamora si es adulto y no está esperando, o una
+    /// cría crece un 10 %. Devuelve si se comió el objeto.
+    pub fn feed_mob(&mut self, entity_id: i32, item_id: i32) -> Option<(Mob, bool)> {
+        let index = self
+            .mobs
+            .iter()
+            .position(|mob| mob.entity_id == entity_id && mob.is_alive())?;
+        let mut mob = self.mobs[index];
+        if !mob.kind.eats(item_id) {
+            return None;
+        }
+        let mut loved = false;
+        if mob.is_baby() {
+            mob.age = (mob.age + (-mob.age) / 10).min(0);
+        } else if mob.age == 0 && mob.love_ticks == 0 {
+            mob.love_ticks = mobs::LOVE_TICKS;
+            loved = true;
+        } else {
+            return None;
+        }
+        self.mobs[index] = mob;
+        Some((mob, loved))
     }
 
     /// Invoca una criatura persistente en `position` (un huevo de aparición). Cae hasta
@@ -98,53 +583,6 @@ impl WorldState {
         }
     }
 
-    /// Un tic de paseo: quieta, elige destino o da un paso. Devuelve si se movió.
-    fn walk(&mut self, mob: &mut Mob) -> bool {
-        if mob.idle_ticks > 0 {
-            mob.idle_ticks -= 1;
-            return false;
-        }
-        let Some((target_x, target_z)) = mob.target else {
-            if self.random_unit() < mobs::WANDER_CHANCE {
-                let dx = (self.random_unit() * 2.0 - 1.0) * mobs::WANDER_RADIUS;
-                let dz = (self.random_unit() * 2.0 - 1.0) * mobs::WANDER_RADIUS;
-                mob.target = Some((mob.x + dx, mob.z + dz));
-            }
-            return false;
-        };
-        let (dx, dz) = (target_x - mob.x, target_z - mob.z);
-        let distance = dx.hypot(dz);
-        let arrived = distance <= mobs::WALK_SPEED;
-        let step = distance.min(mobs::WALK_SPEED);
-        let (next_x, next_z) = if distance > 0.0 {
-            (mob.x + dx / distance * step, mob.z + dz / distance * step)
-        } else {
-            (mob.x, mob.z)
-        };
-        let (step_x, step_z) = (next_x.floor() as i32, next_z.floor() as i32);
-        match self.walkable_ground(step_x, step_z) {
-            Some(next_y) if (next_y - mob.y).abs() <= 1.0 => {
-                if distance > 0.0 {
-                    mob.yaw = (-dx).atan2(dz).to_degrees() as f32;
-                }
-                mob.x = next_x;
-                mob.z = next_z;
-                mob.y = next_y;
-                if arrived {
-                    mob.target = None;
-                    let span = mobs::IDLE_MAX_TICKS - mobs::IDLE_MIN_TICKS;
-                    mob.idle_ticks = mobs::IDLE_MIN_TICKS + (self.random_unit() * f64::from(span)) as u32;
-                }
-                true
-            }
-            _ => {
-                mob.target = None;
-                mob.idle_ticks = mobs::BLOCKED_PAUSE_TICKS;
-                false
-            }
-        }
-    }
-
     fn next_random(&mut self) -> u64 {
         let mut value = self.rng;
         value ^= value << 13;
@@ -162,6 +600,14 @@ impl WorldState {
     fn random_index(&mut self, len: usize) -> usize {
         (self.next_random() % len as u64) as usize
     }
+}
+
+/// Aviso de la mecha del creeper: 1 se hincha, -1 se deshincha.
+fn swell_packet(entity_id: i32, direction: i32) -> ClientboundPacket {
+    ClientboundPacket::Combat(packets::CombatPacket::EntityData {
+        entity_id,
+        values: vec![(mobs::DATA_CREEPER_SWELL_DIR, packets::DataValue::Int(direction))],
+    })
 }
 
 #[cfg(test)]
@@ -280,5 +726,171 @@ mod creature_tests {
             assert!(column.biome.grassy(), "{:?}", column.biome);
             assert_eq!(mob.y, terrain::standing_y(column));
         }
+    }
+
+    fn survivor(id: i32, x: f64, y: f64, z: f64) -> MobTarget {
+        MobTarget {
+            entity_id: id,
+            x,
+            y,
+            z,
+            yaw: 0.0,
+            pitch: 0.0,
+            vulnerable: true,
+        }
+    }
+
+    #[test]
+    fn a_zombie_walks_to_a_player_and_hits_it() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        let zombie = world.summon_mob(MobKind::Zombie, BlockCoord::new(0, surface, 0), 500);
+        let player = survivor(1, 6.5, f64::from(surface), 0.5);
+        let mut attacks = Vec::new();
+        let mut next = 1000;
+        for _ in 0..200 {
+            let events = world.step_creatures(&[player], || {
+                next += 1;
+                next
+            });
+            attacks.extend(events.attacks);
+        }
+        assert!(!attacks.is_empty(), "el zombi llegó y pegó");
+        assert!(attacks.iter().all(|attack| attack.target == 1 && attack.mob_id == zombie.entity_id));
+        assert_eq!(attacks[0].damage, 3.0);
+        // Un golpe por segundo como mucho.
+        assert!(attacks.len() <= 10);
+    }
+
+    #[test]
+    fn a_creeper_next_to_a_player_explodes() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        world.summon_mob(MobKind::Creeper, BlockCoord::new(0, surface, 0), 600);
+        let player = survivor(1, 2.0, f64::from(surface), 0.5);
+        let mut exploded = Vec::new();
+        for _ in 0..60 {
+            exploded.extend(world.step_creatures(&[player], || 9).explosions);
+        }
+        assert_eq!(exploded.len(), 1);
+        assert_eq!(exploded[0].radius, 3.0);
+        assert!(world.mob(600).is_none());
+    }
+
+    #[test]
+    fn a_skeleton_shoots_arrows_at_a_player_in_range() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        world.summon_mob(MobKind::Skeleton, BlockCoord::new(0, surface, 0), 700);
+        let player = survivor(1, 10.5, f64::from(surface), 0.5);
+        let mut next = 2000;
+        for _ in 0..50 {
+            world.step_creatures(&[player], || {
+                next += 1;
+                next
+            });
+        }
+        assert!(!world.projectiles().is_empty(), "disparó");
+        let arrow = world.projectiles()[0];
+        assert_eq!(arrow.shooter, Shooter::Mob(700));
+        assert!(!arrow.pickup);
+    }
+
+    #[test]
+    fn creative_players_are_ignored_and_monsters_leave_in_peaceful() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        world.summon_mob(MobKind::Zombie, BlockCoord::new(0, surface, 0), 800);
+        let mut creative = survivor(1, 1.0, f64::from(surface), 0.5);
+        creative.vulnerable = false;
+        let events = world.step_creatures(&[creative], || 9);
+        assert!(events.attacks.is_empty());
+        assert_eq!(world.mob(800).unwrap().target, None);
+        // Los de huevo son persistentes: en pacífico solo se van los naturales.
+        let natural = Mob::new(801, MobKind::Zombie, 0.5, f64::from(surface), 3.5);
+        world.mobs.push(natural);
+        world.set_difficulty(0);
+        let events = world.step_creatures(&[creative], || 9);
+        assert!(events.removed.contains(&801));
+    }
+
+    #[test]
+    fn two_fed_cows_have_a_calf_that_grows_up() {
+        let mut world = WorldState::grass_flat();
+        let surface = world.column_at(0, 0).height + 1;
+        let wheat = mc_registry::domain::item_registry::item_id("wheat").unwrap();
+        let a = world.summon_mob(MobKind::Cow, BlockCoord::new(0, surface, 0), 900);
+        let b = world.summon_mob(MobKind::Cow, BlockCoord::new(1, surface, 0), 901);
+        assert!(world.feed_mob(a.entity_id, wheat).unwrap().1);
+        assert!(world.feed_mob(b.entity_id, wheat).unwrap().1);
+        assert!(world.feed_mob(b.entity_id, wheat).is_none(), "ya está enamorada");
+        let mut next = 3000;
+        let events = world.step_creatures(&[], || {
+            next += 1;
+            next
+        });
+        let calf = events.added.iter().find(|mob| mob.is_baby()).copied().expect("nació una cría");
+        assert_eq!(events.experience.len(), 1);
+        assert_eq!(world.mob(a.entity_id).unwrap().age, mobs::BREED_COOLDOWN);
+        for _ in 0..24_000 {
+            world.step_creatures(&[], || 1);
+        }
+        assert!(!world.mob(calf.entity_id).unwrap().is_baby());
+    }
+
+    #[test]
+    fn a_killed_mob_dies_in_twenty_ticks_and_reports_its_killer() {
+        let mut world = WorldState::grass_flat();
+        let surface = world.column_at(0, 0).height + 1;
+        let pig = world.summon_mob(MobKind::Pig, BlockCoord::new(0, surface, 0), 950);
+        let mut hit = MobHit::new(50.0, DamageKind::PlayerAttack);
+        hit.player = Some(4);
+        assert!(world.hurt_mob(pig.entity_id, hit).unwrap().died);
+        let events = world.step_creatures(&[], || 1);
+        assert_eq!(events.deaths.len(), 1);
+        assert_eq!(events.deaths[0].killer, Some(4));
+        let mut removed = false;
+        for _ in 0..25 {
+            removed |= world.step_creatures(&[], || 1).removed.contains(&950);
+        }
+        assert!(removed);
+    }
+
+    #[test]
+    fn monsters_spawn_in_the_dark_at_night() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        let player = survivor(1, 0.5, f64::from(surface), 0.5);
+        let mut next = 0;
+        let mut spawned = 0;
+        for _ in 0..4000 {
+            spawned += world
+                .step_creatures(&[player], || {
+                    next += 1;
+                    next
+                })
+                .added
+                .iter()
+                .filter(|mob| mob.kind.is_monster())
+                .count();
+        }
+        assert!(spawned > 0, "de noche salen monstruos");
+        let mut day = WorldState::grass_flat();
+        day.set_time(6_000);
+        let mut spawned = 0;
+        for _ in 0..4000 {
+            spawned += day
+                .step_creatures(&[player], || 1)
+                .added
+                .iter()
+                .filter(|mob| mob.kind.is_monster())
+                .count();
+        }
+        assert_eq!(spawned, 0, "a pleno sol en la superficie no");
     }
 }

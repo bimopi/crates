@@ -172,6 +172,9 @@ where
         } else {
             inventory::HOTBAR_MENU_START + self.inventory.selected()
         };
+        if self.use_combat_item(hand, menu_slot, yaw, pitch)? {
+            return Ok(());
+        }
         let stack = self.inventory.slot(menu_slot);
         if hand == 0 && is_bucket(stack.item_id) {
             return self.use_bucket(stack.item_id, yaw, pitch);
@@ -243,6 +246,7 @@ where
         };
         survival::eat(&mut self.vitals, food.nutrition, food.saturation_modifier);
         self.consume_slot(menu_slot)?;
+        self.apply_food_effects(stack.item_id)?;
         self.send_health()
     }
 

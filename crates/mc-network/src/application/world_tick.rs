@@ -78,10 +78,8 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
             if amount > 0.0 {
                 player_damage.push((
                     player.entity_id,
-                    PlayerDamage {
-                        amount,
-                        message: format!("{} murió en una explosión", player.name),
-                    },
+                    PlayerDamage::new(amount, format!("{} murió en una explosión", player.name))
+                        .with_kind(crate::domain::combat::damage::DamageKind::Explosion),
                 ));
             }
         }
