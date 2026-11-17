@@ -197,7 +197,7 @@ where
     fn replace_held(&mut self, item_id: i32) -> Result<(), SessionError> {
         let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
         let count = self.inventory.slot(menu_slot).count.max(1);
-        let item = ItemStack { count, item_id };
+        let item = ItemStack::new(item_id, count);
         self.inventory.set_slot(menu_slot, item);
         self.using_item = None;
         let state_id = self.next_inventory_state();
@@ -260,10 +260,7 @@ where
         let item = if stack.count <= 1 {
             ItemStack::empty()
         } else {
-            ItemStack {
-                count: stack.count - 1,
-                item_id: stack.item_id,
-            }
+            stack.with_count(stack.count - 1)
         };
         self.inventory.set_slot(menu_slot, item);
         let state_id = self.next_inventory_state();
@@ -289,19 +286,13 @@ where
         let amount = if whole { stack.count } else { 1 };
         self.spawn_drop(
             position,
-            ItemStack {
-                count: amount,
-                item_id: stack.item_id,
-            },
+            stack.with_count(amount),
         )?;
         let remaining = stack.count - amount;
         let item = if remaining <= 0 {
             ItemStack::empty()
         } else {
-            ItemStack {
-                count: remaining,
-                item_id: stack.item_id,
-            }
+            stack.with_count(remaining)
         };
         if item.is_empty() {
             // Como vanilla: si la pila usada se vacía, se deja de comer.
