@@ -588,7 +588,8 @@ impl VanillaWorldgen {
             },
             Density::BlendDensity(input) => self.eval(input, x, y, z),
             Density::Cache(_) => unreachable!("la caché se evalúa antes del match"),
-            Density::Other(kind) => panic!("función no soportada en el overworld: {kind}"),
+            // Las del End (`end_outer_islands`, `distance_to_point`) viven aparte.
+            Density::Other(kind) => super::dimensions::end_islands::eval_other(kind, x, y, z),
         }
     }
 
