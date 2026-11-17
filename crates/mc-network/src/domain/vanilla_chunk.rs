@@ -202,6 +202,10 @@ fn shared_for(data_root: &Path, seed: i64) -> Result<Arc<WorldgenShared>, String
 pub struct VanillaChunkGen {
     shared: Arc<WorldgenShared>,
     scratch: DensityScratch,
+    /// Memoria aparte para el clima de los biomas: se muestrea en el origen de cada celda
+    /// de 4×4×4, otra columna que la del bloque. Con una sola memoria, cada cambio de
+    /// columna tiraba la caché plana (los splines del relieve) de las dos.
+    climate_scratch: DensityScratch,
     /// Copia propia: guarda la última hoja buscada, como el `ThreadLocal` de vanilla.
     biomes: ParameterList,
     /// Esquinas de las cinco funciones interpoladas del chunk en curso.
@@ -220,6 +224,7 @@ impl VanillaChunkGen {
         let shared = shared_for(data_root, seed)?;
         Ok(Self {
             scratch: DensityScratch::new(&shared.program),
+            climate_scratch: DensityScratch::new(&shared.program),
             biomes: shared.biomes.clone(),
             corners: Vec::new(),
             shared,
@@ -290,6 +295,7 @@ impl VanillaChunkGen {
             shared: &shared,
             biomes: &self.biomes,
             scratch: RefCell::new(&mut self.scratch),
+            climate_scratch: RefCell::new(&mut self.climate_scratch),
             biome_cells: RefCell::new([None; BIOME_CELLS]),
         };
         shared.surface.build_surface(&shared.rule, &mut world);
@@ -312,7 +318,7 @@ impl VanillaChunkGen {
 
     /// El bioma en una posición de bloque, con el clima del router del overworld.
     fn biome_name(&mut self, x: i32, y: i32, z: i32) -> &str {
-        let target = target_at(&self.shared, &mut self.scratch, x, y, z);
+        let target = target_at(&self.shared, &mut self.climate_scratch, x, y, z);
         self.biomes.find_value(&target)
     }
 
@@ -567,6 +573,7 @@ struct ChunkWorld<'a> {
     shared: &'a WorldgenShared,
     biomes: &'a ParameterList,
     scratch: RefCell<&'a mut DensityScratch>,
+    climate_scratch: RefCell<&'a mut DensityScratch>,
     /// Bioma ya resuelto por celda de 4×4×4 del chunk, que es la resolución del bioma en
     /// vanilla. Índice `(z·4 + x)·96 + y` de celda.
     biome_cells: RefCell<[Option<&'a str>; BIOME_CELLS]>,
@@ -644,7 +651,7 @@ impl SurfaceWorld for ChunkWorld<'_> {
                 return found == name;
             }
         }
-        let target = target_at(self.shared, &mut self.scratch.borrow_mut(), key.0 * 4, key.1 * 4, key.2 * 4);
+        let target = target_at(self.shared, &mut self.climate_scratch.borrow_mut(), key.0 * 4, key.1 * 4, key.2 * 4);
         let found = self.biomes.find_value(&target);
         if let Some(index) = index {
             self.biome_cells.borrow_mut()[index] = Some(found);
@@ -668,7 +675,8 @@ impl SurfaceWorld for ChunkWorld<'_> {
             .find(|(stored, _)| *stored == address)
             .map(|(_, node)| *node)
             .expect("función de densidad de superficie sin compilar");
-        self.scratch.borrow_mut().sample(&self.shared.program, node, x, y, z)
+        let v = self.scratch.borrow_mut().sample(&self.shared.program, node, x, y, z);
+        v
     }
 }
 
