@@ -680,7 +680,9 @@ fn merge_explosion_loot(
     mut stack: ItemStack,
 ) {
     for (_, existing) in loot.iter_mut() {
-        if existing.item_id == stack.item_id && existing.count < EXPLOSION_MERGE_LIMIT {
+        if existing.same_item_components(stack)
+            && existing.count < EXPLOSION_MERGE_LIMIT.min(existing.max_stack_size())
+        {
             let moved = (EXPLOSION_MERGE_LIMIT - existing.count).min(stack.count);
             existing.count += moved;
             stack.count -= moved;

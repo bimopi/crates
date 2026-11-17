@@ -1,9 +1,9 @@
+use crate::domain::components::ComponentsRef;
 use crate::domain::ItemStack;
 
-use super::{error::CodecError, reader::Reader, varint};
+use super::{components, error::CodecError, reader::Reader, varint};
 
-const MAX_COMPONENTS: i32 = 256;
-
+/// `ItemStack.OPTIONAL_STREAM_CODEC`: cantidad, objeto y parche de componentes.
 pub fn write(out: &mut Vec<u8>, stack: ItemStack) {
     if stack.is_empty() {
         varint::write(out, 0);
@@ -11,44 +11,34 @@ pub fn write(out: &mut Vec<u8>, stack: ItemStack) {
     }
     varint::write(out, stack.count);
     varint::write(out, stack.item_id);
-    varint::write(out, 0);
-    varint::write(out, 0);
+    if stack.components.is_empty() {
+        varint::write(out, 0);
+        varint::write(out, 0);
+    } else {
+        components::write_patch(out, &stack.patch());
+    }
 }
 
+/// `ItemStack.OPTIONAL_UNTRUSTED_STREAM_CODEC`: lo que manda el cliente, con cada
+/// componente delimitado por su longitud.
 pub fn read(reader: &mut Reader<'_>) -> Result<ItemStack, CodecError> {
     let count = reader.read_varint()?;
     if count <= 0 {
         return Ok(ItemStack::empty());
     }
     let item_id = reader.read_varint()?;
-    skip_components(reader)?;
-    Ok(ItemStack { count, item_id })
-}
-
-fn skip_components(reader: &mut Reader<'_>) -> Result<(), CodecError> {
-    let present = reader.read_varint()?;
-    let removed = reader.read_varint()?;
-    if !(0..=MAX_COMPONENTS).contains(&present) || !(0..=MAX_COMPONENTS).contains(&removed) {
-        return Err(CodecError::TooManyComponents);
-    }
-    for _ in 0..present {
-        let _component_type = reader.read_varint()?;
-        let size = reader.read_varint()?;
-        if size < 0 {
-            return Err(CodecError::UnexpectedEnd);
-        }
-        reader.skip(usize::try_from(size).map_err(|_| CodecError::UnexpectedEnd)?)?;
-    }
-    for _ in 0..removed {
-        let _component_type = reader.read_varint()?;
-    }
-    Ok(())
+    let patch = components::read_patch(reader, true)?;
+    Ok(ItemStack {
+        count,
+        item_id,
+        components: ComponentsRef::intern(patch),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::ItemStack;
+    use crate::domain::components::{Component, DataComponentPatch};
 
     #[test]
     fn empty_stack_is_a_zero_count() {
@@ -60,19 +50,31 @@ mod tests {
     }
 
     #[test]
-    fn stone_stack_roundtrips_and_skips_components() {
+    fn stone_stack_roundtrips_and_reads_components() {
         let mut out = Vec::new();
         write(&mut out, ItemStack::of(2));
         assert_eq!(out, vec![64, 2, 0, 0]);
 
+        // Un componente desconocido (tipo 4: irrompible, delimitado con 2 bytes).
         let with_component = vec![1, 2, 1, 0, 4, 2, 0x0a, 0x0b];
         let mut reader = Reader::new(&with_component);
-        assert_eq!(
-            read(&mut reader).unwrap(),
-            ItemStack {
-                count: 1,
-                item_id: 2
-            }
-        );
+        let stack = read(&mut reader).unwrap();
+        assert_eq!((stack.count, stack.item_id), (1, 2));
+        assert_eq!(reader.remaining(), 0);
+        assert!(!stack.components.is_empty());
+    }
+
+    #[test]
+    fn a_damaged_tool_carries_its_damage() {
+        let mut patch = DataComponentPatch::new();
+        patch.set(Component::Damage(5));
+        let stack = ItemStack {
+            count: 1,
+            item_id: 1052,
+            components: ComponentsRef::intern(patch),
+        };
+        let mut out = Vec::new();
+        write(&mut out, stack);
+        assert_eq!(out, vec![1, 0x9c, 0x08, 1, 0, 3, 5]);
     }
 }

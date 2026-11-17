@@ -40,7 +40,7 @@ where
     /// Casilla de menú `SetCreativeSlot` de vanilla: `1..=45`, pila vacía o `count <= 64`.
     /// `slot < 0` tira la pila a los pies del jugador.
     fn handle_creative_slot(&mut self, slot: i16, item: ItemStack) -> Result<(), SessionError> {
-        if !item.is_empty() && item.count > inventory::MAX_STACK {
+        if !item.is_empty() && item.count > item.max_stack_size() {
             return Ok(());
         }
         if slot < 0 {
@@ -197,7 +197,7 @@ where
     fn replace_held(&mut self, item_id: i32) -> Result<(), SessionError> {
         let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
         let count = self.inventory.slot(menu_slot).count.max(1);
-        let item = ItemStack { count, item_id };
+        let item = ItemStack::new(item_id, count);
         self.inventory.set_slot(menu_slot, item);
         self.using_item = None;
         let state_id = self.next_inventory_state();
@@ -257,14 +257,7 @@ where
         if stack.is_empty() {
             return Ok(());
         }
-        let item = if stack.count <= 1 {
-            ItemStack::empty()
-        } else {
-            ItemStack {
-                count: stack.count - 1,
-                item_id: stack.item_id,
-            }
-        };
+        let item = stack.shrink(1);
         self.inventory.set_slot(menu_slot, item);
         let state_id = self.next_inventory_state();
         self.send(&ClientboundPacket::SetContainerSlot {
@@ -287,22 +280,8 @@ where
             return Ok(());
         };
         let amount = if whole { stack.count } else { 1 };
-        self.spawn_drop(
-            position,
-            ItemStack {
-                count: amount,
-                item_id: stack.item_id,
-            },
-        )?;
-        let remaining = stack.count - amount;
-        let item = if remaining <= 0 {
-            ItemStack::empty()
-        } else {
-            ItemStack {
-                count: remaining,
-                item_id: stack.item_id,
-            }
-        };
+        self.spawn_drop(position, stack.with_count(amount))?;
+        let item = stack.shrink(amount);
         if item.is_empty() {
             // Como vanilla: si la pila usada se vacía, se deja de comer.
             self.using_item = None;

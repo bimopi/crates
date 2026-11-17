@@ -1,5 +1,6 @@
 pub mod atomic_file;
 pub mod data_pack;
+pub mod gameplay_data;
 pub mod json;
 pub mod local_chat;
 pub mod offline_profiles;

@@ -167,10 +167,7 @@ impl BlockDrops for LootBlockDrops {
             stacks
                 .into_iter()
                 .filter_map(|stack| {
-                    item_registry::item_id(&stack.item).map(|item_id| ItemStack {
-                        item_id,
-                        count: stack.count,
-                    })
+                    item_registry::item_id(&stack.item).map(|item_id| ItemStack::new(item_id, stack.count))
                 })
                 .collect(),
         )

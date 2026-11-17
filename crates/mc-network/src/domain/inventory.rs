@@ -1,4 +1,5 @@
 use super::block_palette;
+use super::containers::menu::{Menu, MenuEnv};
 use super::item_stack::ItemStack;
 
 /// Número de casillas del menú del jugador (`InventoryMenu`, id de contenedor 0).
@@ -19,7 +20,8 @@ pub const CRAFT_RESULT_SLOT: usize = 0;
 pub const CRAFT_GRID_START: usize = 1;
 /// Tamaño del `Inventory` de vanilla, usado por `SetPlayerInventory`.
 pub const INVENTORY_SIZE: usize = 41;
-/// Tamaño máximo de una pila.
+/// Tamaño máximo de una pila de la mayoría de objetos. Cada objeto tiene el suyo
+/// (`ItemStack::max_stack_size`): las herramientas 1, las perlas 16...
 pub const MAX_STACK: i32 = 64;
 
 /// Tipo de clic de contenedor tal como llega en el paquete `ContainerClick`.
@@ -173,7 +175,9 @@ impl Inventory {
         })
     }
 
-    /// Aplica un clic de contenedor y devuelve lo que hay que reenviar.
+    /// Aplica un clic de contenedor sobre el menú propio (sin recetas) y devuelve
+    /// lo que hay que reenviar. La sesión usa `containers::menu::Menu` con las
+    /// recetas; esto queda para quien solo necesita el inventario.
     pub fn click(
         &mut self,
         menu_slot: i16,
@@ -181,48 +185,32 @@ impl Inventory {
         input: ContainerInput,
         creative: bool,
     ) -> ClickOutcome {
+        let before = self.slots;
         let held_before = self.held();
         let carried_before = self.carried;
-        let mut outcome = ClickOutcome::default();
-
-        let valid = menu_slot >= 0
-            && (menu_slot as usize) < MENU_SLOTS
-            && (menu_slot as usize) != CRAFT_RESULT_SLOT;
-
-        match input {
-            ContainerInput::Pickup => {
-                if valid {
-                    self.pickup(menu_slot as usize, button, &mut outcome);
-                }
-            }
-            ContainerInput::QuickMove => {
-                if valid {
-                    self.quick_move(menu_slot as usize, &mut outcome);
-                }
-            }
-            ContainerInput::Swap => {
-                if valid {
-                    self.swap_with_hotbar(menu_slot as usize, button, &mut outcome);
-                }
-            }
-            ContainerInput::Throw => {
-                self.throw(menu_slot, button, &mut outcome);
-            }
-            ContainerInput::Clone => {
-                if creative && valid {
-                    self.clone_slot(menu_slot as usize);
-                }
-            }
-            ContainerInput::QuickCraft | ContainerInput::PickupAll => {}
-        }
-
+        let env = MenuEnv {
+            creative,
+            ..MenuEnv::EMPTY
+        };
+        let mut menu = Menu::player();
+        let result = menu.click(&env, self, menu_slot, button, input);
+        // Sin recetas, la casilla de resultado no cambia por un clic.
+        self.slots[CRAFT_RESULT_SLOT] = before[CRAFT_RESULT_SLOT];
+        let mut outcome = ClickOutcome {
+            changed: (0..MENU_SLOTS)
+                .filter(|slot| self.slots[*slot] != before[*slot])
+                .collect(),
+            dropped: result.dropped,
+            ..ClickOutcome::default()
+        };
         outcome.carried_changed = self.carried != carried_before;
         outcome.held_changed = self.held() != held_before;
         outcome
     }
 
-    /// Reparte una pila por el inventario: primero las pilas iguales con hueco
-    /// (barra rápida y después inventario principal) y luego las casillas vacías.
+    /// `Inventory.add`: reparte una pila por el inventario. Primero las pilas iguales
+    /// con hueco (la mano, la mano secundaria, la barra y el inventario) y luego las
+    /// casillas vacías (barra y después inventario).
     pub fn give(&mut self, stack: ItemStack) -> GiveOutcome {
         let mut outcome = GiveOutcome {
             stored: true,
@@ -233,13 +221,27 @@ impl Inventory {
             return outcome;
         }
         let held_before = self.held();
-        let order: Vec<usize> = (HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE)
+        let mut order: Vec<usize> = vec![HOTBAR_MENU_START + self.selected, OFFHAND_MENU_SLOT];
+        order.extend(HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE);
+        order.extend(MAIN_MENU_START..HOTBAR_MENU_START);
+        let mut seen = Vec::with_capacity(order.len());
+        order.retain(|slot| {
+            let fresh = !seen.contains(slot);
+            seen.push(*slot);
+            fresh
+        });
+        let empty_order: Vec<usize> = (HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE)
             .chain(MAIN_MENU_START..HOTBAR_MENU_START)
             .collect();
-        let leftover = self.merge_into(stack, &order, &mut outcome.changed);
+        let leftover = self.merge_into(stack, &order, &empty_order, &mut outcome.changed);
         outcome.stored = leftover.is_empty();
         outcome.held_changed = self.held() != held_before;
         outcome
+    }
+
+    /// Las 46 casillas del menú, para quien las edita en bloque.
+    pub fn slots_mut(&mut self) -> &mut [ItemStack; MENU_SLOTS] {
+        &mut self.slots
     }
 
     /// Casilla del menú -> índice del `Inventory` de vanilla, o `None`.
@@ -269,217 +271,48 @@ impl Inventory {
         }
     }
 
-    fn pickup(&mut self, slot: usize, button: i8, outcome: &mut ClickOutcome) {
-        if button == 0 {
-            self.pickup_left(slot, outcome);
-        } else if button == 1 {
-            self.pickup_right(slot, outcome);
-        }
-    }
-
-    /// Botón izquierdo: coger todo, soltar todo, apilar o intercambiar.
-    fn pickup_left(&mut self, slot: usize, outcome: &mut ClickOutcome) {
-        let target = self.slots[slot];
-        if self.carried.is_empty() {
-            if !target.is_empty() {
-                self.carried = target;
-                self.slots[slot] = ItemStack::empty();
-                outcome.changed.push(slot);
-            }
-        } else if target.is_empty() {
-            self.slots[slot] = self.carried;
-            self.carried = ItemStack::empty();
-            outcome.changed.push(slot);
-        } else if target.item_id == self.carried.item_id {
-            let room = MAX_STACK - target.count;
-            let moved = self.carried.count.min(room);
-            if moved > 0 {
-                self.slots[slot].count = target.count + moved;
-                self.carried.count -= moved;
-                if self.carried.count <= 0 {
-                    self.carried = ItemStack::empty();
-                }
-                outcome.changed.push(slot);
-            }
-        } else {
-            self.slots[slot] = self.carried;
-            self.carried = target;
-            outcome.changed.push(slot);
-        }
-    }
-
-    /// Botón derecho: coger la mitad, o soltar de uno en uno.
-    fn pickup_right(&mut self, slot: usize, outcome: &mut ClickOutcome) {
-        let target = self.slots[slot];
-        if self.carried.is_empty() {
-            if !target.is_empty() {
-                let take = (target.count + 1) / 2;
-                self.carried = ItemStack {
-                    count: take,
-                    item_id: target.item_id,
-                };
-                let remaining = target.count - take;
-                if remaining <= 0 {
-                    self.slots[slot] = ItemStack::empty();
-                } else {
-                    self.slots[slot].count = remaining;
-                }
-                outcome.changed.push(slot);
-            }
-        } else if target.is_empty() {
-            self.slots[slot] = ItemStack::one(self.carried.item_id);
-            self.carried.count -= 1;
-            if self.carried.count <= 0 {
-                self.carried = ItemStack::empty();
-            }
-            outcome.changed.push(slot);
-        } else if target.item_id == self.carried.item_id && target.count < MAX_STACK {
-            self.slots[slot].count += 1;
-            self.carried.count -= 1;
-            if self.carried.count <= 0 {
-                self.carried = ItemStack::empty();
-            }
-            outcome.changed.push(slot);
-        }
-    }
-
-    /// Tecla numérica: intercambia la casilla clicada con la barra rápida.
-    fn swap_with_hotbar(&mut self, slot: usize, button: i8, outcome: &mut ClickOutcome) {
-        if !(0..HOTBAR_SIZE as i8).contains(&button) {
-            return;
-        }
-        let hotbar_slot = HOTBAR_MENU_START + button as usize;
-        if hotbar_slot == slot {
-            return;
-        }
-        self.slots.swap(slot, hotbar_slot);
-        outcome.changed.push(slot);
-        outcome.changed.push(hotbar_slot);
-    }
-
-    /// Mayús-clic: mueve la pila a otra región del menú.
-    fn quick_move(&mut self, slot: usize, outcome: &mut ClickOutcome) {
-        let stack = self.slots[slot];
-        if stack.is_empty() {
-            return;
-        }
-        let order: Vec<usize> = if (HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).contains(&slot)
-        {
-            (MAIN_MENU_START..HOTBAR_MENU_START).collect()
-        } else if (MAIN_MENU_START..HOTBAR_MENU_START).contains(&slot) {
-            (HOTBAR_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).collect()
-        } else if (ARMOR_MENU_START..MAIN_MENU_START).contains(&slot) || slot == OFFHAND_MENU_SLOT {
-            (MAIN_MENU_START..HOTBAR_MENU_START + HOTBAR_SIZE).collect()
-        } else {
-            return;
-        };
-        let leftover = self.merge_into(stack, &order, &mut outcome.changed);
-        if leftover != stack {
-            self.slots[slot] = leftover;
-            outcome.changed.push(slot);
-        }
-    }
-
-    /// Tira uno o toda la pila. Con `menu_slot < 0` (fuera de la ventana) tira del cursor.
-    fn throw(&mut self, menu_slot: i16, button: i8, outcome: &mut ClickOutcome) {
-        if menu_slot < 0 {
-            if !self.carried.is_empty() {
-                let amount = if button == 1 { self.carried.count } else { 1 };
-                outcome.dropped.push(ItemStack {
-                    count: amount,
-                    item_id: self.carried.item_id,
-                });
-                self.carried.count -= amount;
-                if self.carried.count <= 0 {
-                    self.carried = ItemStack::empty();
-                }
-            }
-            return;
-        }
-        let slot = menu_slot as usize;
-        if slot >= MENU_SLOTS || slot == CRAFT_RESULT_SLOT {
-            return;
-        }
-        let target = self.slots[slot];
-        if target.is_empty() {
-            return;
-        }
-        let amount = if button == 1 { target.count } else { 1 };
-        outcome.dropped.push(ItemStack {
-            count: amount,
-            item_id: target.item_id,
-        });
-        let remaining = target.count - amount;
-        if remaining <= 0 {
-            self.slots[slot] = ItemStack::empty();
-        } else {
-            self.slots[slot].count = remaining;
-        }
-        outcome.changed.push(slot);
-    }
-
-    /// Clon creativo: llena el cursor con una pila completa del objeto clicado.
-    fn clone_slot(&mut self, slot: usize) {
-        if !self.carried.is_empty() {
-            return;
-        }
-        let target = self.slots[slot];
-        if target.is_empty() {
-            return;
-        }
-        self.carried = ItemStack {
-            count: MAX_STACK,
-            item_id: target.item_id,
-        };
-    }
-
-    /// Reparte `stack` por las casillas de `order`: primero las pilas iguales con
-    /// hueco y luego las vacías. Devuelve lo que no cupo.
-    fn merge_into(&mut self, stack: ItemStack, order: &[usize], changed: &mut Vec<usize>) -> ItemStack {
-        let item_id = stack.item_id;
+    /// Reparte `stack`: primero apila en las casillas de `stack_order` con el mismo
+    /// objeto y componentes, luego ocupa las vacías de `empty_order`. Respeta la pila
+    /// máxima de cada objeto. Devuelve lo que no cupo.
+    fn merge_into(
+        &mut self,
+        stack: ItemStack,
+        stack_order: &[usize],
+        empty_order: &[usize],
+        changed: &mut Vec<usize>,
+    ) -> ItemStack {
+        let max = stack.max_stack_size();
         let mut remaining = stack.count;
-
-        for &index in order {
+        for &index in stack_order {
             if remaining <= 0 {
                 break;
             }
             let target = self.slots[index];
-            if target.is_empty() || target.item_id != item_id {
+            if target.is_empty() || !target.same_item_components(stack) {
                 continue;
             }
-            let room = MAX_STACK - target.count;
+            let room = max - target.count;
             if room <= 0 {
                 continue;
             }
             let moved = remaining.min(room);
-            self.slots[index].count = target.count + moved;
+            self.slots[index] = target.with_count(target.count + moved);
             remaining -= moved;
             changed.push(index);
         }
-
-        for &index in order {
+        for &index in empty_order {
             if remaining <= 0 {
                 break;
             }
             if !self.slots[index].is_empty() {
                 continue;
             }
-            self.slots[index] = ItemStack {
-                count: remaining,
-                item_id,
-            };
-            remaining = 0;
+            let moved = remaining.min(max);
+            self.slots[index] = stack.with_count(moved);
+            remaining -= moved;
             changed.push(index);
         }
-
-        if remaining <= 0 {
-            ItemStack::empty()
-        } else {
-            ItemStack {
-                count: remaining,
-                item_id,
-            }
-        }
+        stack.with_count(remaining)
     }
 }
 
@@ -520,22 +353,22 @@ mod tests {
     fn right_click_takes_half_and_places_one() {
         let mut inventory = Inventory::starting();
         inventory.click(36, 1, ContainerInput::Pickup, false);
-        assert_eq!(inventory.carried(), ItemStack { count: 32, item_id: 1 });
-        assert_eq!(inventory.slot(36), ItemStack { count: 32, item_id: 1 });
+        assert_eq!(inventory.carried(), ItemStack::new(1, 32));
+        assert_eq!(inventory.slot(36), ItemStack::new(1, 32));
 
         inventory.click(20, 1, ContainerInput::Pickup, false);
         assert_eq!(inventory.slot(20), ItemStack::one(1));
-        assert_eq!(inventory.carried(), ItemStack { count: 31, item_id: 1 });
+        assert_eq!(inventory.carried(), ItemStack::new(1, 31));
     }
 
     #[test]
     fn left_click_merges_onto_a_same_item_stack() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 10, item_id: 1 });
-        inventory.set_slot(37, ItemStack { count: 20, item_id: 1 });
-        inventory.set_carried(ItemStack { count: 10, item_id: 1 });
+        inventory.set_slot(36, ItemStack::new(1, 10));
+        inventory.set_slot(37, ItemStack::new(1, 20));
+        inventory.set_carried(ItemStack::new(1, 10));
         inventory.click(37, 0, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(37), ItemStack { count: 30, item_id: 1 });
+        assert_eq!(inventory.slot(37), ItemStack::new(1, 30));
         assert!(inventory.carried().is_empty());
     }
 
@@ -583,25 +416,26 @@ mod tests {
         assert!(inventory.slot(36).is_empty());
         assert!(outcome.held_changed);
 
-        inventory.set_slot(20, ItemStack { count: 5, item_id: 7 });
+        inventory.set_slot(20, ItemStack::new(7, 5));
         let outcome = inventory.click(20, 0, ContainerInput::Throw, false);
         assert_eq!(outcome.dropped, vec![ItemStack::one(7)]);
-        assert_eq!(inventory.slot(20), ItemStack { count: 4, item_id: 7 });
+        assert_eq!(inventory.slot(20), ItemStack::new(7, 4));
 
-        inventory.set_carried(ItemStack { count: 3, item_id: 5 });
-        let outcome = inventory.click(-999, 0, ContainerInput::Throw, false);
+        inventory.set_carried(ItemStack::new(5, 3));
+        // Fuera de la ventana, el botón derecho tira uno del cursor.
+        let outcome = inventory.click(-999, 1, ContainerInput::Pickup, false);
         assert_eq!(outcome.dropped, vec![ItemStack::one(5)]);
-        assert_eq!(inventory.carried(), ItemStack { count: 2, item_id: 5 });
+        assert_eq!(inventory.carried(), ItemStack::new(5, 2));
         assert!(outcome.carried_changed);
     }
 
     #[test]
     fn give_fills_existing_then_empty_and_reports_full() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 60, item_id: 1 });
-        let outcome = inventory.give(ItemStack { count: 10, item_id: 1 });
+        inventory.set_slot(36, ItemStack::new(1, 60));
+        let outcome = inventory.give(ItemStack::new(1, 10));
         assert_eq!(inventory.slot(36), ItemStack::of(1));
-        assert_eq!(inventory.slot(18), ItemStack { count: 6, item_id: 1 });
+        assert_eq!(inventory.slot(18), ItemStack::new(1, 6));
         assert!(outcome.stored);
         assert!(outcome.changed.contains(&36));
         assert!(outcome.changed.contains(&18));

@@ -26,6 +26,7 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
 
     let mut numbers = Vec::new();
     let mut items = Vec::new();
+    let mut item_components = Vec::new();
     let mut expecting_numbers = true;
     for token in parts {
         if expecting_numbers {
@@ -40,7 +41,10 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
                 expecting_numbers = false;
             }
         }
-        if let Some(item) = parse_item(token) {
+        if let Some((item, components)) = parse_item(token) {
+            if let Some(components) = components {
+                item_components.push((item.0, components));
+            }
             items.push(item);
         }
     }
@@ -63,20 +67,25 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
         saturation: numbers.get(8).map(|value| *value as f32).unwrap_or(5.0),
         exhaustion: numbers.get(9).map(|value| *value as f32).unwrap_or(0.0),
         items,
+        item_components,
     };
     Some((name, player))
 }
 
-/// Lee un objeto `casilla,objeto,cantidad`. Devuelve `None` si está mal formado.
-fn parse_item(token: &str) -> Option<(usize, i32, i32)> {
+/// Lee un objeto `casilla,objeto,cantidad[,componentes]`. Los componentes (desde
+/// la fase 6) van en el formato de texto de `text_format`, sin comas ni espacios;
+/// un archivo de antes, sin ese campo, se lee igual. `None` si está mal formado.
+#[allow(clippy::type_complexity)]
+fn parse_item(token: &str) -> Option<((usize, i32, i32), Option<String>)> {
     let mut fields = token.split(',');
     let slot = fields.next()?.parse::<usize>().ok()?;
     let item = fields.next()?.parse::<i32>().ok()?;
     let count = fields.next()?.parse::<i32>().ok()?;
+    let components = fields.next().map(str::to_owned);
     if fields.next().is_some() {
         return None;
     }
-    Some((slot, item, count))
+    Some(((slot, item, count), components.filter(|text| !text.is_empty())))
 }
 
 /// Escribe un jugador como una línea de `players.txt`.
@@ -98,6 +107,9 @@ fn format_line(name: &str, player: &StoredPlayer) -> String {
     );
     for (slot, item, count) in &player.items {
         line.push_str(&format!(" {slot},{item},{count}"));
+        if let Some((_, components)) = player.item_components.iter().find(|(at, _)| at == slot) {
+            line.push_str(&format!(",{components}"));
+        }
     }
     line
 }
@@ -210,7 +222,7 @@ mod tests {
 
     #[test]
     fn ignora_los_objetos_mal_formados() {
-        let line = "Carla 0 1 2 3 4 0 20 20 5 0 5,10,64 basura 9,x,3 1,2 1,2,3,4 7,30,2";
+        let line = "Carla 0 1 2 3 4 0 20 20 5 0 5,10,64 basura 9,x,3 1,2 1,2,3,4,5 7,30,2";
         let (_, player) = parse_line(line).expect("debe parsear");
         assert_eq!(player.items, vec![(5, 10, 64), (7, 30, 2)]);
     }
@@ -231,6 +243,7 @@ mod tests {
             saturation: 2.5,
             exhaustion: 1.25,
             items: vec![(5, 10, 64), (45, 20, 1)],
+            item_components: Vec::new(),
         };
         assert_eq!(
             format_line("Ana", &player),
@@ -240,6 +253,16 @@ mod tests {
         let (name, parsed) = parse_line(&format_line("Ana", &player)).expect("debe parsear");
         assert_eq!(name, "Ana");
         assert_eq!(parsed, player);
+    }
+
+    #[test]
+    fn los_componentes_van_en_un_cuarto_campo() {
+        let line = "Ana 1 64 2 0 0 0 20 20 5 0 36,1052,1,damage=12;repair_cost=1 37,1,64";
+        let (_, player) = parse_line(line).expect("debe parsear");
+        assert_eq!(player.items, vec![(36, 1052, 1), (37, 1, 64)]);
+        assert_eq!(player.item_components, vec![(36, "damage=12;repair_cost=1".to_owned())]);
+        let (_, again) = parse_line(&format_line("Ana", &player)).expect("debe parsear");
+        assert_eq!(again, player);
     }
 
     #[test]

@@ -19,6 +19,9 @@ pub struct StoredPlayer {
     pub exhaustion: f32,
     /// Casillas del menú con objeto: (casilla, id de objeto, cantidad).
     pub items: Vec<(usize, i32, i32)>,
+    /// Componentes de las casillas que los tienen (nombre, encantamientos, daño...),
+    /// en el formato de texto de `domain::components::text_format`.
+    pub item_components: Vec<(usize, String)>,
 }
 
 pub trait PlayerStore {

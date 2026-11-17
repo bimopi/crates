@@ -73,13 +73,28 @@ where
                 yaw: 0.0,
                 pitch: 0.0,
             });
-        let items = self
+        // La rejilla de fabricación y su resultado no se guardan: al salir vuelven al
+        // inventario (`leave`), como cuando vanilla cierra el menú.
+        let slots: Vec<(usize, ItemStack)> = self
             .inventory
             .menu_slots()
             .into_iter()
             .enumerate()
-            .filter(|(_, stack)| !stack.is_empty())
-            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
+            .filter(|(slot, stack)| *slot >= 5 && !stack.is_empty())
+            .collect();
+        let items = slots
+            .iter()
+            .map(|(slot, stack)| (*slot, stack.item_id, stack.count))
+            .collect();
+        let item_components = slots
+            .iter()
+            .filter(|(_, stack)| !stack.components.is_empty())
+            .map(|(slot, stack)| {
+                (
+                    *slot,
+                    crate::domain::components::text_format::encode(&stack.patch()),
+                )
+            })
             .collect();
         StoredPlayer {
             position,
@@ -89,6 +104,7 @@ where
             saturation: self.vitals.saturation,
             exhaustion: self.vitals.exhaustion,
             items,
+            item_components,
         }
     }
 
@@ -168,11 +184,22 @@ where
                 timer: 0,
             };
             for (slot, item_id, count) in &player.items {
+                let components = player
+                    .item_components
+                    .iter()
+                    .find(|(at, _)| at == slot)
+                    .map(|(_, text)| {
+                        crate::domain::components::ComponentsRef::intern(
+                            crate::domain::components::text_format::decode(text),
+                        )
+                    })
+                    .unwrap_or_default();
                 self.inventory.set_slot(
                     *slot,
                     ItemStack {
                         count: *count,
                         item_id: *item_id,
+                        components,
                     },
                 );
             }
