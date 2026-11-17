@@ -73,7 +73,10 @@ fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result
         GLOBAL_BIOME_BITS,
     )?;
     let mut out = Vec::new();
-    for section in 0..SECTION_COUNT {
+    // Las secciones que trae el chunk: 24 en el overworld y 16 en el Nether y el End
+    // (ya recortadas a la altura de su `dimension_type`).
+    let section_count = (block_states.len() / SECTION_CELLS).min(SECTION_COUNT);
+    for section in 0..section_count {
         let cells = &block_states[section * SECTION_CELLS..(section + 1) * SECTION_CELLS];
         let non_air = cells
             .iter()

@@ -1,6 +1,5 @@
 use std::net::TcpListener;
 use std::path::PathBuf;
-use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,8 +11,10 @@ use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
-use mc_network::adapters::world_file;
+use mc_network::adapters::{dimension_worlds, world_file};
+use mc_network::application::dimensions::Dimensions;
 use mc_network::application::world_tick;
+use mc_network::domain::dimensions::Dimension;
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
@@ -129,8 +130,11 @@ fn main() -> std::io::Result<()> {
     };
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
-    let world = Mutex::new(world_file::load(&world_path)?);
-    let chat = LocalChat::default();
+    // Un mundo y un difusor por dimensión: overworld, Nether y End.
+    let dimensions = Dimensions::new(
+        dimension_worlds::load_all(&world_path)?,
+        [LocalChat::default(), LocalChat::default(), LocalChat::default()],
+    );
     let players = InMemoryPlayers::default();
     let positions_path = PathBuf::from(
         std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()),
@@ -166,8 +170,7 @@ fn main() -> std::io::Result<()> {
     }
 
     thread::scope(|scope| {
-        let world = &world;
-        let chat = &chat;
+        let dimensions = &dimensions;
         let players = &players;
         let positions = &positions;
         let world_path = &world_path;
@@ -188,45 +191,55 @@ fn main() -> std::io::Result<()> {
                 } else {
                     next_tick += TICK_INTERVAL;
                 }
-                let events = world
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .step_drops(Instant::now());
-                world_tick::publish_drop_events(chat, &encoder, &events);
-                world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_falling(world, players, chat, &encoder);
-                world_tick::tick_fluids(world, chat, &encoder);
-                world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_clock(world, chat, &encoder);
-                world_tick::tick_weather(world, chat, &encoder);
-                world_tick::tick_mobs(world, players, chat, &encoder);
+                // Cada dimensión simula su mundo y avisa solo a los suyos. La hora y el
+                // clima solo avanzan en el overworld: el Nether y el End tienen la hora
+                // fija y no llueve.
+                for (dimension, world, chat) in dimensions.each() {
+                    let events = world
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .step_drops(Instant::now());
+                    world_tick::publish_drop_events(chat, &encoder, &events);
+                    world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
+                    world_tick::tick_falling(world, players, chat, &encoder);
+                    world_tick::tick_fluids(world, chat, &encoder);
+                    world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
+                    if dimension == Dimension::Overworld {
+                        world_tick::tick_clock(world, chat, &encoder);
+                        world_tick::tick_weather(world, chat, &encoder);
+                        world_tick::tick_mobs(world, players, chat, &encoder);
+                    }
+                }
             }
         });
         scope.spawn(move || {
             while !shutdown::requested() {
                 thread::sleep(SAVE_INTERVAL);
-                // Solo el texto se arma con el mundo bloqueado; el disco va después.
-                let positions: Vec<(f64, f64)> = players
-                    .snapshot()
-                    .iter()
-                    .map(|player| (player.x, player.z))
-                    .collect();
-                let text = {
-                    let mut guard = world
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
-                    guard.evict_far_terrain(
-                        &positions,
-                        TERRAIN_KEEP_RADIUS,
-                        TERRAIN_MIN_AGE,
-                        TERRAIN_MAX_CHUNKS,
-                    );
-                    guard.take_dirty().then(|| world_file::render(&guard))
-                };
-                if let Some(text) = text {
-                    if let Err(error) = world_file::write_rendered(world_path, &text) {
-                        eprintln!("no se pudo guardar el mundo: {error}");
+                let snapshot = players.snapshot();
+                for (dimension, world, _) in dimensions.each() {
+                    // Solo el texto se arma con el mundo bloqueado; el disco va después.
+                    let positions: Vec<(f64, f64)> = snapshot
+                        .iter()
+                        .filter(|player| dimensions.player_dimension(player.entity_id) == dimension)
+                        .map(|player| (player.x, player.z))
+                        .collect();
+                    let text = {
+                        let mut guard = world
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
+                        guard.evict_far_terrain(
+                            &positions,
+                            TERRAIN_KEEP_RADIUS,
+                            TERRAIN_MIN_AGE,
+                            TERRAIN_MAX_CHUNKS,
+                        );
+                        guard.take_dirty().then(|| world_file::render(&guard))
+                    };
+                    if let Some(text) = text {
+                        if let Err(error) = dimension_worlds::write_rendered(world_path, dimension, &text) {
+                            eprintln!("no se pudo guardar {}: {error}", dimension.key());
+                        }
                     }
                 }
             }
@@ -264,13 +277,14 @@ fn main() -> std::io::Result<()> {
                             profiles,
                             catalog,
                             game_version,
-                            world,
-                            chat,
+                            dimensions.world(Dimension::Overworld),
+                            dimensions.broadcaster(Dimension::Overworld),
                             players,
                             positions,
                             data_root.clone(),
                             WORLD_SEED,
                         );
+                        session = session.with_dimensions(dimensions);
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }
@@ -290,12 +304,10 @@ fn main() -> std::io::Result<()> {
         }
 
         // Salida limpia: el mundo queda escrito antes de terminar.
-        {
-            let guard = world
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Err(error) = world_file::save(world_path, &guard) {
-                eprintln!("no se pudo guardar el mundo al salir: {error}");
+        for (dimension, world, _) in dimensions.each() {
+            let text = world_file::render(&world.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+            if let Err(error) = dimension_worlds::write_rendered(world_path, dimension, &text) {
+                eprintln!("no se pudo guardar {} al salir: {error}", dimension.key());
             }
         }
         println!("guardado; saliendo");

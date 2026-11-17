@@ -7,11 +7,11 @@ const MAX_CHUNK_WORKERS: usize = 8;
 /// Generadores que dejan las conexiones al salir, por datos y semilla. Crear uno lee el
 /// data pack entero (~0,25 s); antes cada entrada creaba 8 y los tiraba al salir, así
 /// que cada conexión pagaba unos 2 s antes de su primer chunk.
-static GENERATOR_POOL: std::sync::Mutex<Vec<(PathBuf, i64, VanillaChunkGen)>> =
+static GENERATOR_POOL: std::sync::Mutex<Vec<(PathBuf, i64, DimensionGen)>> =
     std::sync::Mutex::new(Vec::new());
 
 /// Devuelve los generadores al grupo para la siguiente conexión.
-pub(crate) fn return_generators(data_root: &std::path::Path, seed: i64, generators: Vec<VanillaChunkGen>) {
+pub(crate) fn return_generators(data_root: &std::path::Path, seed: i64, generators: Vec<DimensionGen>) {
     let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
     for generator in generators {
         pool.push((data_root.to_path_buf(), seed, generator));
@@ -65,7 +65,7 @@ where
                 let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut index = 0;
                 while index < pool.len() && self.generators.len() < workers {
-                    if pool[index].0 == self.data_root && pool[index].1 == self.seed {
+                    if pool[index].0 == self.data_root && pool[index].1 == self.seed && pool[index].2.dimension() == self.dimension {
                         self.generators.push(pool.swap_remove(index).2);
                     } else {
                         index += 1;
@@ -73,7 +73,7 @@ where
                 }
             }
             while self.generators.len() < workers {
-                let generator = VanillaChunkGen::new(&self.data_root, self.seed)
+                let generator = DimensionGen::new(&self.data_root, self.seed, self.dimension)
                     .map_err(SessionError::Worldgen)?;
                 self.generators.push(generator);
             }

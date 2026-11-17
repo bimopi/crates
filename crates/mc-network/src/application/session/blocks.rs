@@ -47,6 +47,7 @@ where
             self.ignite_nearby_tnt(&[position])?;
             self.update_light(position)?;
             self.settle_gravity(position)?;
+            self.check_portals_near(position)?;
         }
         Ok(changed)
     }
@@ -323,6 +324,10 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Cama, ancla, mechero y ojo de ender: lo propio de las dimensiones va primero.
+        if self.use_dimension_block(position, offset)? {
+            return Ok(());
+        }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {
             let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {

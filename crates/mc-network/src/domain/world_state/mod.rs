@@ -176,6 +176,8 @@ pub struct WorldState {
     rng: u64,
     /// Lo que costó el último tic de criaturas, en microsegundos.
     mob_tick_micros: u64,
+    /// La dimensión de este mundo: decide qué ve el cliente de cada chunk.
+    dimension: super::dimensions::Dimension,
 }
 
 impl Default for WorldState {
@@ -202,6 +204,7 @@ impl Default for WorldState {
             mobs: Vec::new(),
             rng: 0x2545_F491_4F6C_DD1D,
             mob_tick_micros: 0,
+            dimension: super::dimensions::Dimension::Overworld,
         }
     }
 }
@@ -218,6 +221,7 @@ include!("collision.rs");
 include!("physics.rs");
 include!("generation.rs");
 include!("creatures.rs");
+include!("dimension.rs");
 
 #[cfg(test)]
 mod tests {

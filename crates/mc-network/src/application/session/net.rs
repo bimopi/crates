@@ -26,7 +26,8 @@ where
     fn broadcast_system(&mut self, text: String) -> Result<(), SessionError> {
         let payload =
             packet::encode_clientbound(&ClientboundPacket::SystemChat { text }, self.encoder)?;
-        self.broadcaster.broadcast(frame::encode(&payload));
+        // El chat llega a todas las dimensiones.
+        self.broadcast_everywhere(frame::encode(&payload));
         Ok(())
     }
 

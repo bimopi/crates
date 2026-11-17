@@ -130,11 +130,11 @@ impl WorldState {
     /// Luz de un chunk, de la caché o calculada (y guardada).
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
         if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
-            return cached.clone();
+            return self.client_light(cached.clone());
         }
         let computed = self.compute_light(chunk_x, chunk_z);
         self.light_cache.insert((chunk_x, chunk_z), computed.clone());
-        computed
+        self.client_light(computed)
     }
 
     /// Luz de un chunk sin cambiar la caché.
@@ -204,8 +204,8 @@ impl WorldState {
                         part.iter()
                             .map(|&(chunk_x, chunk_z)| {
                                 // Los bloques se calculan una vez: el paquete y la luz los usan.
-                                let block_states = self.chunk_block_states(chunk_x, chunk_z);
-                                let light = self.light_readonly(chunk_x, chunk_z);
+                                let block_states = self.client_states(self.chunk_block_states(chunk_x, chunk_z));
+                                let light = self.client_light(self.light_readonly(chunk_x, chunk_z));
                                 ChunkPayload {
                                     biomes: self.chunk_biomes(chunk_x, chunk_z),
                                     block_states,

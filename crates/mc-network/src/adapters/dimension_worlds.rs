@@ -1,0 +1,88 @@
+//! Dónde se guarda cada dimensión y cómo se cargan las tres.
+//!
+//! Como vanilla: el overworld en la carpeta del mundo y el Nether y el End en
+//! `DIM-1` y `DIM1`. El overworld sigue usando el `world-overrides.txt` de siempre;
+//! las otras dos tienen el suyo dentro de su carpeta. Es el único punto donde se
+//! construyen los mundos, para que el guardado por regiones pueda colgar de aquí
+//! (`region_dir`).
+
+use std::io;
+use std::path::{Path, PathBuf};
+
+use crate::adapters::world_file;
+use crate::domain::dimensions::Dimension;
+use crate::domain::WorldState;
+
+/// Archivo de cambios de una dimensión, a partir del del overworld.
+pub fn world_path(overworld_file: &Path, dimension: Dimension) -> PathBuf {
+    if dimension == Dimension::Overworld {
+        return overworld_file.to_path_buf();
+    }
+    let root = overworld_file.parent().unwrap_or_else(|| Path::new(""));
+    let name = overworld_file
+        .file_name()
+        .map_or_else(|| "world-overrides.txt".into(), |name| name.to_owned());
+    root.join(dimension.folder()).join(name)
+}
+
+/// Carpeta de regiones de una dimensión dentro de la carpeta del mundo
+/// (`region/`, `DIM-1/region/`, `DIM1/region/`).
+pub fn region_dir(world_root: &Path, dimension: Dimension) -> PathBuf {
+    if dimension == Dimension::Overworld {
+        world_root.join("region")
+    } else {
+        world_root.join(dimension.folder()).join("region")
+    }
+}
+
+/// Carga los tres mundos, cada uno con su dimensión.
+pub fn load_all(overworld_file: &Path) -> io::Result<[WorldState; 3]> {
+    let load = |dimension: Dimension| -> io::Result<WorldState> {
+        let mut world = world_file::load(&world_path(overworld_file, dimension))?;
+        world.set_dimension(dimension);
+        Ok(world)
+    };
+    Ok([
+        load(Dimension::Overworld)?,
+        load(Dimension::Nether)?,
+        load(Dimension::End)?,
+    ])
+}
+
+/// Escribe el texto de una dimensión, creando su carpeta si hace falta.
+pub fn write_rendered(overworld_file: &Path, dimension: Dimension, text: &str) -> io::Result<()> {
+    let path = world_path(overworld_file, dimension);
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    world_file::write_rendered(&path, text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cada_dimensión_tiene_su_carpeta() {
+        let base = Path::new("mundo/world-overrides.txt");
+        assert_eq!(world_path(base, Dimension::Overworld), base);
+        assert_eq!(world_path(base, Dimension::Nether), Path::new("mundo/DIM-1/world-overrides.txt"));
+        assert_eq!(world_path(base, Dimension::End), Path::new("mundo/DIM1/world-overrides.txt"));
+        assert_eq!(region_dir(Path::new("mundo"), Dimension::End), Path::new("mundo/DIM1/region"));
+        assert_eq!(world_path(Path::new("w.txt"), Dimension::Nether), Path::new("DIM-1/w.txt"));
+    }
+
+    #[test]
+    fn carga_y_guarda_cada_dimensión_aparte() {
+        let root = std::env::temp_dir().join(format!("mc-dim-worlds-{}", std::process::id()));
+        let base = root.join("world-overrides.txt");
+        let mut nether = WorldState::for_dimension(Dimension::Nether);
+        nether.restore_block_state(crate::domain::BlockCoord::new(1, 40, 1), 4_925);
+        write_rendered(&base, Dimension::Nether, &world_file::render(&nether)).expect("guardar");
+        let [overworld, nether, end] = load_all(&base).expect("cargar");
+        assert_eq!(overworld.dimension(), Dimension::Overworld);
+        assert_eq!(end.dimension(), Dimension::End);
+        assert_eq!(nether.block_state(crate::domain::BlockCoord::new(1, 40, 1)), 4_925);
+        std::fs::remove_dir_all(&root).ok();
+    }
+}

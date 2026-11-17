@@ -89,6 +89,8 @@ where
             saturation: self.vitals.saturation,
             exhaustion: self.vitals.exhaustion,
             items,
+            dimension: self.dimension,
+            respawn: self.respawn_point,
         }
     }
 
@@ -114,13 +116,17 @@ where
             self.player_store
                 .save(&self.player_name, self.stored_player());
             self.entities.remove(self.entity_id);
+            if let Some(dimensions) = self.dimensions {
+                dimensions.forget_player(self.entity_id);
+            }
             if let Ok(payload) = packet::encode_clientbound(
                 &ClientboundPacket::PlayerInfoRemove {
                     uuids: vec![self.uuid],
                 },
                 self.encoder,
             ) {
-                self.broadcaster.broadcast(frame::encode(&payload));
+                // La lista de jugadores es de todas las dimensiones.
+                self.broadcast_everywhere(frame::encode(&payload));
             }
             if let Ok(payload) = packet::encode_clientbound(
                 &ClientboundPacket::RemoveEntities {
@@ -139,17 +145,27 @@ where
 
     fn send_join_world(&mut self) -> Result<(), SessionError> {
         println!("[jugador] {} entra al mundo", self.player_name);
+        // Se entra en la dimensión donde se guardó al jugador.
+        let stored = self.player_store.load(&self.player_name);
+        if let Some(player) = &stored {
+            self.respawn_point = player.respawn;
+            self.switch_world(player.dimension);
+        }
         let (id, receiver) = self.broadcaster.register();
         self.subscription = Some(id);
         self.chat_rx = Some(receiver);
         self.entity_id = self.entities.allocate_entity_id();
         self.joined = true;
+        if let Some(dimensions) = self.dimensions {
+            dimensions.set_player(self.entity_id, self.dimension);
+        }
         let dimension_type_id =
-            self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
+            self.registry_index(DIMENSION_TYPE_REGISTRY, self.dimension.dimension_type())?;
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
             view_radius: MAX_VIEW_DISTANCE,
+            dimension: self.dimension,
         })?;
         self.send(&ClientboundPacket::GameEvent {
             event: GAME_EVENT_LOAD_CHUNKS,
@@ -157,7 +173,6 @@ where
         })?;
         // Restaura el estado guardado antes de anunciar habilidades, inventario y
         // salud. Sin jugador guardado se quedan los valores por defecto.
-        let stored = self.player_store.load(&self.player_name);
         if let Some(player) = &stored {
             self.creative = player.mode == 1;
             self.vitals = Vitals {
@@ -180,17 +195,16 @@ where
         self.send_abilities()?;
         self.send_inventory()?;
         self.send_health()?;
-        let time = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .time();
+        let time = self.overworld_time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
-        let weather = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .weather();
+        let weather = if self.dimension.has_weather() {
+            self.world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .weather()
+        } else {
+            0
+        };
         for packet in world_tick::weather_packets(weather) {
             self.send(&packet)?;
         }
@@ -237,7 +251,9 @@ where
                 })
                 .collect();
             self.send(&ClientboundPacket::PlayerInfoAdd { entries })?;
-            for player in &others {
+            // Solo se ven los jugadores de la misma dimensión.
+            let here: Vec<_> = others.iter().filter(|player| self.same_dimension(player.entity_id)).collect();
+            for player in here {
                 self.send(&ClientboundPacket::AddPlayerEntity {
                     entity_id: player.entity_id,
                     uuid: player.uuid,
@@ -267,8 +283,7 @@ where
             },
             self.encoder,
         )?;
-        self.broadcaster
-            .broadcast_except(subscription, frame::encode(&info));
+        self.broadcast_everywhere_except(frame::encode(&info));
         let entity = packet::encode_clientbound(
             &ClientboundPacket::AddPlayerEntity {
                 entity_id: self.entity_id,

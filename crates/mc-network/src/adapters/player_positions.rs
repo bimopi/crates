@@ -6,6 +6,9 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::ports::player_store::{StoredPlayer, StoredPosition};
 use crate::ports::PlayerStore;
+use crate::domain::dimensions::respawn::RespawnPoint;
+use crate::domain::dimensions::Dimension;
+use crate::domain::BlockCoord;
 
 /// Cabecera de players.txt: los ids de objeto son los del registro de 26.3. Sin ella\r
 /// el archivo es del formato anterior, que sumaba 1 a cada id, y se migra al leer.
@@ -26,8 +29,22 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
 
     let mut numbers = Vec::new();
     let mut items = Vec::new();
+    let mut dimension = Dimension::Overworld;
+    let mut respawn = None;
     let mut expecting_numbers = true;
     for token in parts {
+        // Campos con nombre, después de los objetos. Una versión anterior los ve como
+        // objetos mal formados y los ignora.
+        if let Some(key) = token.strip_prefix("dim=") {
+            dimension = Dimension::from_key(key).unwrap_or_default();
+            expecting_numbers = false;
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("respawn=") {
+            respawn = parse_respawn(value);
+            expecting_numbers = false;
+            continue;
+        }
         if expecting_numbers {
             if numbers.len() >= 10 {
                 expecting_numbers = false;
@@ -63,8 +80,23 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
         saturation: numbers.get(8).map(|value| *value as f32).unwrap_or(5.0),
         exhaustion: numbers.get(9).map(|value| *value as f32).unwrap_or(0.0),
         items,
+        dimension,
+        respawn,
     };
     Some((name, player))
+}
+
+/// Lee un punto de reaparición `dimensión,x,y,z`.
+fn parse_respawn(value: &str) -> Option<RespawnPoint> {
+    let mut fields = value.split(',');
+    let dimension = Dimension::from_key(fields.next()?)?;
+    let x = fields.next()?.parse().ok()?;
+    let y = fields.next()?.parse().ok()?;
+    let z = fields.next()?.parse().ok()?;
+    Some(RespawnPoint {
+        dimension,
+        position: BlockCoord::new(x, y, z),
+    })
 }
 
 /// Lee un objeto `casilla,objeto,cantidad`. Devuelve `None` si está mal formado.
@@ -98,6 +130,19 @@ fn format_line(name: &str, player: &StoredPlayer) -> String {
     );
     for (slot, item, count) in &player.items {
         line.push_str(&format!(" {slot},{item},{count}"));
+    }
+    if player.dimension != Dimension::Overworld {
+        line.push_str(&format!(" dim={}", player.dimension.key()));
+    }
+    if let Some(point) = player.respawn {
+        let position = point.position;
+        line.push_str(&format!(
+            " respawn={},{},{},{}",
+            point.dimension.key(),
+            position.x,
+            position.y,
+            position.z
+        ));
     }
     line
 }
@@ -231,6 +276,8 @@ mod tests {
             saturation: 2.5,
             exhaustion: 1.25,
             items: vec![(5, 10, 64), (45, 20, 1)],
+            dimension: Dimension::Overworld,
+            respawn: None,
         };
         assert_eq!(
             format_line("Ana", &player),
@@ -240,6 +287,26 @@ mod tests {
         let (name, parsed) = parse_line(&format_line("Ana", &player)).expect("debe parsear");
         assert_eq!(name, "Ana");
         assert_eq!(parsed, player);
+    }
+
+    #[test]
+    fn guarda_la_dimensión_y_la_reaparición_sin_romper_el_formato() {
+        let line = "Dani 1 40 2 0 0 0 20 20 5 0 36,1,64 dim=minecraft:the_nether respawn=minecraft:the_nether,5,33,-7";
+        let (_, player) = parse_line(line).expect("debe parsear");
+        assert_eq!(player.dimension, Dimension::Nether);
+        assert_eq!(player.items, vec![(36, 1, 64)]);
+        assert_eq!(
+            player.respawn,
+            Some(RespawnPoint {
+                dimension: Dimension::Nether,
+                position: BlockCoord::new(5, 33, -7),
+            })
+        );
+        assert_eq!(format_line("Dani", &player), line);
+        // Una línea de antes sigue en el overworld y sin cama.
+        let (_, old) = parse_line("Eva 1 64 2 0 0").expect("debe parsear");
+        assert_eq!(old.dimension, Dimension::Overworld);
+        assert_eq!(old.respawn, None);
     }
 
     #[test]
