@@ -115,6 +115,10 @@ struct SlotShape {
     /// de celda no encaja con el chunk (entonces no hay rejilla y se calcula siempre).
     count_xz: i32,
     count_y: i32,
+    /// `log2` de los tamaños de celda si los dos son potencias de dos (siempre en el
+    /// overworld: 4 y 8). Así la celda de un bloque sale con desplazamientos y máscaras
+    /// en vez de divisiones enteras, que eran lo más caro de cada interpolación.
+    shifts: Option<(u32, u32)>,
 }
 
 /// La parte inmutable: los nodos, sus ruidos y qué depende de `y`.
@@ -361,6 +365,8 @@ impl<'a> DensityCompiler<'a> {
                     cell_y,
                     count_xz: if fits { 16 / cell_xz + 1 } else { 0 },
                     count_y: if fits { self.height / cell_y + 1 } else { 0 },
+                    shifts: (fits && (cell_xz as u32).is_power_of_two() && (cell_y as u32).is_power_of_two())
+                        .then(|| (cell_xz.trailing_zeros(), cell_y.trailing_zeros())),
                 });
                 let id = self.ops.len() as NodeId;
                 self.ops.push(Op::Interpolated { input, cell_size_xz: cell_xz, cell_size_y: cell_y, slot });
@@ -525,27 +531,42 @@ impl DensityScratch {
         self.corner_value(program, input, slot, x, y, z)
     }
 
+    /// Índice en la rejilla de la esquina `(x, y, z)`, si cae dentro del chunk en curso.
+    #[inline]
+    fn grid_index(&self, program: &DensityProgram, shape: SlotShape, x: i32, y: i32, z: i32) -> Option<usize> {
+        let (min_x, min_z) = self.chunk?;
+        if shape.count_xz == 0 || x < min_x || z < min_z || y < program.min_y {
+            return None;
+        }
+        let i = (x - min_x) / shape.cell_xz;
+        let k = (z - min_z) / shape.cell_xz;
+        let j = (y - program.min_y) / shape.cell_y;
+        if i < shape.count_xz && k < shape.count_xz && j < shape.count_y {
+            Some(((k * shape.count_xz + i) * shape.count_y + j) as usize)
+        } else {
+            None
+        }
+    }
+
     fn corner_value(&mut self, program: &DensityProgram, input: NodeId, slot: u32, x: i32, y: i32, z: i32) -> f32 {
         let shape = program.slots[slot as usize];
-        let index = match self.chunk {
-            Some((min_x, min_z)) if shape.count_xz > 0 => {
-                let i = (x - min_x) / shape.cell_xz;
-                let k = (z - min_z) / shape.cell_xz;
-                let j = (y - program.min_y) / shape.cell_y;
-                if x >= min_x
-                    && z >= min_z
-                    && y >= program.min_y
-                    && i < shape.count_xz
-                    && k < shape.count_xz
-                    && j < shape.count_y
-                {
-                    Some(((k * shape.count_xz + i) * shape.count_y + j) as usize)
-                } else {
-                    None
-                }
-            }
-            _ => None,
-        };
+        let index = self.grid_index(program, shape, x, y, z);
+        self.corner_at(program, input, slot, index, x, y, z)
+    }
+
+    /// La esquina con su índice de rejilla ya calculado (o `None` si no tiene).
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn corner_at(
+        &mut self,
+        program: &DensityProgram,
+        input: NodeId,
+        slot: u32,
+        index: Option<usize>,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f32 {
         if let Some(index) = index {
             let grid = &self.grids[slot as usize];
             if grid.stamps[index] == self.chunk_stamp {
@@ -563,7 +584,122 @@ impl DensityScratch {
         value
     }
 
+    /// Interpolación de un bloque cuya celda entera cae en la rejilla del chunk, con
+    /// desplazamientos en vez de divisiones. Mismas operaciones `f32` que el camino
+    /// general de `compute`; `None` si no se puede (y entonces lo hace el general).
+    #[inline]
+    fn interpolate_in_grid(
+        &mut self,
+        program: &DensityProgram,
+        input: NodeId,
+        slot: u32,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<f32> {
+        let (min_x, min_z) = self.chunk?;
+        let shape = program.slots[slot as usize];
+        let (shift_xz, shift_y) = shape.shifts?;
+        let (local_x, local_y, local_z) = (x - min_x, y - program.min_y, z - min_z);
+        if local_x < 0 || local_y < 0 || local_z < 0 {
+            return None;
+        }
+        let (i, j, k) = (local_x >> shift_xz, local_y >> shift_y, local_z >> shift_xz);
+        let in_cell_x = local_x & (shape.cell_xz - 1);
+        let in_cell_y = local_y & (shape.cell_y - 1);
+        let in_cell_z = local_z & (shape.cell_xz - 1);
+        let step_x = shape.count_y as usize;
+        let step_z = (shape.count_xz * shape.count_y) as usize;
+        if in_cell_x == 0 && in_cell_y == 0 && in_cell_z == 0 {
+            if i >= shape.count_xz || j >= shape.count_y || k >= shape.count_xz {
+                return None;
+            }
+            let index = k as usize * step_z + i as usize * step_x + j as usize;
+            return Some(self.corner_at(program, input, slot, Some(index), x, y, z));
+        }
+        if i + 1 >= shape.count_xz || j + 1 >= shape.count_y || k + 1 >= shape.count_xz {
+            return None;
+        }
+        let (cell_xz, cell_y) = (shape.cell_xz, shape.cell_y);
+        let (base_x, base_y, base_z) = (x - in_cell_x, y - in_cell_y, z - in_cell_z);
+        let base = k as usize * step_z + i as usize * step_x + j as usize;
+        let offsets = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)];
+        let mut corners = [0.0; 8];
+        for (corner, (dx, dy, dz)) in corners.iter_mut().zip(offsets) {
+            let index = base + dx * step_x + dy + dz * step_z;
+            let grid = &self.grids[slot as usize];
+            *corner = if grid.stamps[index] == self.chunk_stamp {
+                grid.values[index]
+            } else {
+                self.corner_at(
+                    program,
+                    input,
+                    slot,
+                    Some(index),
+                    base_x + dx as i32 * cell_xz,
+                    base_y + dy as i32 * cell_y,
+                    base_z + dz as i32 * cell_xz,
+                )
+            };
+        }
+        let alpha = [
+            (in_cell_x as f32) / (cell_xz as f32),
+            (in_cell_y as f32) / (cell_y as f32),
+            (in_cell_z as f32) / (cell_xz as f32),
+        ];
+        Some(lerp3(alpha, corners))
+    }
+
+    /// Las ocho esquinas de la celda con origen `base`, en el orden de `lerp3`. Si la
+    /// celda entera cae en la rejilla, los índices salen del de la primera esquina.
+    fn cell_corners(
+        &mut self,
+        program: &DensityProgram,
+        input: NodeId,
+        slot: u32,
+        (base_x, base_y, base_z): (i32, i32, i32),
+    ) -> [f32; 8] {
+        let shape = program.slots[slot as usize];
+        let (cell_xz, cell_y) = (shape.cell_xz, shape.cell_y);
+        let offsets = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)];
+        let base = self.grid_index(program, shape, base_x, base_y, base_z);
+        let far = self.grid_index(program, shape, base_x + cell_xz, base_y + cell_y, base_z + cell_xz);
+        let mut corners = [0.0; 8];
+        match (base, far) {
+            (Some(base), Some(_)) => {
+                let step_x = shape.count_y as usize;
+                let step_z = (shape.count_xz * shape.count_y) as usize;
+                for (corner, (dx, dy, dz)) in corners.iter_mut().zip(offsets) {
+                    let index = base + dx * step_x + dy + dz * step_z;
+                    *corner = self.corner_at(
+                        program,
+                        input,
+                        slot,
+                        Some(index),
+                        base_x + dx as i32 * cell_xz,
+                        base_y + dy as i32 * cell_y,
+                        base_z + dz as i32 * cell_xz,
+                    );
+                }
+            }
+            _ => {
+                for (corner, (dx, dy, dz)) in corners.iter_mut().zip(offsets) {
+                    *corner = self.corner_value(
+                        program,
+                        input,
+                        slot,
+                        base_x + dx as i32 * cell_xz,
+                        base_y + dy as i32 * cell_y,
+                        base_z + dz as i32 * cell_xz,
+                    );
+                }
+            }
+        }
+        corners
+    }
+
     /// Evalúa un nodo en el punto actual, con la memoria por punto o por columna.
+    #[inline]
     fn eval(&mut self, program: &DensityProgram, node: NodeId) -> f32 {
         let index = node as usize;
         if !program.memo[index] {
@@ -706,32 +842,7 @@ impl DensityScratch {
                 self.eval(program, functions[index])
             }
             Op::Interpolated { input, cell_size_xz, cell_size_y, slot } => {
-                let (cell_xz, cell_y, input, slot) = (*cell_size_xz, *cell_size_y, *input, *slot);
-                let in_cell_x = x.rem_euclid(cell_xz);
-                let in_cell_y = y.rem_euclid(cell_y);
-                let in_cell_z = z.rem_euclid(cell_xz);
-                if in_cell_x == 0 && in_cell_y == 0 && in_cell_z == 0 {
-                    return self.corner_value(program, input, slot, x, y, z);
-                }
-                let base_x = x - in_cell_x;
-                let base_y = y - in_cell_y;
-                let base_z = z - in_cell_z;
-                let alpha = [
-                    (in_cell_x as f32) / (cell_xz as f32),
-                    (in_cell_y as f32) / (cell_y as f32),
-                    (in_cell_z as f32) / (cell_xz as f32),
-                ];
-                let corners = [
-                    self.corner_value(program, input, slot, base_x, base_y, base_z),
-                    self.corner_value(program, input, slot, base_x + cell_xz, base_y, base_z),
-                    self.corner_value(program, input, slot, base_x, base_y + cell_y, base_z),
-                    self.corner_value(program, input, slot, base_x + cell_xz, base_y + cell_y, base_z),
-                    self.corner_value(program, input, slot, base_x, base_y, base_z + cell_xz),
-                    self.corner_value(program, input, slot, base_x + cell_xz, base_y, base_z + cell_xz),
-                    self.corner_value(program, input, slot, base_x, base_y + cell_y, base_z + cell_xz),
-                    self.corner_value(program, input, slot, base_x + cell_xz, base_y + cell_y, base_z + cell_xz),
-                ];
-                lerp3(alpha, corners)
+                self.interpolated(program, *input, *cell_size_xz, *cell_size_y, *slot)
             }
             Op::Slice { axis, coordinate, input } => match axis {
                 Axis::X => self.eval_at(program, *input, *coordinate, y, z),
@@ -739,23 +850,56 @@ impl DensityScratch {
                 Axis::Z => self.eval_at(program, *input, x, y, *coordinate),
             },
             Op::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
-                let upper = self.eval_at(program, *upper_bound, x, 0, z);
-                let top_y = (f64::from(upper) / f64::from(*cell_height)).floor() as i32 * cell_height;
-                if top_y <= *lower_bound {
-                    return *lower_bound as f32;
-                }
-                let mut probe_y = top_y;
-                while probe_y >= *lower_bound {
-                    if self.eval_at(program, *density, x, probe_y, z) > 0.0 {
-                        return probe_y as f32;
-                    }
-                    probe_y -= cell_height;
-                }
-                *lower_bound as f32
+                self.find_top_surface(program, *density, *upper_bound, *lower_bound, *cell_height)
             }
             Op::Spline(spline) => self.spline(program, spline),
             Op::OldBlendedNoise(index) => program.blended[*index as usize].sample_lazy(x, y, z),
         }
+    }
+
+    /// Un nodo `interpolated` en el punto actual (fuera de `compute` para que su marco de
+    /// pila, con las esquinas, no pese en cada nodo sencillo).
+    #[inline(never)]
+    fn interpolated(&mut self, program: &DensityProgram, input: NodeId, cell_xz: i32, cell_y: i32, slot: u32) -> f32 {
+        let (x, y, z) = (self.x, self.y, self.z);
+        if let Some(value) = self.interpolate_in_grid(program, input, slot, x, y, z) {
+            return value;
+        }
+        let in_cell_x = x.rem_euclid(cell_xz);
+        let in_cell_y = y.rem_euclid(cell_y);
+        let in_cell_z = z.rem_euclid(cell_xz);
+        if in_cell_x == 0 && in_cell_y == 0 && in_cell_z == 0 {
+            return self.corner_value(program, input, slot, x, y, z);
+        }
+        let base_x = x - in_cell_x;
+        let base_y = y - in_cell_y;
+        let base_z = z - in_cell_z;
+        let alpha = [
+            (in_cell_x as f32) / (cell_xz as f32),
+            (in_cell_y as f32) / (cell_y as f32),
+            (in_cell_z as f32) / (cell_xz as f32),
+        ];
+        let corners = self.cell_corners(program, input, slot, (base_x, base_y, base_z));
+        lerp3(alpha, corners)
+    }
+
+    /// `find_top_surface`: la primera celda desde arriba con densidad positiva.
+    #[inline(never)]
+    fn find_top_surface(&mut self, program: &DensityProgram, density: NodeId, upper_bound: NodeId, lower_bound: i32, cell_height: i32) -> f32 {
+        let (x, z) = (self.x, self.z);
+        let upper = self.eval_at(program, upper_bound, x, 0, z);
+        let top_y = (f64::from(upper) / f64::from(cell_height)).floor() as i32 * cell_height;
+        if top_y <= lower_bound {
+            return lower_bound as f32;
+        }
+        let mut probe_y = top_y;
+        while probe_y >= lower_bound {
+            if self.eval_at(program, density, x, probe_y, z) > 0.0 {
+                return probe_y as f32;
+            }
+            probe_y -= cell_height;
+        }
+        lower_bound as f32
     }
 
     fn spline(&mut self, program: &DensityProgram, spline: &CSpline) -> f32 {
