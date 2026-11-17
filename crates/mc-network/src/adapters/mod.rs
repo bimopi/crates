@@ -1,3 +1,4 @@
+pub mod access_json;
 pub mod atomic_file;
 pub mod data_pack;
 pub mod json;
@@ -5,6 +6,8 @@ pub mod local_chat;
 pub mod offline_profiles;
 pub mod player_positions;
 pub mod players;
+pub mod query;
+pub mod rcon;
 pub mod static_status;
 pub mod tcp;
 pub mod world_file;

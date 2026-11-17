@@ -1,9 +1,14 @@
-use std::net::TcpListener;
-use std::path::PathBuf;
-use std::sync::Mutex;
+use std::io::BufRead;
+use std::net::{TcpListener, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use mc_commands::domain::gamerules::GameRules;
+use mc_commands::domain::text::Text;
+use mc_network::adapters::access_json::JsonAccessStore;
 use mc_network::adapters::data_pack::{game_data_dir_for, load_catalog};
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
@@ -12,20 +17,28 @@ use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
-use mc_network::adapters::world_file;
+use mc_network::adapters::{atomic_file, query, rcon, world_file};
+use mc_network::application::commands::SourceKind;
+use mc_network::application::console::ConsoleHost;
+use mc_network::application::hub::{PlayerOrder, ServerConfig, ServerHub, SAVE_NONE};
 use mc_network::application::world_tick;
 use mc_network::application::Session;
+use mc_network::domain::block_registry::BlockRegistry;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
-use mc_network::domain::{Players, ServerStatus, Version};
+use mc_network::domain::{Players, ServerStatus, Version, WorldState};
 use mc_network::ports::PlayerRegistry;
 
 mod loot_drops;
+mod server_log;
 mod server_properties;
 
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
+const SAVE_POLL: Duration = Duration::from_millis(100);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
+/// Al cerrar, cuánto se espera a que cada sesión guarde a su jugador y se vaya.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
 /// El terreno a más de esta distancia (en chunks) de todo jugador se libera: la
 /// distancia de vista máxima y dos de margen.
 const TERRAIN_KEEP_RADIUS: i32 = mc_network::domain::flat_world::MAX_VIEW_DISTANCE + 2;
@@ -76,10 +89,60 @@ mod shutdown {
     }
 }
 
+/// `server-icon.png` como `data:image/png;base64,...` para la lista de servidores.
+fn favicon(path: &Path) -> Option<String> {
+    let bytes = std::fs::read(path).ok()?;
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("data:image/png;base64,");
+    for chunk in bytes.chunks(3) {
+        let triple = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        for index in 0..4 {
+            if index <= chunk.len() {
+                out.push(ALPHABET[((triple >> (18 - 6 * index)) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Escribe el mundo y las reglas de juego. Falso si algo falló.
+fn save_world(world: &Mutex<WorldState>, world_path: &Path, rules_path: &Path, only_if_dirty: bool) -> bool {
+    let (text, rules) = {
+        let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        let dirty = guard.take_dirty();
+        if only_if_dirty && !dirty {
+            return true;
+        }
+        (world_file::render(&guard), guard.game_rules().to_text())
+    };
+    let mut ok = true;
+    if let Err(error) = world_file::write_rendered(world_path, &text) {
+        server_log::error(&format!("no se pudo guardar el mundo: {error}"));
+        ok = false;
+    }
+    if let Err(error) = atomic_file::write(rules_path, &rules) {
+        server_log::error(&format!("no se pudieron guardar las reglas de juego: {error}"));
+        ok = false;
+    }
+    ok
+}
+
 fn main() -> std::io::Result<()> {
+    if let Some(path) = server_log::init(Path::new("logs")) {
+        println!("registro en {}", path.display());
+    }
     let properties =
         server_properties::ServerProperties::load(&PathBuf::from("server.properties"))?;
     properties.validate_compatibility_options()?;
+    if properties.online_mode {
+        server_log::warn(
+            "online-mode=true todavía no está disponible (no hay sesión de Mojang): el servidor sigue en modo offline",
+        );
+    }
     let game_version = GameVersion::from_name(&properties.server_version).ok_or_else(|| {
         let supported = GameVersion::SUPPORTED
             .iter()
@@ -94,52 +157,98 @@ fn main() -> std::io::Result<()> {
             ),
         )
     })?;
-    let address = ("0.0.0.0", properties.server_port);
+    let host = if properties.server_ip.is_empty() {
+        "0.0.0.0".to_owned()
+    } else {
+        properties.server_ip.clone()
+    };
+    let address = (host.clone(), properties.server_port);
     let data_root = match game_data_dir_for(game_version.name) {
         Some(dir) => dir,
         None => {
-            eprintln!(
+            server_log::error(
                 "No encuentro los datos del juego. Define MC_DATA_DIR con la carpeta \
-                 `data/minecraft` de tu copia, o ponla en `data/minecraft` junto al proyecto."
+                 `data/minecraft` de tu copia, o ponla en `data/minecraft` junto al proyecto.",
             );
             std::process::exit(1);
         }
     };
-    println!("datos del juego en {}", data_root.display());
+    server_log::info(&format!("datos del juego en {}", data_root.display()));
+    let seed = properties.seed(WORLD_SEED);
     let world_path = PathBuf::from(
         std::env::var("MC_WORLD_FILE").unwrap_or_else(|_| "world-overrides.txt".to_owned()),
+    );
+    let rules_path = PathBuf::from(
+        std::env::var("MC_GAMERULES_FILE").unwrap_or_else(|_| "world-gamerules.txt".to_owned()),
     );
     let catalog = load_catalog(&data_root)?;
     // Botín de bloques de vanilla. Si el data pack no lo trae, cada bloque suelta su objeto.
     let block_drops = match loot_drops::LootBlockDrops::load(&data_root) {
         Ok((drops, summary)) => {
-            println!(
+            server_log::info(&format!(
                 "tablas de botín: {} ({} estados de bloque)",
                 summary.tables, summary.block_states
-            );
+            ));
             for error in &summary.errors {
-                eprintln!("tabla de botín ignorada: {error}");
+                server_log::warn(&format!("tabla de botín ignorada: {error}"));
             }
             Some(drops)
         }
         Err(error) => {
-            eprintln!("sin tablas de botín ({error}); cada bloque suelta su propio objeto");
+            server_log::warn(&format!("sin tablas de botín ({error}); cada bloque suelta su propio objeto"));
             None
         }
     };
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
-    let world = Mutex::new(world_file::load(&world_path)?);
+    let blocks = match BlockRegistry::load(&data_root.join("blocks.json")) {
+        Ok(blocks) => Some(Arc::new(blocks)),
+        Err(error) => {
+            server_log::warn(&format!("sin registro de bloques ({error}): /setblock, /fill y /clone no funcionarán"));
+            None
+        }
+    };
+    let mut loaded = world_file::load(&world_path)?;
+    if let Ok(text) = std::fs::read_to_string(&rules_path) {
+        loaded.restore_game_rules(GameRules::from_text(&text));
+    }
+    // Como `forceDifficulty`: manda la dificultad de server.properties.
+    loaded.set_difficulty(properties.difficulty_id());
+    // El mundo vive lo que el proceso: así el guardado de `/save-all` puede verlo.
+    let world: &'static Mutex<WorldState> = Box::leak(Box::new(Mutex::new(loaded)));
     let chat = LocalChat::default();
     let players = InMemoryPlayers::default();
     let positions_path = PathBuf::from(
         std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()),
     );
     let positions = PlayerPositions::new(positions_path)?;
-    let listener = TcpListener::bind(address)?;
+    let mut hub = ServerHub::new(ServerConfig {
+        motd: properties.motd.clone(),
+        max_players: properties.max_players,
+        seed,
+        op_permission_level: properties.op_permission_level,
+        enforce_whitelist: properties.enforce_whitelist,
+        hide_online_players: properties.hide_online_players,
+        broadcast_console_to_ops: properties.broadcast_console_to_ops,
+        broadcast_rcon_to_ops: properties.broadcast_rcon_to_ops,
+        spawn_protection: properties.spawn_protection,
+        movement_check: properties.player_movement_check,
+    })
+    .with_access_store(Box::new(JsonAccessStore::new(".")))
+    .with_whitelist(properties.white_list)
+    .with_default_game_mode(properties.gamemode_id());
+    if let Some(blocks) = blocks {
+        hub = hub.with_blocks(blocks);
+    }
+    {
+        let world_path = world_path.clone();
+        let rules_path = rules_path.clone();
+        hub.set_saver(Box::new(move |_flush| save_world(world, &world_path, &rules_path, false)));
+    }
+    let listener = TcpListener::bind((address.0.as_str(), address.1))?;
     let status = StaticStatus::new(ServerStatus {
-        favicon: None,
-        description: "Servidor de prueba en Rust".to_owned(),
+        description: properties.motd.clone(),
+        favicon: favicon(Path::new("server-icon.png")),
         players: Some(Players {
             max: properties.max_players,
             online: 0,
@@ -153,32 +262,45 @@ fn main() -> std::io::Result<()> {
     });
     let encoder = StdJsonEncoder;
     let profiles = OfflineProfiles;
-    println!(
+    server_log::info(&format!(
         "escuchando en {}:{} (Minecraft {}, {} registros sincronizados, {} grupos de tags)",
         address.0,
         address.1,
         game_version.name,
         catalog.registries.len(),
         catalog.tags.len()
-    );
-    println!("cambios del mundo en {}", world_path.display());
-    println!("reloj del mundo a 20 ticks por segundo");
+    ));
+    server_log::info(&format!("cambios del mundo en {}", world_path.display()));
     if !shutdown::install() {
-        println!("aviso: no se pudo registrar el cierre con Ctrl+C");
+        server_log::warn("aviso: no se pudo registrar el cierre con Ctrl+C");
     }
+    // La consola: un hilo suelto lee la entrada (bloquea) y la pasa por un canal.
+    let (console_tx, console_rx) = channel::<String>();
+    thread::spawn(move || {
+        for line in std::io::stdin().lock().lines() {
+            let Ok(line) = line else { break };
+            if console_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
 
+    let hub = &hub;
+    let stopping = || shutdown::requested() || hub.stop_requested();
     thread::scope(|scope| {
-        let world = &world;
         let chat = &chat;
         let players = &players;
         let positions = &positions;
         let world_path = &world_path;
+        let rules_path = &rules_path;
+        let catalog = &catalog;
+        let encoder = &encoder;
+        let stopping = &stopping;
         scope.spawn(move || {
-            let encoder = StdJsonEncoder;
             // Reloj por fecha límite: el trabajo del tic no se suma a la espera, así que el
             // mundo va a 20 tics por segundo de verdad (antes 50 ms + lo que tardara el tic).
             let mut next_tick = Instant::now() + TICK_INTERVAL;
-            while !shutdown::requested() {
+            while !stopping() {
                 let now = Instant::now();
                 if next_tick > now {
                     thread::sleep(next_tick - now);
@@ -192,70 +314,133 @@ fn main() -> std::io::Result<()> {
                 }
                 let events = world
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .unwrap_or_else(PoisonError::into_inner)
                     .step_drops(Instant::now());
-                world_tick::publish_drop_events(chat, &encoder, &events);
-                world_tick::step_primed_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_falling(world, players, chat, &encoder);
-                world_tick::tick_fluids(world, chat, &encoder);
-                world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
-                world_tick::tick_clock(world, chat, &encoder);
-                world_tick::tick_weather(world, chat, &encoder);
-                world_tick::tick_mobs(world, players, chat, &encoder);
+                world_tick::publish_drop_events(chat, encoder, &events);
+                world_tick::step_primed_with_drops(world, players, chat, encoder, block_drops);
+                world_tick::tick_falling(world, players, chat, encoder);
+                world_tick::tick_fluids(world, chat, encoder);
+                world_tick::tick_neighbor_updates_with_drops(world, players, chat, encoder, block_drops);
+                world_tick::tick_clock(world, chat, encoder);
+                world_tick::tick_weather(world, chat, encoder);
+                world_tick::tick_mobs(world, players, chat, encoder);
             }
         });
         scope.spawn(move || {
-            while !shutdown::requested() {
-                thread::sleep(SAVE_INTERVAL);
-                // Solo el texto se arma con el mundo bloqueado; el disco va después.
+            let mut last_save = Instant::now();
+            while !stopping() {
+                thread::sleep(SAVE_POLL);
+                let request = hub.take_save_request();
+                if request == SAVE_NONE && last_save.elapsed() < SAVE_INTERVAL {
+                    continue;
+                }
+                last_save = Instant::now();
+                // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
                 let positions: Vec<(f64, f64)> = players
                     .snapshot()
                     .iter()
                     .map(|player| (player.x, player.z))
                     .collect();
-                let text = {
-                    let mut guard = world
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    // Memoria: el terreno que nadie puede ver se libera (se regenera igual).
-                    guard.evict_far_terrain(
-                        &positions,
-                        TERRAIN_KEEP_RADIUS,
-                        TERRAIN_MIN_AGE,
-                        TERRAIN_MAX_CHUNKS,
-                    );
-                    guard.take_dirty().then(|| world_file::render(&guard))
+                world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .evict_far_terrain(&positions, TERRAIN_KEEP_RADIUS, TERRAIN_MIN_AGE, TERRAIN_MAX_CHUNKS);
+                // `/save-off` para el guardado automático; `/save-all` guarda igual.
+                if hub.saving_disabled() && request == SAVE_NONE {
+                    continue;
+                }
+                save_world(world, world_path, rules_path, request == SAVE_NONE);
+            }
+        });
+        scope.spawn(move || {
+            while !stopping() {
+                let line = match console_rx.recv_timeout(SAVE_POLL) {
+                    Ok(line) => line,
+                    Err(RecvTimeoutError::Timeout) => continue,
+                    Err(RecvTimeoutError::Disconnected) => break,
                 };
-                if let Some(text) = text {
-                    if let Err(error) = world_file::write_rendered(world_path, &text) {
-                        eprintln!("no se pudo guardar el mundo: {error}");
-                    }
+                if line.trim().is_empty() {
+                    continue;
+                }
+                server_log::write("INFO", &format!("> {line}"));
+                let mut console = ConsoleHost::new(SourceKind::Console, hub, world, players, chat, encoder, catalog);
+                for output in console.run(&line) {
+                    server_log::info(&output);
                 }
             }
         });
+        if properties.enable_rcon {
+            if properties.rcon_password.is_empty() {
+                server_log::warn("enable-rcon=true sin rcon.password: RCON no arranca");
+            } else {
+                match TcpListener::bind((host.as_str(), properties.rcon_port)) {
+                    Ok(listener) => {
+                        server_log::info(&format!("RCON en {host}:{}", properties.rcon_port));
+                        let password = properties.rcon_password.clone();
+                        scope.spawn(move || {
+                            let execute = |line: &str| {
+                                server_log::write("INFO", &format!("[rcon] > {line}"));
+                                let mut console =
+                                    ConsoleHost::new(SourceKind::Rcon, hub, world, players, chat, encoder, catalog);
+                                console.run(line).join("\n")
+                            };
+                            if let Err(error) = rcon::serve(listener, &password, &execute, stopping) {
+                                server_log::error(&format!("RCON se detuvo: {error}"));
+                            }
+                        });
+                    }
+                    Err(error) => server_log::error(&format!("no se pudo abrir RCON: {error}")),
+                }
+            }
+        }
+        if properties.enable_query {
+            match UdpSocket::bind((host.as_str(), properties.query_port)) {
+                Ok(socket) => {
+                    server_log::info(&format!("Query en {host}:{}", properties.query_port));
+                    let motd = properties.motd.clone();
+                    let port = properties.server_port;
+                    let ip = host.clone();
+                    let version = game_version.name.to_owned();
+                    let max_players = properties.max_players;
+                    scope.spawn(move || {
+                        let info = || query::QueryInfo {
+                            motd: motd.clone(),
+                            version: version.clone(),
+                            map: "world".to_owned(),
+                            players: players.snapshot().into_iter().map(|player| player.name).collect(),
+                            max_players,
+                            port,
+                            ip: ip.clone(),
+                        };
+                        if let Err(error) = query::serve(socket, &info, stopping) {
+                            server_log::error(&format!("Query se detuvo: {error}"));
+                        }
+                    });
+                }
+                Err(error) => server_log::error(&format!("no se pudo abrir Query: {error}")),
+            }
+        }
 
         // El bucle de aceptación no bloquea para poder mirar la señal de cierre.
         if let Err(error) = listener.set_nonblocking(true) {
-            eprintln!("no se pudo poner el listener en modo no bloqueante: {error}");
+            server_log::error(&format!("no se pudo poner el listener en modo no bloqueante: {error}"));
         }
-        while !shutdown::requested() {
+        while !stopping() {
             match listener.accept() {
                 Ok((stream, _)) => {
                     if let Err(error) = stream.set_nonblocking(false) {
-                        eprintln!("no se pudo preparar la conexión: {error}");
+                        server_log::error(&format!("no se pudo preparar la conexión: {error}"));
                         continue;
                     }
                     let status = &status;
-                    let encoder = &encoder;
                     let profiles = &profiles;
-                    let catalog = &catalog;
                     let data_root = &data_root;
                     scope.spawn(move || {
                         let peer = stream.peer_addr().ok();
                         let transport = match TcpTransport::new(stream) {
                             Ok(transport) => transport,
                             Err(error) => {
-                                eprintln!("conexión {peer:?} no se pudo configurar: {error}");
+                                server_log::error(&format!("conexión {peer:?} no se pudo configurar: {error}"));
                                 return;
                             }
                         };
@@ -271,13 +456,14 @@ fn main() -> std::io::Result<()> {
                             players,
                             positions,
                             data_root.clone(),
-                            WORLD_SEED,
-                        );
+                            seed,
+                        )
+                        .with_hub(hub);
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }
                         if let Err(error) = session.run() {
-                            eprintln!("conexión {peer:?} terminada con error: {error:?}");
+                            server_log::warn(&format!("conexión {peer:?} terminada: {error:?}"));
                         }
                     });
                 }
@@ -285,23 +471,28 @@ fn main() -> std::io::Result<()> {
                     thread::sleep(ACCEPT_POLL_INTERVAL);
                 }
                 Err(error) => {
-                    eprintln!("no se pudo aceptar una conexión: {error}");
+                    server_log::error(&format!("no se pudo aceptar una conexión: {error}"));
                     thread::sleep(ACCEPT_POLL_INTERVAL);
                 }
             }
         }
 
-        // Salida limpia: el mundo queda escrito antes de terminar.
-        {
-            let guard = world
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Err(error) = world_file::save(world_path, &guard) {
-                eprintln!("no se pudo guardar el mundo al salir: {error}");
-            }
+        // Cierre que no corta un guardado: se echa a todos (cada sesión guarda a su
+        // jugador al salir) y se espera a que se vayan antes de escribir el mundo.
+        server_log::info("cerrando el servidor");
+        hub.request_stop();
+        let reason = Text::key("multiplayer.disconnect.server_shutdown");
+        for player in hub.players() {
+            hub.order(player.entity_id, PlayerOrder::Kick(reason.clone()));
         }
-        println!("guardado; saliendo");
-        std::process::exit(0);
+        let started = Instant::now();
+        while players.count() > 0 && started.elapsed() < SHUTDOWN_GRACE {
+            thread::sleep(ACCEPT_POLL_INTERVAL);
+        }
     });
+
+    // Salida limpia: el mundo queda escrito antes de terminar (también con `/save-off`).
+    save_world(world, &world_path, &rules_path, false);
+    server_log::info("guardado; saliendo");
     Ok(())
 }

@@ -362,6 +362,17 @@ where
         for order in pending {
             self.apply_order_now(order)?;
         }
+        // El servidor se cierra: quien está jugando sale con su mensaje y quien aún no
+        // entró se corta (en el login o la configuración no hay paquete de juego).
+        if self.server_hub().stop_requested() && self.server.kicked.is_none() {
+            if self.state != ProtocolState::Play {
+                return Err(SessionError::Io(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "el servidor se cierra",
+                )));
+            }
+            self.apply_order_now(PlayerOrder::Kick(McText::key("multiplayer.disconnect.server_shutdown")))?;
+        }
         // Si el nivel de permiso cambió por otra vía (ops.json recargado), se reenvía.
         if self.joined && self.server.sent_level.is_some_and(|level| level != self.permission()) {
             self.send_permissions()?;

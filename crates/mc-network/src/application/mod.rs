@@ -1,5 +1,6 @@
 pub mod codec;
 pub mod commands;
+pub mod console;
 pub mod hub;
 pub mod multiplayer;
 pub mod session;
