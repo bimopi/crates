@@ -353,9 +353,23 @@ impl WorldState {
             width,
             height,
         };
+        if mob.jump && mob.on_ground && mob.wander.is_some() && !mob.kind.is_monster() {
+            mob.wander_jump_origin = Some((mob.x, mob.z));
+        }
         let moved = body.step(intent, mob.jump, |cell| self.blocks_movement(cell));
         // Si el paso chocó con un bloque, salta en el siguiente tic (`JumpControl`).
         mob.jump = moved.blocked && intent.is_some() && body.on_ground;
+        if body.on_ground {
+            if let Some((x, z)) = mob.wander_jump_origin.take() {
+                if (body.x - x).hypot(body.z - z) < 0.2 {
+                    mob.wander = None;
+                    mob.idle_ticks = mobs::BLOCKED_PAUSE_TICKS;
+                    mob.jump = false;
+                    body.velocity.0 = 0.0;
+                    body.velocity.2 = 0.0;
+                }
+            }
+        }
         let in_water = fluid::is_water(self.block_state(BlockCoord::new(
             body.x.floor() as i32,
             body.y.floor() as i32,

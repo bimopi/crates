@@ -96,7 +96,6 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
         return Some(state);
     }
     let fluid = base(state);
-    let drop_off = drop_off(state);
     let mut feed = 8;
     let mut falling = false;
     if is_fluid(above) && base(above) == fluid {
@@ -112,7 +111,7 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     }
     for side in sides {
         if is_fluid(side) && base(side) == fluid {
-            feed = feed.min(level(side) + drop_off);
+            feed = feed.min(level(side) + lateral_loss(side));
         }
     }
     if feed > 7 {
@@ -120,6 +119,11 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     } else {
         Some(with_level(state, feed, falling))
     }
+}
+
+/// Pérdida lateral aplicada tanto al emitir el flujo como al recalcular su destino.
+fn lateral_loss(source: i32) -> i32 {
+    if is_falling(source) { 1 } else { drop_off(source) }
 }
 
 /// La lava que toca agua por arriba o por un lado se apaga. Una fuente pasa a
@@ -163,7 +167,7 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
     }
     // Las laterales pierden nivel según el tipo de fluido, hasta el 7.
     let current = level(state);
-    let drop_off = if is_falling(state) { 1 } else { drop_off(state) };
+    let drop_off = lateral_loss(state);
     if current + drop_off <= 7 {
         for (index, side) in sides.iter().enumerate() {
             if *side == BLOCK_STATE_AIR {
@@ -177,6 +181,16 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lava_al_pie_de_un_escalon_no_se_seca_y_reaparece() {
+        let falling = with_level(LAVA, 6, true);
+        let air = BLOCK_STATE_AIR;
+        let spread = spread(falling, BLOCK_STATE_STONE, [air; 4]);
+        let lateral = with_level(LAVA, 7, false);
+        assert!(spread.contains(&(1, lateral)));
+        assert_eq!(settle(lateral, air, [falling, air, air, air]), Some(lateral));
+    }
 
     #[test]
     fn the_ranges_and_levels_match_the_block_states() {

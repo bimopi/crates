@@ -347,6 +347,7 @@ pub struct Mob {
     /// Tics desde que murió (`Some`) hasta que se quita.
     pub dying: Option<u32>,
     pub(super) wander: Option<(f64, f64)>,
+    pub(super) wander_jump_origin: Option<(f64, f64)>,
     pub(super) idle_ticks: u32,
     /// Chocó al andar: salta en el siguiente tic.
     pub(super) jump: bool,
@@ -378,6 +379,7 @@ impl Mob {
             egg_ticks: 6_000,
             dying: None,
             wander: None,
+            wander_jump_origin: None,
             idle_ticks: 0,
             jump: false,
         }
