@@ -15,7 +15,7 @@ use crate::domain::raknet::*;
 
 use super::bytes::{Bytes, ReadResult};
 use super::frames::{encode_ack, encode_frame_set, parse_frame_set, Frame, Split};
-use super::game::{decode_batch, disconnect, encode_batch, network_settings, play_status, GamePacket};
+use super::game::{decode_batch, encode_batch, network_settings, play_status, GamePacket};
 use super::login::parse_login;
 
 /// Sin datagramas en este tiempo, la conexión se olvida.
@@ -38,6 +38,10 @@ pub struct GatewayConfig {
     /// Protocolo y versión de Bedrock que se anuncian en la lista de servidores.
     pub advertised_protocol: i32,
     pub advertised_version: String,
+    /// Mundo que se le dice al cliente en `StartGame`.
+    pub seed: i64,
+    pub difficulty: i32,
+    pub level_name: String,
 }
 
 impl GatewayConfig {
@@ -50,7 +54,18 @@ impl GatewayConfig {
             // 2225 es el protocolo de Bedrock 26.60 a 26.62 (esquemas de Mojang de la 1.26.62).
             advertised_protocol: 2225,
             advertised_version: "1.26.62".to_owned(),
+            seed: 0,
+            difficulty: 1,
+            level_name: "world".to_owned(),
         }
+    }
+
+    /// El mundo que se le dice al cliente en `StartGame`.
+    pub fn with_world(mut self, seed: i64, difficulty: i32, level_name: &str) -> Self {
+        self.seed = seed;
+        self.difficulty = difficulty;
+        self.level_name = level_name.to_owned();
+        self
     }
 }
 
@@ -322,8 +337,8 @@ pub struct GameReply {
     pub note: Option<String>,
 }
 
-/// Ajustes de red y, en el login, el aviso de que el mundo aún no se traduce.
-pub fn reply(packet: &GamePacket, config: &GatewayConfig, compression: bool) -> Option<GameReply> {
+/// Ajustes de red y, en el login, el `PlayStatus` de éxito (el juego sigue por el puente).
+pub fn reply(packet: &GamePacket, _config: &GatewayConfig, compression: bool) -> Option<GameReply> {
     match packet.id {
         REQUEST_NETWORK_SETTINGS => {
             let protocol = Bytes::new(&packet.body).i32_be().unwrap_or(0);
@@ -349,12 +364,15 @@ pub fn reply(packet: &GamePacket, config: &GatewayConfig, compression: bool) -> 
             let name = login.as_ref().and_then(|login| login.name.clone());
             let protocol = login.as_ref().map(|login| login.protocol).unwrap_or(0);
             let who = name.clone().unwrap_or_else(|| "sin nombre".to_owned());
+            // Ya no se echa al jugador: la sesión Java sigue detrás del puente.
             Some(GameReply {
-                packets: vec![disconnect(&explanation(config, name.as_deref(), protocol))],
+                packets: vec![play_status(0)], // 0 = login correcto
                 compress: true,
                 compression,
-                close: true,
-                note: Some(format!("Bedrock: {who} (protocolo {protocol}) conectó; el mundo aún no se traduce")),
+                close: false,
+                note: Some(format!(
+                    "Bedrock: {who} (protocolo {protocol}) conectó"
+                )),
             })
         }
         _ => None,
@@ -368,22 +386,7 @@ fn game_packet(peer: &mut Peer, packet: &GamePacket, config: &GatewayConfig) -> 
     };
     peer.compression = reply.compression;
     peer.closing = reply.close;
-    let mut out = peer.send(&encode_batch(&reply.packets, reply.compress));
-    if packet.id == LOGIN {
-        out.extend(peer.send(&[DISCONNECTION_NOTIFICATION]));
-    }
-    out
-}
-
-/// Lo que ve el jugador Bedrock: la conexión funciona, el juego aún no se traduce.
-pub fn explanation(config: &GatewayConfig, name: Option<&str>, protocol: i32) -> String {
-    let who = name.map_or_else(String::new, |name| format!(", {name}"));
-    format!(
-        "Hola{who}. Este servidor (Crate, Minecraft Java {}) ya acepta la conexión Bedrock \
-         (protocolo {protocol}), pero aún no traduce el mundo, las entidades ni el inventario. \
-         De momento, entra con Minecraft Java {}, 26.2 o 26.1.",
-        config.java_version, config.java_version
-    )
+    peer.send(&encode_batch(&reply.packets, reply.compress))
 }
 
 fn elapsed_millis() -> i64 {
@@ -502,7 +505,7 @@ mod tests {
     }
 
     #[test]
-    fn a_client_logs_in_and_gets_the_explanation() {
+    fn a_bedrock_login_gets_play_status() {
         let mut gateway = gateway();
         let mut second = vec![OPEN_CONNECTION_REQUEST_2];
         second.extend_from_slice(&MAGIC);
@@ -537,11 +540,10 @@ mod tests {
         let out = send(&mut gateway, 2, &batch);
         let messages = received(&out);
         let reply = decode_batch(&messages[0], true).unwrap();
-        assert_eq!(reply[0].id, DISCONNECT);
-        let text = String::from_utf8_lossy(&reply[0].body);
-        assert!(text.contains("aún no traduce el mundo"), "{text}");
-        assert_eq!(messages[1], vec![DISCONNECTION_NOTIFICATION]);
-        assert_eq!(gateway.connections(), 0);
+        assert_eq!(reply[0].id, PLAY_STATUS);
+        assert_eq!(reply[0].body, 0i32.to_be_bytes());
+        // Ya no se desconecta: la sesión sigue por el puente.
+        assert_eq!(gateway.connections(), 1);
     }
 
     #[test]

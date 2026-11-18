@@ -32,7 +32,7 @@ use mc_network::domain::block_registry::BlockRegistry;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::world_rules::{WorldBorder, WorldRules};
-use mc_network::domain::{Players, ServerStatus, Version};
+use mc_network::domain::{Players, RegistryCatalog, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
 use mc_bedrock::{BedrockGateway, GatewayConfig, NetherNetGateway};
 use mc_protocol_java::{JavaCompatibility, TranslatingTransport};
@@ -215,7 +215,8 @@ fn main() -> std::io::Result<()> {
     let rules_path = PathBuf::from(
         std::env::var("MC_GAMERULES_FILE").unwrap_or_else(|_| "world-gamerules.txt".to_owned()),
     );
-    let catalog = load_catalog(&data_root)?;
+    // Vive lo que el proceso: lo comparten las sesiones Java y la puerta Bedrock.
+    let catalog: &'static RegistryCatalog = Box::leak(Box::new(load_catalog(&data_root)?));
     // Botín de bloques de vanilla. Si el data pack no lo trae, cada bloque suelta su objeto.
     let block_drops = match loot_drops::LootBlockDrops::load(&data_root) {
         Ok((drops, summary)) => {
@@ -240,7 +241,7 @@ fn main() -> std::io::Result<()> {
     let progress_dir = PathBuf::from(
         std::env::var("MC_PROGRESS_DIR").unwrap_or_else(|_| "player-progress".to_owned()),
     );
-    let mut gameplay = Gameplay::load(&data_root, &catalog, Some(block_entities_path), Some(progress_dir));
+    let mut gameplay = Gameplay::load(&data_root, catalog, Some(block_entities_path), Some(progress_dir));
     if let Some(drops) = &block_drops {
         gameplay = gameplay.with_chest_loot(Box::new(loot_drops::ChestLoot(drops.clone())));
     }
@@ -260,10 +261,14 @@ fn main() -> std::io::Result<()> {
     }
     // Vive lo que el proceso: el guardado de `/save-all` también escribe sus entidades.
     let gameplay: &'static Gameplay = Box::leak(Box::new(gameplay));
-    let entity_drops: Option<&dyn mc_network::ports::EntityDrops> =
-        block_drops.as_deref().map(|drops| drops as _);
-    let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
-        block_drops.as_deref().map(|drops| drops as _);
+    let block_drops_leaked: Option<&'static loot_drops::LootBlockDrops> = block_drops.map(|drops| {
+        let leaked: &'static Arc<loot_drops::LootBlockDrops> = Box::leak(Box::new(drops));
+        &**leaked
+    });
+    let entity_drops: Option<&'static dyn mc_network::ports::EntityDrops> =
+        block_drops_leaked.map(|drops| drops as &dyn mc_network::ports::EntityDrops);
+    let block_drops: Option<&'static dyn mc_network::ports::BlockDrops> =
+        block_drops_leaked.map(|drops| drops as &dyn mc_network::ports::BlockDrops);
     let blocks = match BlockRegistry::load(&data_root.join("blocks.json")) {
         Ok(blocks) => Some(Arc::new(blocks)),
         Err(error) => {
@@ -296,11 +301,11 @@ fn main() -> std::io::Result<()> {
         simulation_distance: properties.simulation_distance,
         ..WorldRules::default()
     };
-    let players = InMemoryPlayers::default();
+    let players: &'static InMemoryPlayers = Box::leak(Box::new(InMemoryPlayers::default()));
     let positions_path = PathBuf::from(
         std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()),
     );
-    let positions = PlayerPositions::new(positions_path)?;
+    let positions: &'static PlayerPositions = Box::leak(Box::new(PlayerPositions::new(positions_path)?));
     let mut hub = ServerHub::new(ServerConfig {
         motd: properties.motd.clone(),
         max_players: properties.max_players,
@@ -336,7 +341,7 @@ fn main() -> std::io::Result<()> {
     if java_compatibility.enabled {
         server_log::info(&format!("compatibilidad Java: se traducen clientes 26.2 y 26.1 a {}", game_version.name));
     }
-    let status = StaticStatus::new(ServerStatus {
+    let status: &'static StaticStatus = Box::leak(Box::new(StaticStatus::new(ServerStatus {
         description: properties.motd.clone(),
         favicon: favicon(Path::new("server-icon.png")),
         players: Some(Players {
@@ -349,9 +354,9 @@ fn main() -> std::io::Result<()> {
             protocol: game_version.protocol,
         }),
         enforces_secure_chat: false,
-    });
-    let encoder = StdJsonEncoder;
-    let profiles = OfflineProfiles;
+    })));
+    let encoder: &'static StdJsonEncoder = Box::leak(Box::new(StdJsonEncoder));
+    let profiles: &'static OfflineProfiles = Box::leak(Box::new(OfflineProfiles));
     server_log::info(&format!(
         "escuchando en {}:{} (Minecraft {}, {} registros sincronizados, {} grupos de tags)",
         address.0,
@@ -375,14 +380,15 @@ fn main() -> std::io::Result<()> {
         }
     });
     // Puerta Bedrock (fase 10): RakNet por UDP y NetherNet por TCP, en el mismo puerto.
-    // El login explica que el mundo aún no se traduce.
-    let (bedrock, nethernet) = if properties.enable_bedrock_compatibility {
+    // El login de NetherNet arranca una sesión Java con el puente delante.
+    let (bedrock, nethernet_config) = if properties.enable_bedrock_compatibility {
         let config = GatewayConfig::new(
             "Crate",
             properties.max_players,
             properties.bedrock_port,
             game_version.name,
-        );
+        )
+        .with_world(seed, properties.difficulty_id(), "world");
         // En la misma dirección que el servidor Java (`server-ip`).
         let bedrock_address = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), properties.bedrock_port))
             .ok()
@@ -401,7 +407,7 @@ fn main() -> std::io::Result<()> {
                 None
             }
         };
-        (udp, Some(NetherNetGateway::new(bedrock_address, config)))
+        (udp, Some((bedrock_address, config)))
     } else {
         (None, None)
     };
@@ -410,7 +416,39 @@ fn main() -> std::io::Result<()> {
     // sesiones desde cualquier hilo.
     let hub: &'static ServerHub = Box::leak(Box::new(hub));
     hub.set_hooks(std::sync::Arc::new(GameHooks::new(hub, &gameplay.enchantments)));
+    // Arranca la sesión Java de cada jugador Bedrock con el puente delante. `mc-server`
+    // es quien tiene el mundo, el difusor y los registros; `mc-bedrock` solo traduce.
+    let session_data_root = data_root.clone();
+    let factory: mc_bedrock::BedrockSessionFactory = std::sync::Arc::new(move |bridge, _peer| {
+        let mut session = Session::new(
+            bridge,
+            status,
+            encoder,
+            profiles,
+            catalog,
+            game_version,
+            dimensions.world(Dimension::Overworld),
+            dimensions.broadcaster(Dimension::Overworld),
+            players,
+            positions,
+            session_data_root.clone(),
+            seed,
+        )
+        .with_hub(hub)
+        .with_dimensions(dimensions)
+        .with_world_rules(rules);
+        if let Some(drops) = block_drops {
+            session = session.with_block_drops(drops);
+        }
+        session = session.with_gameplay(gameplay);
+        if let Err(error) = session.run() {
+            server_log::warn(&format!("sesión Bedrock terminada: {error:?}"));
+        }
+    });
     let stopping = || shutdown::requested() || hub.stop_requested();
+    let nethernet = nethernet_config.map(|(address, config)| {
+        NetherNetGateway::new(address, config, std::sync::Arc::clone(&factory))
+    });
     thread::scope(|scope| {
         if let Some(mut gateway) = bedrock {
             scope.spawn(move || {
@@ -422,12 +460,8 @@ fn main() -> std::io::Result<()> {
         if let Some(nethernet) = nethernet {
             scope.spawn(move || nethernet.run(stopping, server_log::info));
         }
-        let players = &players;
-        let positions = &positions;
         let world_path = &world_path;
         let rules_path = &rules_path;
-        let catalog = &catalog;
-        let encoder = &encoder;
         let stopping = &stopping;
         scope.spawn(move || {
             // Reloj por fecha límite: el trabajo del tic no se suma a la espera, así que el
@@ -614,8 +648,6 @@ fn main() -> std::io::Result<()> {
                         server_log::error(&format!("no se pudo preparar la conexión: {error}"));
                         continue;
                     }
-                    let status = &status;
-                    let profiles = &profiles;
                     let data_root = &data_root;
                     scope.spawn(move || {
                         let peer = stream.peer_addr().ok();

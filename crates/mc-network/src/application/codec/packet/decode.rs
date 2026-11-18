@@ -1,4 +1,5 @@
-use crate::domain::{ClientIntent, KnownPack, ProtocolState, ServerboundPacket};
+use crate::domain::dimensions::Dimension;
+use crate::domain::{ClientIntent, ClientboundPacket, KnownPack, ProtocolState, ServerboundPacket};
 
 use super::super::{error::CodecError, item, position, reader::Reader};
 
@@ -215,4 +216,100 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };
     Ok(Decoded::Packet(packet))
+}
+
+/// Deshace `encode_clientbound` para los paquetes de juego que traduce el puente Bedrock.
+/// Los ids que no traduce devuelven `None` en vez de fallar: la sesión manda mucho más.
+/// El estado asumido es `Play`; los de configuración los reconoce el puente por id.
+pub fn decode_clientbound(payload: &[u8]) -> Result<Option<ClientboundPacket>, CodecError> {
+    let mut reader = Reader::new(payload);
+    let id = reader.read_varint()?;
+    decode_clientbound_id(id, &mut reader)
+}
+
+/// Igual que `decode_clientbound`, con el id ya leído (el puente Bedrock separa id y cuerpo).
+pub fn decode_clientbound_id(
+    id: i32,
+    reader: &mut Reader<'_>,
+) -> Result<Option<ClientboundPacket>, CodecError> {
+    let packet = match id {
+        // `BlockUpdate`
+        0x08 => {
+            let position = position::unpack(reader.read_i64()?);
+            let state = reader.read_varint()?;
+            ClientboundPacket::BlockUpdate { position, state }
+        }
+        // `LevelChunkWithLight`: el cuerpo es el de `write_chunk`, entero.
+        0x2e => {
+            let chunk = super::super::chunk::read_chunk(reader.rest())?;
+            ClientboundPacket::LevelChunkWithLight {
+                x: chunk.x,
+                z: chunk.z,
+                biomes: chunk.biomes,
+                block_states: chunk.block_states,
+                light: chunk.light,
+            }
+        }
+        // `PlayLogin`: solo el id de entidad; el resto lo completa el puente.
+        0x32 => {
+            let entity_id = reader.read_i32()?;
+            ClientboundPacket::PlayLogin {
+                entity_id,
+                dimension_type_id: 0,
+                view_radius: 10,
+                dimension: Dimension::Overworld,
+            }
+        }
+        // `PlayerPosition`
+        0x49 => {
+            let teleport_id = reader.read_varint()?;
+            let x = reader.read_f64()?;
+            let y = reader.read_f64()?;
+            let z = reader.read_f64()?;
+            reader.skip(24)?; // deltas de velocidad
+            let yaw = reader.read_f32()?;
+            let pitch = reader.read_f32()?;
+            ClientboundPacket::PlayerPosition {
+                teleport_id,
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+            }
+        }
+        // `RemoveEntities`
+        0x4e => {
+            let count = reader.read_varint()?;
+            let mut ids = Vec::new();
+            for _ in 0..count.max(0) {
+                ids.push(reader.read_varint()?);
+            }
+            ClientboundPacket::RemoveEntities { ids }
+        }
+        // `SetPlayerInventory`
+        0x6e => {
+            let slot = reader.read_varint()?;
+            let item = item::read(reader)?;
+            ClientboundPacket::SetPlayerInventory { slot, item }
+        }
+        // `SetHealth`
+        0x6a => {
+            let health = reader.read_f32()?;
+            let food = reader.read_varint()?;
+            let saturation = reader.read_f32()?;
+            ClientboundPacket::SetHealth {
+                health,
+                food,
+                saturation,
+            }
+        }
+        // `SetTime`
+        0x73 => {
+            let total_ticks = reader.read_i64()?;
+            ClientboundPacket::SetTime { total_ticks }
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(packet))
 }

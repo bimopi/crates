@@ -6,10 +6,12 @@ license.workspace = true
 
 # Puerta Bedrock: RakNet sobre UDP y NetherNet (HTTP /v1/join y WebRTC) para los
 # clientes 26.60 en adelante. El inicio de sesión lee el nombre sin verificar la
-# cuenta de Microsoft y explica que el mundo aún no se traduce.
+# cuenta de Microsoft y arranca una sesión Java 26.3 con el puente delante.
 [dependencies]
 bytes = "1"
 flate2 = "1"
 futures = "0.3"
+mc-network = { path = "../mc-network" }
+mc-protocol-java = { path = "../mc-protocol-java" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-nethernet = { path = "../../work/axolotl-upstream/crates/tokio-nethernet", features = ["endpoint"] }

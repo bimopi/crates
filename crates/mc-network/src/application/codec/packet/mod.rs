@@ -4,7 +4,7 @@ mod encode;
 mod server;
 pub mod progression;
 
-pub use decode::{decode_serverbound, Decoded};
+pub use decode::{decode_clientbound, decode_clientbound_id, decode_serverbound, Decoded};
 pub use encode::encode_clientbound;
 
 #[cfg(test)]
@@ -408,5 +408,35 @@ mod tests {
         // Las dos booleanas finales (modo en línea y chat seguro) y antes el mar a 0.
         assert_eq!(&encoded[encoded.len() - 3..], &[0, 0, 0]);
         assert_eq!(text.matches("minecraft:the_end").count(), 2);
+    }
+
+    #[test]
+    fn clientbound_packets_survive_encode_and_decode() {
+        let block = ClientboundPacket::BlockUpdate {
+            position: BlockCoord::new(3, 70, -9),
+            state: 42,
+        };
+        let payload = encode_clientbound(&block, &UnusedEncoder).unwrap();
+        assert_eq!(decode_clientbound(&payload).unwrap(), Some(block));
+
+        let position = ClientboundPacket::PlayerPosition {
+            teleport_id: 7,
+            x: 1.5,
+            y: 64.0,
+            z: -3.25,
+            yaw: 90.0,
+            pitch: -12.5,
+        };
+        let payload = encode_clientbound(&position, &UnusedEncoder).unwrap();
+        assert_eq!(decode_clientbound(&payload).unwrap(), Some(position));
+
+        let time = ClientboundPacket::SetTime {
+            total_ticks: 12_345,
+        };
+        let payload = encode_clientbound(&time, &UnusedEncoder).unwrap();
+        assert_eq!(decode_clientbound(&payload).unwrap(), Some(time));
+
+        // Un id que no se traduce no es un error.
+        assert_eq!(decode_clientbound(&[0x7f]).unwrap(), None);
     }
 }

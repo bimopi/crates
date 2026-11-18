@@ -973,6 +973,8 @@ dependencies = [
  "bytes",
  "flate2",
  "futures",
+ "mc-network",
+ "mc-protocol-java",
  "tokio",
  "tokio-nethernet",
 ]

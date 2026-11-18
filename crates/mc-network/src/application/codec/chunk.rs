@@ -1,7 +1,8 @@
 use crate::domain::flat_world::{BLOCK_STATE_AIR, SECTION_COUNT};
-use crate::domain::light::ChunkLight;
+use crate::domain::light::{ChunkLight, LIGHT_SECTIONS};
 
 use super::error::CodecError;
+use super::reader::Reader;
 use super::varint;
 
 const SECTION_CELLS: usize = 4096;
@@ -236,6 +237,164 @@ fn bit_set_bytes(bits: &[usize]) -> Vec<u8> {
         bytes[bit / 8] |= 1 << (bit % 8);
     }
     bytes
+}
+
+/// Un chunk de `LevelChunkWithLight` leído de vuelta a sus piezas. El puente Bedrock lo
+/// necesita: la sesión manda el chunk Java y del otro lado hay que reconstruir los estados.
+pub struct DecodedChunk {
+    pub x: i32,
+    pub z: i32,
+    /// Id de registro del bioma de cada celda de 4×4 horizontal (16 celdas).
+    pub biomes: [i32; BIOME_COLUMNS],
+    pub block_states: Vec<i32>,
+    pub light: ChunkLight,
+}
+
+/// Deshace `write_chunk`: coordenadas, secciones paletizadas (bloques y biomas), la lista
+/// de entidades de bloque (que el servidor manda siempre vacía) y la luz.
+pub fn read_chunk(payload: &[u8]) -> Result<DecodedChunk, CodecError> {
+    let mut reader = Reader::new(payload);
+    let x = reader.read_i32()?;
+    let z = reader.read_i32()?;
+    read_heightmaps(&mut reader)?;
+    // El servidor serializa las secciones como un bloque de bytes con su longitud delante
+    // (no un recuento): se parsean secciones hasta consumir esos bytes.
+    let section_bytes = reader.read_varint()?;
+    let section_bytes = usize::try_from(section_bytes).map_err(|_| CodecError::FrameTooLarge(0))?;
+    let mut block_states = Vec::new();
+    let mut biomes = [BLOCK_STATE_AIR; BIOME_COLUMNS];
+    let remaining_at_start = reader.remaining();
+    while remaining_at_start - reader.remaining() < section_bytes {
+        let _non_air = reader.read_i16()?;
+        let _block_count = reader.read_i16()?;
+        block_states.extend(read_palette(
+            &mut reader,
+            SECTION_CELLS,
+            MAX_BLOCK_BITS,
+            GLOBAL_BLOCK_BITS,
+        )?);
+        let cells = read_palette(&mut reader, BIOME_CELLS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS)?;
+        for (index, cell) in cells.iter().take(BIOME_COLUMNS).enumerate() {
+            biomes[index] = *cell;
+        }
+    }
+    skip_block_entities(&mut reader)?;
+    let light = read_light(&mut reader)?;
+    Ok(DecodedChunk {
+        x,
+        z,
+        biomes,
+        block_states,
+        light,
+    })
+}
+
+fn read_heightmaps(reader: &mut Reader<'_>) -> Result<(), CodecError> {
+    let count = reader.read_varint()?;
+    let count = usize::try_from(count).map_err(|_| CodecError::FrameTooLarge(0))?;
+    for _ in 0..count {
+        let _id = reader.read_varint()?;
+        let longs = reader.read_varint()?;
+        let longs = usize::try_from(longs).map_err(|_| CodecError::FrameTooLarge(0))?;
+        reader.skip(longs * 8)?;
+    }
+    Ok(())
+}
+
+/// El servidor no manda entidades de bloque en el chunk (`write_chunk` escribe 0), pero la
+/// lista podría llegar: el formato es un compuesto NBT por entidad. Se salta por longitud.
+fn skip_block_entities(reader: &mut Reader<'_>) -> Result<(), CodecError> {
+    let count = reader.read_varint()?;
+    let count = usize::try_from(count).map_err(|_| CodecError::FrameTooLarge(0))?;
+    // El servidor de este proyecto siempre manda 0; un valor distinto se rechaza en vez de
+    // adivinar el NBT.
+    if count != 0 {
+        return Err(CodecError::UnexpectedEnd);
+    }
+    Ok(())
+}
+
+/// Inverso de `write_palette`: `bits` 0 = un solo valor; si `bits` no pasa del máximo, una
+/// paleta con sus índices empaquetados en longs; si no, los ids globales directos.
+fn read_palette(
+    reader: &mut Reader<'_>,
+    count: usize,
+    max_bits: u32,
+    global_bits: u32,
+) -> Result<Vec<i32>, CodecError> {
+    let bits = reader.read_u8()? as u32;
+    if bits == 0 {
+        let value = reader.read_varint()?;
+        return Ok(vec![value; count]);
+    }
+    let palette = if bits <= max_bits {
+        let length = reader.read_varint()?;
+        let length = usize::try_from(length).map_err(|_| CodecError::FrameTooLarge(0))?;
+        let mut palette = Vec::with_capacity(length);
+        for _ in 0..length {
+            palette.push(reader.read_varint()?);
+        }
+        Some(palette)
+    } else {
+        if bits != global_bits {
+            return Err(CodecError::BadCompression);
+        }
+        None
+    };
+    let per_long = (64 / bits) as usize;
+    let longs = count.div_ceil(per_long);
+    let mut values = Vec::with_capacity(count);
+    let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    for _ in 0..longs {
+        let mut word = reader.read_i64()? as u64;
+        for _ in 0..per_long {
+            if values.len() == count {
+                break;
+            }
+            let index = (word & mask) as i32;
+            values.push(match &palette {
+                Some(palette) => *palette.get(index as usize).unwrap_or(&0),
+                None => index,
+            });
+            word >>= bits;
+        }
+    }
+    Ok(values)
+}
+
+/// Inverso de `write_light`: cuatro máscaras, la lista de secciones de cielo con datos y la
+/// de bloques con datos; las que no están van a cero.
+fn read_light(reader: &mut Reader<'_>) -> Result<ChunkLight, CodecError> {
+    for _ in 0..4 {
+        let length = reader.read_varint()?;
+        let length = usize::try_from(length).map_err(|_| CodecError::FrameTooLarge(0))?;
+        reader.skip(length)?;
+    }
+    let mut sky = vec![[0u8; LIGHT_SECTION_BYTES]; LIGHT_SECTIONS];
+    let mut block = vec![[0u8; LIGHT_SECTION_BYTES]; LIGHT_SECTIONS];
+    read_section_list(reader, &mut sky)?;
+    read_section_list(reader, &mut block)?;
+    Ok(ChunkLight { sky, block })
+}
+
+fn read_section_list(
+    reader: &mut Reader<'_>,
+    sections: &mut [[u8; LIGHT_SECTION_BYTES]],
+) -> Result<(), CodecError> {
+    let count = reader.read_varint()?;
+    let count = usize::try_from(count).map_err(|_| CodecError::FrameTooLarge(0))?;
+    for index in 0..count {
+        let length = reader.read_varint()?;
+        let length = usize::try_from(length).map_err(|_| CodecError::FrameTooLarge(0))?;
+        if length != LIGHT_SECTION_BYTES {
+            return Err(CodecError::BadCompression);
+        }
+        let bytes = reader.read_bytes(length)?;
+        if let Some(section) = sections.get_mut(index) {
+            section.copy_from_slice(bytes);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -3,7 +3,8 @@
 //! Desde Bedrock 26.60 el cliente, al añadir un servidor por dirección, pide
 //! `GET /v1/join` y manda la oferta SDP con `POST /v1/join/<id>`. El juego va
 //! por un canal de datos, sin el `0xFE` de RakNet. La capa de juego es la misma:
-//! ajustes de red y, en el login, el aviso de que el mundo aún no se traduce.
+//! ajustes de red, login sin verificar firmas y, a partir de ahí, el puente que
+//! arranca una sesión Java 26.3 con `BedrockBridge` delante.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -16,17 +17,30 @@ use tokio_nethernet::{
     Message, NetherNetListener, NetherNetListenerConfig, NetherNetStream, TransportConfig,
 };
 
+use crate::adapters::bridge::BedrockBridge;
 use crate::application::connection::{reply, GatewayConfig};
-use crate::application::game::{decode_packets, encode_packets};
+use crate::application::game::{decode_packets, encode_packets, play_status};
+use crate::application::login::parse_login;
+use crate::application::translate::PlayConfig;
+use crate::domain::raknet::{LOGIN, REQUEST_NETWORK_SETTINGS};
+
+/// Arranca la sesión Java de un jugador Bedrock. La implementa `mc-server`, que tiene el
+/// mundo, el difusor y los registros; `mc-bedrock` no conoce la simulación.
+pub type BedrockSessionFactory = Arc<dyn Fn(BedrockBridge, Option<String>) + Send + Sync>;
 
 pub struct NetherNetGateway {
     address: SocketAddr,
     config: GatewayConfig,
+    factory: BedrockSessionFactory,
 }
 
 impl NetherNetGateway {
-    pub fn new(address: SocketAddr, config: GatewayConfig) -> Self {
-        Self { address, config }
+    pub fn new(address: SocketAddr, config: GatewayConfig, factory: BedrockSessionFactory) -> Self {
+        Self {
+            address,
+            config,
+            factory,
+        }
     }
 
     /// Atiende la señalización y las sesiones hasta que `stop` lo pida.
@@ -52,7 +66,7 @@ impl NetherNetGateway {
                 log(&format!("no se pudo publicar el estado de NetherNet: {error}"));
             }
             log(&format!(
-                "puerta NetherNet en TCP {bound}: los clientes 26.60 o más nuevos entran por aquí; el mundo aún no se traduce"
+                "puerta NetherNet en TCP {bound}: los clientes 26.60 o más nuevos entran por aquí"
             ));
             let mut listener = NetherNetListener::bind_with_signaling(
                 Arc::clone(&handler),
@@ -66,6 +80,7 @@ impl NetherNetGateway {
                 },
             );
             let config = self.config;
+            let factory = self.factory;
             loop {
                 if stop() {
                     handler.close();
@@ -77,8 +92,9 @@ impl NetherNetGateway {
                         match accepted {
                             Ok(stream) => {
                                 let config = config.clone();
+                                let factory = Arc::clone(&factory);
                                 tokio::spawn(async move {
-                                    session(stream, &config, log).await;
+                                    session(stream, &config, factory, log).await;
                                 });
                             }
                             Err(error) => {
@@ -106,51 +122,105 @@ fn status(config: &GatewayConfig) -> Status {
     }
 }
 
-async fn session(mut stream: NetherNetStream, config: &GatewayConfig, log: fn(&str)) {
+async fn session(
+    mut stream: NetherNetStream,
+    config: &GatewayConfig,
+    factory: BedrockSessionFactory,
+    log: fn(&str),
+) {
     let mut compression = false;
+    let mut bridge: Option<BedrockBridge> = None;
+    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     loop {
-        let Some(incoming) = stream.next().await else {
-            break;
-        };
-        let message = match incoming {
-            Ok(message) => message,
-            Err(error) => {
-                log(&format!("NetherNet cerró la conexión: {error}"));
-                break;
-            }
-        };
-        let packets = match decode_packets(&message.buffer, compression, false) {
-            Ok(packets) => packets,
-            Err(_) => {
-                log("NetherNet: lote ilegible");
-                break;
-            }
-        };
-        let mut closing = false;
-        for packet in packets {
-            let Some(reply) = reply(&packet, config, compression) else {
-                continue;
-            };
-            compression = reply.compression;
-            if let Some(note) = reply.note {
-                log(&note);
-            }
-            if !reply.packets.is_empty() {
-                let bytes = encode_packets(&reply.packets, reply.compress, false);
-                if let Err(error) = stream.send(Message::reliable(bytes::Bytes::from(bytes))).await {
-                    log(&format!("NetherNet no pudo responder: {error}"));
-                    closing = true;
+        tokio::select! {
+            outgoing = out_rx.recv() => {
+                let Some(bytes) = outgoing else { break };
+                if stream
+                    .send(Message::reliable(bytes::Bytes::from(bytes)))
+                    .await
+                    .is_err()
+                {
                     break;
                 }
             }
-            if reply.close {
-                closing = true;
-                break;
+            incoming = stream.next() => {
+                let Some(incoming) = incoming else { break };
+                let message = match incoming {
+                    Ok(message) => message,
+                    Err(error) => {
+                        log(&format!("NetherNet cerró la conexión: {error}"));
+                        break;
+                    }
+                };
+                let packets = match decode_packets(&message.buffer, compression, false) {
+                    Ok(packets) => packets,
+                    Err(_) => {
+                        log("NetherNet: lote ilegible");
+                        break;
+                    }
+                };
+                for packet in packets {
+                    match packet.id {
+                        REQUEST_NETWORK_SETTINGS => {
+                            let Some(reply) = reply(&packet, config, compression) else { continue };
+                            compression = reply.compression;
+                            if let Some(note) = &reply.note {
+                                log(note);
+                            }
+                            let bytes = encode_packets(&reply.packets, reply.compress, false);
+                            if stream
+                                .send(Message::reliable(bytes::Bytes::from(bytes)))
+                                .await
+                                .is_err()
+                            {
+                                return;
+                            }
+                        }
+                        LOGIN => {
+                            let login = parse_login(&packet.body).ok();
+                            let name = login
+                                .as_ref()
+                                .and_then(|login| login.name.clone())
+                                .unwrap_or_else(|| "Bedrock".to_owned());
+                            let protocol = login.as_ref().map(|login| login.protocol).unwrap_or(0);
+                            log(&format!("Bedrock: {name} (protocolo {protocol}) conectó; arrancando la sesión"));
+                            let play_config = PlayConfig {
+                                seed: config.seed,
+                                level_name: config.level_name.clone(),
+                                difficulty: config.difficulty,
+                                view_distance: 8,
+                            };
+                            let new_bridge = BedrockBridge::new(None, out_tx.clone(), play_config);
+                            new_bridge.begin_login(&name, 8);
+                            // PlayStatus de éxito: el cliente sale de la pantalla de conexión.
+                            let _ = out_tx.send(encode_packets(&[play_status(0)], true, false));
+                            let factory = Arc::clone(&factory);
+                            let to_session = new_bridge.clone();
+                            std::thread::spawn(move || factory(to_session, None));
+                            bridge = Some(new_bridge);
+                        }
+                        _ => {
+                            if let Some(bridge) = &bridge {
+                                let batch = encode_packets(&[packet], true, false);
+                                bridge.push_bedrock(&batch);
+                                for note in bridge.take_notes() {
+                                    log(&note);
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        if closing {
-            break;
+    }
+    if let Some(bridge) = &bridge {
+        for note in bridge.take_notes() {
+            log(&note);
         }
+        for (id, count) in bridge.ignored() {
+            log(&format!("traducción: {count} paquetes Bedrock ignorados (id {id})"));
+        }
+        bridge.close();
     }
     let _ = stream.close().await;
 }
@@ -161,11 +231,16 @@ mod tests {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
+    fn no_runner() -> BedrockSessionFactory {
+        Arc::new(|_bridge, _peer| {})
+    }
+
     #[tokio::test]
     async fn the_join_page_announces_protocol_2225() {
         let gateway = NetherNetGateway::new(
             SocketAddr::from(([127, 0, 0, 1], 0)),
             GatewayConfig::new("Crate", 20, 19132, "26.3"),
+            no_runner(),
         );
         let handler = Handler::serve(gateway.address).await.unwrap();
         handler.set_status(status(&gateway.config)).unwrap();

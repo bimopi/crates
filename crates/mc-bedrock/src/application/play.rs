@@ -1,0 +1,488 @@
+//! Paquetes de juego de Bedrock (id de 10 bits + cuerpo) que salen hacia el cliente.
+//!
+//! Los ids y el orden de campos siguen el esquema público del protocolo 2225 (Bedrock
+//! 1.26.60-1.26.62); los número salen de `work/axolotl-upstream` (valentine_gen,
+//! protocolo 2193 de 1.26.51, misma tanda de paquetes). El runtime id de bloque lo pone
+//! `domain::blocks`, nunca el id de estado Java.
+
+use mc_network::domain::flat_world::MIN_Y;
+
+use crate::domain::blocks::{self, BlockMap};
+
+use super::bytes::{put_string, put_var_i32, put_var_u32};
+use super::game::GamePacket;
+
+/// Ids de paquete de Bedrock 2225.
+pub mod ids {
+    pub const PLAY_STATUS: u32 = 2;
+    pub const DISCONNECT: u32 = 5;
+    pub const RESOURCE_PACKS_INFO: u32 = 6;
+    pub const RESOURCE_PACK_STACK: u32 = 7;
+    pub const RESOURCE_PACK_CLIENT_RESPONSE: u32 = 8;
+    pub const TEXT: u32 = 9;
+    pub const SET_TIME: u32 = 10;
+    pub const START_GAME: u32 = 11;
+    pub const MOVE_PLAYER: u32 = 19;
+    pub const UPDATE_BLOCK: u32 = 21;
+    pub const INVENTORY_TRANSACTION: u32 = 30;
+    pub const PLAYER_ACTION: u32 = 36;
+    pub const INVENTORY_CONTENT: u32 = 49;
+    pub const LEVEL_CHUNK: u32 = 58;
+    pub const REQUEST_CHUNK_RADIUS: u32 = 69;
+    pub const CHUNK_RADIUS_UPDATED: u32 = 70;
+    pub const COMMAND_REQUEST: u32 = 77;
+    pub const PLAYER_AUTH_INPUT: u32 = 144;
+    pub const CLIENT_CACHE_STATUS: u32 = 129;
+    /// Aviso del cliente al entrar o salir de una pantalla de carga; no pide nada al servidor.
+    pub const LOADING_SCREEN: u32 = 312;
+    pub const PACKET_VIOLATION_WARNING: u32 = 156;
+    pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
+    pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
+    pub const VOXEL_SHAPES: u32 = 337;
+}
+
+/// `PlayStatus` de aparición: el cliente sale de la pantalla de carga.
+const PLAY_STATUS_PLAYER_SPAWN: i32 = 3;
+
+/// Versión de plantilla que manda BDS cuando el mundo no sale de una plantilla.
+///
+/// Desde el cliente 26.50 ese campo es un `SemVersion`. Una cadena vacía no se
+/// puede leer y el cliente corta la conexión (aviso de paquete mal formado).
+const NO_WORLD_TEMPLATE_VERSION: &str = "0.0.0";
+
+/// NBT de red de `JigsawStructureData` sin estructuras: compuesto raíz y cuatro
+/// listas de compuestos vacías (`jigsaws`, `processors`, `structure_sets`,
+/// `template_pools`). Sin este paquete, antes de `StartGame`, el cliente 26.x
+/// se va con «Missing structure data from server».
+const EMPTY_JIGSAW_STRUCTURES: &[u8] = &[
+    0x0a, 0x00, // compuesto raíz, nombre vacío
+    0x09, 0x07, b'j', b'i', b'g', b's', b'a', b'w', b's', 0x0a, 0x00, //
+    0x09, 0x0a, b'p', b'r', b'o', b'c', b'e', b's', b's', b'o', b'r', b's', 0x0a, 0x00, //
+    0x09, 0x0e, b's', b't', b'r', b'u', b'c', b't', b'u', b'r', b'e', b'_', b's', b'e', b't', b's',
+    0x0a, 0x00, //
+    0x09, 0x0e, b't', b'e', b'm', b'p', b'l', b'a', b't', b'e', b'_', b'p', b'o', b'o', b'l', b's',
+    0x0a, 0x00, //
+    0x00,
+];
+
+/// Versión del subchunk que entiende el cliente 26.62.
+const SUBCHUNK_VERSION: u8 = 9;
+
+/// Lo que el cliente 2225 necesita para salir de la pantalla de carga.
+pub struct StartInfo {
+    pub entity_id: i64,
+    /// 0 supervivencia, 1 creativo.
+    pub game_mode: i32,
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+    pub yaw: f32,
+    pub pitch: f32,
+    pub seed: i64,
+    pub level_name: String,
+    pub difficulty: i32,
+    pub spawn: (i32, i32, i32),
+    pub time: i64,
+    pub view_distance: i32,
+}
+
+/// `ResourcePacksInfo` sin packs ni scripts.
+pub fn resource_packs_info() -> GamePacket {
+    let mut body = Vec::new();
+    body.extend_from_slice(&[0, 0, 0, 0]); // requeridos, addon, scripts, visuals
+    body.extend_from_slice(&[0; 16]); // world template uuid
+    put_string(&mut body, NO_WORLD_TEMPLATE_VERSION);
+    put_var_u32(&mut body, 0); // sin packs
+    GamePacket {
+        id: ids::RESOURCE_PACKS_INFO,
+        body,
+    }
+}
+
+/// `ResourcePackStack` con pila vacía.
+pub fn resource_pack_stack() -> GamePacket {
+    let mut body = Vec::new();
+    body.push(0); // texture pack required
+    put_var_u32(&mut body, 0); // sin packs de texturas
+    put_string(&mut body, "1.26.62");
+    body.extend_from_slice(&0u32.to_le_bytes()); // experimentos: 0 toggles
+    body.push(0); // experiments ever toggled
+    body.push(0); // sin packs de editor
+    GamePacket {
+        id: ids::RESOURCE_PACK_STACK,
+        body,
+    }
+}
+
+/// `StartGame`: el mundo y el jugador.
+pub fn start_game(info: &StartInfo) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag64(&mut body, info.entity_id); // entity unique id
+    put_var_u64(&mut body, info.entity_id as u64); // runtime id
+    put_zigzag32(&mut body, info.game_mode);
+    put_vec3(&mut body, info.x, info.y, info.z);
+    put_vec2(&mut body, info.pitch, info.yaw); // rotación: x = pitch, y = yaw
+    level_settings(&mut body, info);
+    put_string(&mut body, ""); // level id
+    put_string(&mut body, &info.level_name);
+    put_string(&mut body, ""); // template content identity
+    body.push(0); // is trial
+    put_zigzag32(&mut body, 0); // rewind history size
+    body.push(1); // server authoritative block breaking
+    body.extend_from_slice(&(info.time.max(0) as u64).to_le_bytes()); // level current time
+    put_zigzag32(&mut body, 0); // enchantment seed
+    put_var_u32(&mut body, 0); // sin definiciones de bloque propias
+    put_string(&mut body, ""); // multiplayer correlation id
+    body.push(1); // item stack net manager
+    put_string(&mut body, "1.26.62"); // server version
+    body.extend_from_slice(&[0x0a, 0x00, 0x00]); // NBT de propiedades del jugador (compuesto vacío)
+    body.extend_from_slice(&0u64.to_le_bytes()); // checksum del registro de bloques
+    body.extend_from_slice(&[0; 16]); // world template id
+    body.push(0); // sin generación en el cliente
+    body.push(0); // los ids de red no son hashes: son runtime ids
+    body.push(0); // network permissions
+    body.push(0); // sin join info opcional
+    for _ in 0..4 {
+        put_string(&mut body, ""); // social events telemetry data
+    }
+    GamePacket {
+        id: ids::START_GAME,
+        body,
+    }
+}
+
+/// `LevelSettings` dentro de `StartGame`.
+fn level_settings(body: &mut Vec<u8>, info: &StartInfo) {
+    body.extend_from_slice(&(info.seed as u64).to_le_bytes()); // seed
+    body.extend_from_slice(&0i16.to_le_bytes()); // spawn biome type (I16LE)
+    put_string(body, ""); // user defined biome name
+    put_zigzag32(body, 0); // dimension del spawn: overworld
+    put_zigzag32(body, 1); // generador infinito
+    put_zigzag32(body, info.game_mode);
+    body.push(0); // hardcore
+    put_zigzag32(body, info.difficulty); // dificultad
+    put_zigzag32(body, info.spawn.0);
+    put_zigzag32(body, info.spawn.1);
+    put_zigzag32(body, info.spawn.2);
+    body.push(1); // logros desactivados
+    put_zigzag32(body, 0); // editor world type
+    body.push(0); // creado en el editor
+    body.push(0); // exportado del editor
+    // Protocolo 2225: int8 justo antes de parar el ciclo del día. 0 = mundo legado.
+    // Sin este byte el cliente lee la distancia de visión como permiso y cierra.
+    body.push(0);
+    put_zigzag32(body, 0); // day cycle stop time
+    put_var_u32(body, 0); // education edition offer (VarUInt)
+    body.push(0); // education features
+    put_string(body, ""); // education product id
+    put_f32(body, 0.0); // rain level
+    put_f32(body, 0.0); // lightning level
+    body.push(1); // plataforma bloqueada confirmada
+    body.push(1); // intención multijugador
+    body.push(0); // intención de difusión LAN
+    put_zigzag32(body, 0); // xbox live broadcast
+    put_zigzag32(body, 0); // platform broadcast
+    body.push(1); // comandos
+    body.push(0); // packs de textura requeridos
+    put_var_u32(body, 0); // sin reglas de juego: las de por defecto
+    body.extend_from_slice(&0u32.to_le_bytes()); // experimentos: 0 toggles
+    body.push(0); // experiments ever toggled
+    body.push(0); // bonus chest
+    body.push(0); // start with map
+    body.push(1); // permisos de jugador: miembro (I8)
+    body.extend_from_slice(&info.view_distance.to_le_bytes()); // chunk tick range
+    body.push(0); // behavior pack bloqueado
+    body.push(0); // resource pack bloqueado
+    body.push(0); // de plantilla bloqueada
+    body.push(0); // solo gamertags de MSA
+    body.push(0); // de plantilla de mundo
+    body.push(0); // opción de plantilla bloqueada
+    body.push(0); // solo aldeanos v1
+    body.push(0); // persona desactivada
+    body.push(0); // skins personalizadas desactivadas
+    body.push(0); // emote chat silenciado
+    put_string(body, "1.26.62"); // base game version
+    body.extend_from_slice(&0i32.to_le_bytes()); // ancho limitado
+    body.extend_from_slice(&0i32.to_le_bytes()); // profundidad limitada
+    body.push(0); // tipo de Nether
+    put_string(body, ""); // edu shared uri: nombre
+    put_string(body, ""); // edu shared uri: enlace
+    body.push(0); // sin override experimental opcional
+    body.push(0); // restricción de chat (U8)
+    body.push(0); // interacciones desactivadas
+    put_zigzag32(body, 0); // política de conexión del editor
+    body.push(0); // drops anónimos del editor
+}
+
+/// `LevelChunk` con los subchunks y los biomas. El payload clásico: versiones y
+/// almacenamientos de cada sección, los biomas paletizados y el contador de borde.
+pub fn level_chunk(
+    x: i32,
+    z: i32,
+    states: &[i32],
+    biome: u32,
+    map: &BlockMap,
+) -> GamePacket {
+    let storages = blocks::subchunks(states, map);
+    let mut payload = Vec::new();
+    for (index, storage) in storages.iter().enumerate() {
+        payload.push(SUBCHUNK_VERSION);
+        payload.push(1); // una capa
+        payload.push(subchunk_y_index(index) as u8);
+        payload.extend_from_slice(storage);
+    }
+    for _ in 0..storages.len() {
+        // Un bioma de un solo valor por sección: cabecera de red y el id de Bedrock.
+        payload.push(0x01);
+        put_zigzag32(&mut payload, biome as i32);
+    }
+    payload.push(0); // sin bloques de borde
+
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, x);
+    put_zigzag32(&mut body, z);
+    put_zigzag32(&mut body, 0); // dimensión: overworld
+    put_var_u32(&mut body, storages.len() as u32); // cuántos subchunks
+    body.push(0); // sin límite de subchunk opcional
+    body.push(0); // sin caché de blobs
+    put_var_u32(&mut body, 0); // sin metadatos de caché
+    put_var_u32(&mut body, payload.len() as u32);
+    body.extend_from_slice(&payload);
+    // Bedrock 26.60 añadió ClientBiomeUpdate después del payload length-prefixed.
+    // Referencia: gophertunnel 8c30047 (soporte 1.26.60), LevelChunk.Marshal.
+    body.push(0); // no forzar la actualización de biomas del cliente
+    GamePacket {
+        id: ids::LEVEL_CHUNK,
+        body,
+    }
+}
+
+/// Índice Y absoluto, en secciones de 16 bloques, de la sección `index` del chunk. La
+/// sección 0 empieza en `MIN_Y`: -4 en el overworld.
+fn subchunk_y_index(index: usize) -> i8 {
+    ((MIN_Y >> 4) + index as i32) as i8
+}
+
+/// `UpdateBlock` de una sola capa (romper o colocar).
+pub fn update_block(position: (i32, i32, i32), runtime_id: u32) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, position.0);
+    put_zigzag32(&mut body, position.1);
+    put_zigzag32(&mut body, position.2);
+    put_var_u32(&mut body, runtime_id);
+    put_var_u32(&mut body, 0b0011); // avisar a vecinos y a la red
+    put_var_u32(&mut body, 0); // capa 0
+    GamePacket {
+        id: ids::UPDATE_BLOCK,
+        body,
+    }
+}
+
+/// `MovePlayer` de una entidad (el jugador propio al teletransportar, u otros).
+pub fn move_player(
+    entity_id: i64,
+    x: f64,
+    y: f64,
+    z: f64,
+    yaw: f32,
+    pitch: f32,
+    mode: i32,
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u64(&mut body, entity_id as u64);
+    put_vec3(&mut body, x, y, z);
+    put_vec2(&mut body, pitch, yaw); // rotación: x = pitch, y = yaw
+    put_f32(&mut body, yaw); // cabeza
+    body.push(mode as u8); // posición: modo (U8)
+    body.push(1); // on ground
+    put_var_u64(&mut body, 0); // sin montura
+    body.push(0); // sin datos de teletransporte
+    put_var_u64(&mut body, 0); // tick
+    GamePacket {
+        id: ids::MOVE_PLAYER,
+        body,
+    }
+}
+
+/// `InventoryContent` de una ventana (mano del jugador o contenedor).
+pub fn inventory_content(window: u32, slots: &[(u32, u32, u8)]) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u32(&mut body, window);
+    put_var_u32(&mut body, slots.len() as u32);
+    for (network_id, count, _aux) in slots {
+        put_var_u32(&mut body, *network_id);
+        put_var_u32(&mut body, 0); // metadata
+        body.push(*count as u8);
+        put_var_u32(&mut body, 0); // sin NBT
+    }
+    GamePacket {
+        id: ids::INVENTORY_CONTENT,
+        body,
+    }
+}
+
+/// `SetTime` con el total de ticks.
+pub fn set_time(time: i64) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, time as i32);
+    GamePacket {
+        id: ids::SET_TIME,
+        body,
+    }
+}
+
+/// `JigsawStructureData` vacío. Va delante de `StartGame`.
+pub fn jigsaw_structure_data() -> GamePacket {
+    GamePacket {
+        id: ids::JIGSAW_STRUCTURE_DATA,
+        body: EMPTY_JIGSAW_STRUCTURES.to_vec(),
+    }
+}
+
+/// `VoxelShapes` sin formas. Va delante de `StartGame`, como lo manda BDS.
+pub fn voxel_shapes() -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u32(&mut body, 0); // sin formas
+    put_var_u32(&mut body, 0); // sin nombres
+    body.extend_from_slice(&0u16.to_le_bytes()); // sin formas propias
+    GamePacket {
+        id: ids::VOXEL_SHAPES,
+        body,
+    }
+}
+
+/// `NetworkChunkPublisherUpdate`: sin este paquete el cliente no muestra los chunks.
+pub fn network_chunk_publisher_update(position: (i32, i32, i32), radius_blocks: u32) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, position.0);
+    put_zigzag32(&mut body, position.1);
+    put_zigzag32(&mut body, position.2);
+    put_var_u32(&mut body, radius_blocks);
+    body.extend_from_slice(&0u32.to_le_bytes()); // sin lista de chunks construidos
+    GamePacket {
+        id: ids::NETWORK_CHUNK_PUBLISHER_UPDATE,
+        body,
+    }
+}
+
+/// `PlayStatus` de aparición del jugador.
+pub fn player_spawn() -> GamePacket {
+    super::game::play_status(PLAY_STATUS_PLAYER_SPAWN)
+}
+
+/// `ChunkRadiusUpdated`.
+pub fn chunk_radius_updated(radius: i32) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, radius);
+    GamePacket {
+        id: ids::CHUNK_RADIUS_UPDATED,
+        body,
+    }
+}
+
+fn put_f32(out: &mut Vec<u8>, value: f32) {
+    out.extend_from_slice(&value.to_le_bytes());
+}
+
+fn put_vec2(out: &mut Vec<u8>, x: f32, y: f32) {
+    put_f32(out, x);
+    put_f32(out, y);
+}
+
+fn put_vec3(out: &mut Vec<u8>, x: f64, y: f64, z: f64) {
+    put_f32(out, x as f32);
+    put_f32(out, y as f32);
+    put_f32(out, z as f32);
+}
+
+fn put_zigzag32(out: &mut Vec<u8>, value: i32) {
+    put_var_i32(out, value);
+}
+
+fn put_zigzag64(out: &mut Vec<u8>, value: i64) {
+    put_var_u64(out, ((value << 1) ^ (value >> 63)) as u64);
+}
+
+fn put_var_u64(out: &mut Vec<u8>, mut value: u64) {
+    loop {
+        if value & !0x7f == 0 {
+            out.push(value as u8);
+            return;
+        }
+        out.push((value as u8 & 0x7f) | 0x80);
+        value >>= 7;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn level_chunk_2225_lleva_el_booleano_despues_del_payload() {
+        let map = BlockMap::from_bytes(&[0; 8]).unwrap();
+        let packet = level_chunk(-50, -11, &[0; 4096], 1, &map);
+        assert_eq!(packet.id, 58);
+        assert_eq!(
+            packet.body,
+            [99, 21, 0, 1, 0, 0, 0, 8, 9, 1, 0xfc, 1, 0, 1, 2, 0, 0]
+        );
+    }
+
+    /// El 2225 mete `EditorLevelMigrationVersion` (int8, 0 = legado) entre
+    /// «exportado del editor» y el ciclo del día. El permiso de miembro (1)
+    /// queda justo antes de la distancia de visión.
+    /// Cada subchunk lleva su índice Y absoluto entre el número de capas y el
+    /// almacenamiento; sin él el cliente lee el almacenamiento desplazado y corta.
+    #[test]
+    fn cada_subchunk_lleva_su_indice_y_absoluto() {
+        let map = BlockMap::shared();
+        let states = vec![0i32; 2 * 4096];
+        let packet = level_chunk(0, 0, &states, 1, map);
+        let mut arranque = vec![9, 1, 0xFC, 0x01];
+        put_zigzag32(&mut arranque, map.runtime_id(0) as i32);
+        arranque.extend([9, 1, 0xFD, 0x01]);
+        put_zigzag32(&mut arranque, map.runtime_id(0) as i32);
+        assert!(
+            packet
+                .body
+                .windows(arranque.len())
+                .any(|ventana| ventana == arranque),
+            "subchunks -4 y -3 con su índice Y"
+        );
+    }
+
+    #[test]
+    fn start_game_anuncia_la_version_de_migracion_del_editor() {
+        let view_distance = 0x1122_3344;
+        let packet = start_game(&StartInfo {
+            entity_id: 1,
+            game_mode: 1,
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            yaw: 0.0,
+            pitch: 0.0,
+            seed: 0,
+            level_name: String::new(),
+            difficulty: 3,
+            spawn: (7, 8, 9),
+            time: 0,
+            view_distance,
+        });
+        // Dificultad 3, spawn (7, 8, 9) y logros activados: marca única antes del editor.
+        let marca = [0x06, 0x0e, 0x10, 0x12, 0x01];
+        let logros = packet
+            .body
+            .windows(marca.len())
+            .position(|ventana| ventana == marca)
+            .expect("marca de spawn en LevelSettings");
+        let despues = logros + marca.len();
+        assert_eq!(packet.body[despues + 3], 0, "versión de migración legada");
+        assert_eq!(packet.body[despues + 31], 1, "permiso de miembro");
+        assert_eq!(
+            &packet.body[despues + 32..despues + 36],
+            &view_distance.to_le_bytes()
+        );
+    }
+}

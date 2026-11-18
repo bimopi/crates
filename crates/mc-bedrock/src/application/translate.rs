@@ -1,0 +1,1001 @@
+//! Traducción de un paquete a cada lado del puente.
+//!
+//! - `to_bedrock`: un paquete Java ya decodificado (id + cuerpo) hacia lotes Bedrock.
+//! - `to_java`: un paquete Bedrock hacia uno o varios marcos Java sin comprimir.
+//!
+//! `PlayState` guarda la fase, la compresión Java, la identidad y posición del jugador, la
+//! tabla de bloques y los paquetes que hay que esperar antes de mandar chunks.
+
+use std::collections::BTreeMap;
+
+use mc_network::adapters::offline_profiles::OfflineProfiles;
+use mc_network::application::codec::frame;
+use mc_network::application::codec::packet::decode_clientbound_id;
+use mc_network::application::codec::position;
+use mc_network::application::codec::reader::Reader;
+use mc_network::domain::game_version::GAME_VERSION_NAME;
+use mc_network::domain::flat_world::BIOME_REGISTRY;
+use mc_network::domain::{BlockCoord, ClientboundPacket};
+use mc_network::ports::ProfileResolver;
+use mc_protocol_java::application::wire::{skip_network_nbt, Reader as JavaReader};
+
+use crate::domain::biomes::BiomeMap;
+use crate::domain::blocks::BlockMap;
+
+use super::bytes::{put_string, put_var_u32};
+use super::game::GamePacket;
+use super::play::{self, StartInfo};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Login,
+    Configuration,
+    Play,
+}
+
+/// Hasta dónde llegó el apretón de resource packs con el cliente.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PackStage {
+    /// Aún no salió `ResourcePacksInfo`.
+    Idle,
+    /// Esperando la respuesta del cliente a la oferta (sin packs que bajar).
+    AwaitingDownload,
+    /// Ya salió `ResourcePackStack`. Esperando que el cliente la confirme.
+    AwaitingStack,
+    /// El cliente confirmó la pila. Ya se puede mandar `StartGame`.
+    Ready,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslateError {
+    /// Un paquete Bedrock que la tabla no traduce todavía. El puente lo cuenta y sigue.
+    Unsupported { id: u32 },
+    Malformed,
+}
+
+/// Datos del servidor que el cliente 2225 necesita en `StartGame`.
+#[derive(Debug, Clone)]
+pub struct PlayConfig {
+    pub seed: i64,
+    pub level_name: String,
+    pub difficulty: i32,
+    pub view_distance: i32,
+}
+
+/// Estado del jugador a los dos lados del puente.
+pub struct PlayState {
+    pub phase: Phase,
+    /// Compresión Java activa (la enciende `LoginCompression`).
+    pub compression: bool,
+    pub entity_id: i64,
+    pub position: (f64, f64, f64),
+    pub rotation: (f32, f32),
+    pub time: i64,
+    pub started: bool,
+    spawn_announced: bool,
+    /// Ya llegó `PlayerPosition`: hay dónde aparecer.
+    position_known: bool,
+    pack_stage: PackStage,
+    /// Paquetes Bedrock que hay que escribir porque los pidió un paquete del cliente
+    /// (la pila de packs, o el mundo cuando el cliente termina esa pila).
+    pub outbound: Vec<GamePacket>,
+    /// Avisos para el registro (un paquete que el cliente rechazó, por ejemplo).
+    pub notes: Vec<String>,
+    pub client_info_sent: bool,
+    pub sequence: i32,
+    pub pending_chunks: Vec<GamePacket>,
+    /// Paquetes Bedrock fuera de la tabla: id -> veces, para contarlos al desconectar.
+    pub ignored: BTreeMap<u32, u32>,
+    pub map: &'static BlockMap,
+    /// Biomas del servidor, leídos del `RegistryData` de la configuración.
+    pub biomes: BiomeMap,
+    config: PlayConfig,
+}
+
+impl PlayState {
+    pub fn new(config: PlayConfig) -> Self {
+        Self {
+            phase: Phase::Login,
+            compression: false,
+            entity_id: 0,
+            position: (0.0, 64.0, 0.0),
+            rotation: (0.0, 0.0),
+            time: 0,
+            started: false,
+            spawn_announced: false,
+            position_known: false,
+            pack_stage: PackStage::Idle,
+            outbound: Vec::new(),
+            notes: Vec::new(),
+            client_info_sent: false,
+            sequence: 0,
+            pending_chunks: Vec::new(),
+            ignored: BTreeMap::new(),
+            map: BlockMap::shared(),
+            biomes: BiomeMap::default(),
+            config,
+        }
+    }
+
+    /// `StartGame` cuando ya hay posición y el cliente confirmó la pila de packs.
+    ///
+    /// Antes van las estructuras y las formas de bloque: sin `JigsawStructureData`
+    /// el cliente 26.x cierra al llegar `StartGame`. Después van los chunks que
+    /// se guardaron y el `PlayStatus` de aparición.
+    fn release_spawn(&mut self) -> Vec<GamePacket> {
+        if self.started || self.pack_stage != PackStage::Ready || !self.position_known {
+            return Vec::new();
+        }
+        self.started = true;
+        let (x, y, z) = self.position;
+        let (yaw, pitch) = self.rotation;
+        let spawn = (x as i32, y as i32, z as i32);
+        let info = StartInfo {
+            entity_id: self.entity_id,
+            game_mode: 1,
+            x,
+            y,
+            z,
+            yaw,
+            pitch,
+            seed: self.config.seed,
+            level_name: self.config.level_name.clone(),
+            difficulty: self.config.difficulty,
+            spawn,
+            time: self.time,
+            view_distance: self.config.view_distance,
+        };
+        let radius = self.config.view_distance.clamp(2, 32) as u32 * 16;
+        let mut out = vec![
+            play::jigsaw_structure_data(),
+            play::voxel_shapes(),
+            play::start_game(&info),
+            play::network_chunk_publisher_update(spawn, radius),
+        ];
+        out.push(play::chunk_radius_updated(self.config.view_distance));
+        if !self.pending_chunks.is_empty() {
+            out.append(&mut self.pending_chunks);
+            self.announce_spawn(&mut out);
+        }
+        out
+    }
+
+    fn announce_spawn(&mut self, out: &mut Vec<GamePacket>) {
+        if !self.spawn_announced {
+            self.spawn_announced = true;
+            out.push(play::player_spawn());
+        }
+    }
+}
+
+/// Un paquete Java decodificado (id VarInt + cuerpo) hacia lotes Bedrock sin `0xFE`.
+pub fn to_bedrock(
+    java_id: i32,
+    body: &[u8],
+    state: &mut PlayState,
+) -> Result<Vec<GamePacket>, TranslateError> {
+    match state.phase {
+        Phase::Login => {
+            // 0x03 LoginCompression enciende la compresión Java; 0x02 LoginFinished pasa a
+            // configuración. Los demás no se reenvían.
+            match java_id {
+                0x03 => state.compression = true,
+                0x02 => state.phase = Phase::Configuration,
+                _ => {}
+            }
+            Ok(Vec::new())
+        }
+        Phase::Configuration => {
+            // 0x03 FinishConfiguration: solo la oferta de packs. La pila y `StartGame`
+            // esperan a las dos respuestas del cliente (ids 2 y 3 del paquete 8).
+            if java_id == 0x03 {
+                state.phase = Phase::Play;
+                state.pack_stage = PackStage::AwaitingDownload;
+                return Ok(vec![play::resource_packs_info()]);
+            }
+            // 0x07 RegistryData: los biomas, en el orden que luego usan los chunks.
+            if java_id == 0x07 {
+                biome_registry(body, state)?;
+            }
+            Ok(Vec::new())
+        }
+        Phase::Play => {
+            let packet = decode_clientbound_id(java_id, &mut Reader::new(body))
+                .map_err(|_| TranslateError::Malformed)?;
+            let Some(packet) = packet else {
+                return Ok(Vec::new());
+            };
+            match packet {
+                ClientboundPacket::PlayLogin { entity_id, .. } => {
+                    // `StartGame` sale al llegar la posición: `PlayLogin` trae el id y la
+                    // posición de `PlayerPosition` llega justo después.
+                    state.entity_id = i64::from(entity_id);
+                    Ok(Vec::new())
+                }
+                ClientboundPacket::PlayerPosition {
+                    x, y, z, yaw, pitch, ..
+                } => {
+                    state.position = (x, y, z);
+                    state.rotation = (yaw, pitch);
+                    state.position_known = true;
+                    if state.started {
+                        Ok(vec![play::move_player(
+                            state.entity_id,
+                            x,
+                            y,
+                            z,
+                            yaw,
+                            pitch,
+                            2, // teletransporte
+                        )])
+                    } else {
+                        Ok(state.release_spawn())
+                    }
+                }
+                ClientboundPacket::LevelChunkWithLight {
+                    x,
+                    z,
+                    biomes,
+                    block_states,
+                    ..
+                } => {
+                    let biome = state.biomes.bedrock_id(biomes[0]);
+                    let packet = play::level_chunk(x, z, &block_states, biome, state.map);
+                    if state.started {
+                        let mut out = vec![packet];
+                        state.announce_spawn(&mut out);
+                        Ok(out)
+                    } else {
+                        state.pending_chunks.push(packet);
+                        Ok(Vec::new())
+                    }
+                }
+                ClientboundPacket::BlockUpdate { position, state: block } => {
+                    let runtime = crate::domain::blocks::runtime_id(block, state.map);
+                    Ok(vec![play::update_block(
+                        (position.x, position.y, position.z),
+                        runtime,
+                    )])
+                }
+                ClientboundPacket::SetTime { total_ticks } => {
+                    state.time = total_ticks;
+                    Ok(vec![play::set_time(total_ticks)])
+                }
+                _ => Ok(Vec::new()),
+            }
+        }
+    }
+}
+
+/// Un paquete Bedrock (id de 10 bits + cuerpo) hacia uno o varios marcos Java sin comprimir.
+pub fn to_java(
+    packet: &GamePacket,
+    state: &mut PlayState,
+) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let payload = match packet.id {
+        play::ids::PLAYER_AUTH_INPUT => player_auth_input(&packet.body, state),
+        play::ids::PLAYER_ACTION => player_action(&packet.body, state),
+        play::ids::INVENTORY_TRANSACTION => inventory_transaction(&packet.body, state),
+        play::ids::TEXT => text(&packet.body),
+        play::ids::COMMAND_REQUEST => command_request(&packet.body),
+        play::ids::REQUEST_CHUNK_RADIUS => request_chunk_radius(&packet.body, state),
+        play::ids::RESOURCE_PACK_CLIENT_RESPONSE => {
+            resource_pack_response(&packet.body, state)?;
+            Ok(Vec::new())
+        }
+        play::ids::CLIENT_CACHE_STATUS | play::ids::LOADING_SCREEN => Ok(Vec::new()),
+        play::ids::PACKET_VIOLATION_WARNING => {
+            state.notes.push(packet_violation(&packet.body));
+            Ok(Vec::new())
+        }
+        _ => return Err(TranslateError::Unsupported { id: packet.id }),
+    }?;
+    Ok(payload.into_iter().map(|payload| frame::encode(&payload)).collect())
+}
+
+/// `PlayerAuthInput` -> `MovePlayer` con posición, rotación y `on_ground`.
+fn player_auth_input(body: &[u8], _state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
+    if body.len() < 20 {
+        return Err(TranslateError::Malformed);
+    }
+    // En Bedrock la rotación es `Vec2 { x: pitch, y: yaw }`.
+    let pitch = f32_le(body, 0)?;
+    let yaw = f32_le(body, 4)?;
+    let x = f64::from(f32_le(body, 8)?);
+    let y = f64::from(f32_le(body, 12)?);
+    let z = f64::from(f32_le(body, 16)?);
+    Ok(vec![move_player_frame(x, y, z, yaw, pitch, true)])
+}
+
+/// `PlayerAction` -> `PlayerAction`: romper empieza, cancela o para.
+fn player_action(body: &[u8], state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let mut reader = Reader::new(body);
+    let _runtime = read_var_u64(&mut reader)?;
+    let action = read_zigzag(&mut reader)?;
+    let x = read_zigzag(&mut reader)?;
+    let y = read_zigzag(&mut reader)?;
+    let z = read_zigzag(&mut reader)?;
+    let _result = (read_zigzag(&mut reader)?, read_zigzag(&mut reader)?, read_zigzag(&mut reader)?);
+    let _face = read_zigzag(&mut reader)?;
+    // Bedrock `PlayerActionType` (con signo): 1 empezar, 2 cancelar, 3 parar, 14 romper en
+    // creativo. Java 26.3: 0 empezar, 2 cancelar, 3 parar. Los de progreso (19, 27, 28) no
+    // hacen falta: la sesión mide el tiempo desde el 0 y rompe al parar.
+    let java_action = match action {
+        1 | 14 => 0,
+        2 => 2,
+        3 => 3,
+        19 | 27 | 28 => return Ok(Vec::new()),
+        _ => {
+            return Err(TranslateError::Unsupported {
+                id: play::ids::PLAYER_ACTION,
+            })
+        }
+    };
+    state.sequence = state.sequence.wrapping_add(1);
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x29); // ServerboundPlayerActionPacket
+    put_var_u32(&mut payload, java_action);
+    payload.extend_from_slice(&position::pack(BlockCoord::new(x, y, z)).to_be_bytes());
+    payload.push(0); // dirección abajo
+    put_var_u32(&mut payload, state.sequence as u32);
+    Ok(vec![payload])
+}
+
+/// `InventoryTransaction` de colocar un bloque -> `UseItemOn` con posición, cara y `hit_y`.
+///
+/// El orden de campos sale del esquema público (valentine_gen de `work/axolotl-upstream`,
+/// protocolo 1.26.51, misma tanda de paquetes): `legacy_request_id`, la lista opcional de
+/// slots, el discriminante y, para `ItemUseInventoryTransaction`, las acciones, el tipo de
+/// acción, la posición de bloque, la cara, la ranura, la mano, el objeto, las posiciones y
+/// el bloque destino. Solo se traduce el clic sobre bloque (`action_type` 0): el resto
+/// (soltar, usar sobre entidad) se cuenta como no soportado.
+fn inventory_transaction(
+    body: &[u8],
+    state: &mut PlayState,
+) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let unsupported = || TranslateError::Unsupported {
+        id: play::ids::INVENTORY_TRANSACTION,
+    };
+    let mut reader = Reader::new(body);
+    let _legacy_request_id = read_zigzag(&mut reader)?;
+    if reader.read_u8().map_err(|_| TranslateError::Malformed)? != 0 {
+        let count = read_var_u64(&mut reader)? as usize;
+        for _ in 0..count {
+            skip_legacy_set_slot(&mut reader)?;
+        }
+    }
+    // Discriminante: 2 = `ItemUseInventoryTransaction`.
+    if read_var_u64(&mut reader)? != 2 {
+        return Err(unsupported());
+    }
+    let actions = read_var_u64(&mut reader)? as usize;
+    for _ in 0..actions {
+        skip_inventory_action(&mut reader)?;
+    }
+    let action_type = read_var_u64(&mut reader)?;
+    let _trigger_type = read_var_u64(&mut reader)?;
+    let x = read_zigzag(&mut reader)?;
+    let y = read_zigzag(&mut reader)?;
+    let z = read_zigzag(&mut reader)?;
+    let face = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    let _slot = read_zigzag(&mut reader)?;
+    let _hand = read_var_u64(&mut reader)?;
+    skip_item(&mut reader)?;
+    let _from_position = read_vec3(&mut reader)?;
+    let click_position = read_vec3(&mut reader)?;
+    if action_type != 0 || face > 5 {
+        return Err(unsupported());
+    }
+    // `hit_y` de Java es la altura del clic dentro del bloque clicado (0..1).
+    let hit_y = (click_position.1 - y as f32).clamp(0.0, 1.0);
+    state.sequence = state.sequence.wrapping_add(1);
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x42); // ServerboundUseItemOnPacket
+    put_var_u32(&mut payload, 0); // mano principal
+    payload.extend_from_slice(&position::pack(BlockCoord::new(x, y, z)).to_be_bytes());
+    put_var_u32(&mut payload, u32::from(face));
+    payload.extend_from_slice(&0.5f32.to_be_bytes()); // click_x
+    payload.extend_from_slice(&hit_y.to_be_bytes());
+    payload.extend_from_slice(&0.5f32.to_be_bytes()); // click_z
+    payload.push(1); // dentro del bloque
+    payload.push(0); // sin borde del mundo
+    put_var_u32(&mut payload, state.sequence as u32);
+    Ok(vec![payload])
+}
+
+/// `InventorySource` (tipo, contenedor y banderas opcionales) + ranura + dos objetos.
+fn skip_inventory_action(reader: &mut Reader<'_>) -> Result<(), TranslateError> {
+    let _source_type = read_var_u64(reader)?;
+    if reader.read_u8().map_err(|_| TranslateError::Malformed)? != 0 {
+        reader.skip(1).map_err(|_| TranslateError::Malformed)?; // container id (i8)
+    }
+    if reader.read_u8().map_err(|_| TranslateError::Malformed)? != 0 {
+        read_var_u64(reader)?; // bit flags (enum)
+    }
+    let _slot = read_var_u64(reader)?;
+    skip_item(reader)?;
+    skip_item(reader)?;
+    Ok(())
+}
+
+/// `NetworkItemStackDescriptorSerializedData`: id, pila, daño, id de red opcional,
+/// bloque y los datos serializados (longitud VarInt y bytes).
+fn skip_item(reader: &mut Reader<'_>) -> Result<(), TranslateError> {
+    reader.skip(4).map_err(|_| TranslateError::Malformed)?; // id i16 + pila u16
+    read_var_u64(reader)?; // aux_value
+    if reader.read_u8().map_err(|_| TranslateError::Malformed)? != 0 {
+        read_var_u64(reader)?; // net_id (ZigZag32)
+    }
+    read_var_u64(reader)?; // block_runtime_id
+    let length = read_var_u64(reader)? as usize;
+    reader.skip(length).map_err(|_| TranslateError::Malformed)?;
+    Ok(())
+}
+
+/// `LegacySetSlot`: contenedor y la lista de ranuras como bloque de bytes con longitud.
+fn skip_legacy_set_slot(reader: &mut Reader<'_>) -> Result<(), TranslateError> {
+    let _container = read_var_u64(reader)?;
+    let length = read_var_u64(reader)? as usize;
+    reader.skip(length).map_err(|_| TranslateError::Malformed)?;
+    Ok(())
+}
+
+fn read_vec3(reader: &mut Reader<'_>) -> Result<(f32, f32, f32), TranslateError> {
+    Ok((
+        read_f32_le(reader)?,
+        read_f32_le(reader)?,
+        read_f32_le(reader)?,
+    ))
+}
+
+/// Un `f32` de Bedrock (little-endian); el `Reader` de Java es big-endian.
+fn read_f32_le(reader: &mut Reader<'_>) -> Result<f32, TranslateError> {
+    let bytes = reader.read_bytes(4).map_err(|_| TranslateError::Malformed)?;
+    Ok(f32::from_le_bytes(bytes.try_into().unwrap()))
+}
+
+/// `Text` de chat -> `Chat`.
+fn text(body: &[u8]) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let mut reader = Reader::new(body);
+    let _localize = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    // `TextData` es una unión: 0 solo mensaje, 1 autor y mensaje, 2 mensaje y parámetros.
+    let variant = read_var_u64(&mut reader)?;
+    let _message_type = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    let message = match variant {
+        0 => reader.read_string(65_536).map_err(|_| TranslateError::Malformed)?,
+        1 => {
+            reader.read_string(256).map_err(|_| TranslateError::Malformed)?;
+            reader.read_string(65_536).map_err(|_| TranslateError::Malformed)?
+        }
+        2 => reader.read_string(65_536).map_err(|_| TranslateError::Malformed)?,
+        _ => return Err(TranslateError::Unsupported { id: play::ids::TEXT }),
+    };
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x09); // ServerboundChatPacket
+    put_string(&mut payload, &message);
+    Ok(vec![payload])
+}
+
+/// `CommandRequest` -> `ChatCommand` sin la barra.
+fn command_request(body: &[u8]) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let mut reader = Reader::new(body);
+    let command = reader.read_string(1000).map_err(|_| TranslateError::Malformed)?;
+    let command = command.strip_prefix('/').unwrap_or(&command).to_owned();
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x07); // ServerboundChatCommandPacket
+    put_string(&mut payload, &command);
+    Ok(vec![payload])
+}
+
+/// `ResourcePackClientResponse`: 2 (o cancelar, no hay packs) manda la pila;
+/// 3, con la pila ya mandada, suelta `StartGame` si la posición ya llegó.
+fn resource_pack_response(body: &[u8], state: &mut PlayState) -> Result<(), TranslateError> {
+    let mut reader = Reader::new(body);
+    let status = read_var_u64(&mut reader)?;
+    match (state.pack_stage, status) {
+        (PackStage::AwaitingDownload, 0 | 2) => {
+            state.pack_stage = PackStage::AwaitingStack;
+            state.outbound.push(play::resource_pack_stack());
+        }
+        (PackStage::AwaitingStack, 3) => {
+            state.pack_stage = PackStage::Ready;
+            let spawn = state.release_spawn();
+            state.outbound.extend(spawn);
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// `RegistryData` de la configuración: solo el registro de biomas. Guarda su orden, que es
+/// el que usan los ids de bioma de los chunks.
+fn biome_registry(body: &[u8], state: &mut PlayState) -> Result<(), TranslateError> {
+    let mut reader = JavaReader::new(body);
+    let registry = reader.string().map_err(|_| TranslateError::Malformed)?;
+    if registry != BIOME_REGISTRY {
+        return Ok(());
+    }
+    let count = reader.length().map_err(|_| TranslateError::Malformed)?;
+    let mut names = Vec::with_capacity(count);
+    for _ in 0..count {
+        names.push(reader.string().map_err(|_| TranslateError::Malformed)?);
+        if reader.bool().map_err(|_| TranslateError::Malformed)? {
+            skip_network_nbt(&mut reader).map_err(|_| TranslateError::Malformed)?;
+        }
+    }
+    state.biomes = BiomeMap::from_registry(&names);
+    for name in state.biomes.unknown() {
+        state
+            .notes
+            .push(format!("traducción: bioma sin id de Bedrock: {name}"));
+    }
+    Ok(())
+}
+
+/// `PacketViolationWarning`: tipo, gravedad, id del paquete y el texto.
+fn packet_violation(body: &[u8]) -> String {
+    let mut reader = Reader::new(body);
+    let kind = read_zigzag(&mut reader).unwrap_or(-1);
+    let severity = read_zigzag(&mut reader).unwrap_or(-1);
+    let packet_id = read_zigzag(&mut reader).unwrap_or(-1);
+    let context = reader
+        .read_string(4096)
+        .unwrap_or_else(|_| "(sin texto)".to_owned());
+    format!(
+        "traducción: el cliente rechazó el paquete {packet_id} (tipo {kind}, gravedad {severity}): {context}"
+    )
+}
+
+/// `RequestChunkRadius` -> `ClientInformation` una sola vez, y el radio que el cliente pidió.
+fn request_chunk_radius(body: &[u8], state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let mut reader = Reader::new(body);
+    let radius = read_zigzag(&mut reader)?;
+    state
+        .outbound
+        .push(play::chunk_radius_updated(radius.clamp(2, 32)));
+    if state.client_info_sent {
+        return Ok(Vec::new());
+    }
+    state.client_info_sent = true;
+    let distance = radius.clamp(2, 32) as u8;
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x0e); // ServerboundClientInformationPacket (Play)
+    put_string(&mut payload, "en_us");
+    payload.push(distance);
+    Ok(vec![payload])
+}
+
+/// Los seis paquetes del login Java inventado, como cuerpos (id + datos) en orden. El
+/// puente los enmarca; los dos primeros van sin comprimir y el resto comprimidos.
+pub fn login_payloads(name: &str, view_distance: i32) -> Vec<Vec<u8>> {
+    let profile = OfflineProfiles.offline_profile(name);
+    let mut payloads = Vec::new();
+
+    // 1. Intention: protocolo 777, intención de jugar.
+    let mut intention = Vec::new();
+    put_var_u32(&mut intention, 0x00);
+    put_var_u32(&mut intention, mc_network::domain::game_version::PROTOCOL_VERSION as u32);
+    put_string(&mut intention, "Crate");
+    intention.extend_from_slice(&19132u16.to_be_bytes());
+    put_var_u32(&mut intention, 2); // login
+    payloads.push(intention);
+
+    // 2. LoginHello con el nombre y un UUID estable (el del modo offline de vanilla).
+    let mut hello = Vec::new();
+    put_var_u32(&mut hello, 0x00);
+    put_string(&mut hello, name);
+    hello.extend_from_slice(&profile.id.to_be_bytes());
+    payloads.push(hello);
+
+    // 3. LoginAcknowledged.
+    let mut acknowledged = Vec::new();
+    put_var_u32(&mut acknowledged, 0x03);
+    payloads.push(acknowledged);
+
+    // 4. ConfigSelectKnownPacks con el pack vanilla core que acepta la sesión.
+    let mut packs = Vec::new();
+    put_var_u32(&mut packs, 0x07);
+    put_var_u32(&mut packs, 1);
+    put_string(&mut packs, "minecraft");
+    put_string(&mut packs, "core");
+    put_string(&mut packs, GAME_VERSION_NAME);
+    payloads.push(packs);
+
+    // 5. ConfigFinish.
+    let mut finish = Vec::new();
+    put_var_u32(&mut finish, 0x03);
+    payloads.push(finish);
+
+    // 6. ClientInformation con la distancia de visión del cliente.
+    let mut info = Vec::new();
+    put_var_u32(&mut info, 0x0e);
+    put_string(&mut info, "en_us");
+    info.push(view_distance.clamp(2, 32) as u8);
+    payloads.push(info);
+
+    payloads
+}
+
+/// Cuerpo de `ServerboundMovePlayerPacket` con posición, rotación y `on_ground`.
+fn move_player_frame(x: f64, y: f64, z: f64, yaw: f32, pitch: f32, on_ground: bool) -> Vec<u8> {
+    let mut payload = Vec::new();
+    put_var_u32(&mut payload, 0x1f); // posición + rotación
+    payload.extend_from_slice(&x.to_be_bytes());
+    payload.extend_from_slice(&y.to_be_bytes());
+    payload.extend_from_slice(&z.to_be_bytes());
+    payload.extend_from_slice(&yaw.to_be_bytes());
+    payload.extend_from_slice(&pitch.to_be_bytes());
+    payload.push(u8::from(on_ground));
+    payload
+}
+
+fn f32_le(body: &[u8], offset: usize) -> Result<f32, TranslateError> {
+    let bytes = body.get(offset..offset + 4).ok_or(TranslateError::Malformed)?;
+    Ok(f32::from_le_bytes(bytes.try_into().unwrap()))
+}
+
+fn read_var_u64(reader: &mut Reader<'_>) -> Result<u64, TranslateError> {
+    let mut value = 0u64;
+    for shift in 0..10 {
+        let byte = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+        value |= u64::from(byte & 0x7f) << (shift * 7);
+        if byte & 0x80 == 0 {
+            return Ok(value);
+        }
+    }
+    Err(TranslateError::Malformed)
+}
+
+/// VarInt con signo (zigzag).
+fn read_zigzag(reader: &mut Reader<'_>) -> Result<i32, TranslateError> {
+    let value = read_var_u64(reader)? as u32;
+    Ok(((value >> 1) as i32) ^ -((value & 1) as i32))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mc_protocol_java::application::wire::{write_string, write_varint};
+    use mc_network::application::codec::packet::{decode_serverbound, Decoded};
+    use mc_network::domain::{ProtocolState, ServerboundPacket};
+
+    fn state() -> PlayState {
+        let mut state = PlayState::new(PlayConfig {
+            seed: 1,
+            level_name: "Crate".to_owned(),
+            difficulty: 1,
+            view_distance: 8,
+        });
+        state.phase = Phase::Play;
+        state
+    }
+
+    fn game_packet(id: u32, body: Vec<u8>) -> GamePacket {
+        GamePacket { id, body }
+    }
+
+    fn put_var(out: &mut Vec<u8>, value: i64) {
+        let mut value = value as u64;
+        loop {
+            if value & !0x7f == 0 {
+                out.push(value as u8);
+                return;
+            }
+            out.push((value as u8 & 0x7f) | 0x80);
+            value >>= 7;
+        }
+    }
+
+    fn put_zig(out: &mut Vec<u8>, value: i32) {
+        put_var(out, i64::from(((value << 1) ^ (value >> 31)) as u32));
+    }
+
+    fn put_string(out: &mut Vec<u8>, value: &str) {
+        put_var(out, value.len() as i64);
+        out.extend_from_slice(value.as_bytes());
+    }
+
+    #[test]
+    fn player_action_de_romper_es_player_action_java() {
+        let mut body = Vec::new();
+        put_var(&mut body, 0); // runtime id
+        put_zig(&mut body, 3); // StopDestroyBlock
+        put_zig(&mut body, 4);
+        put_zig(&mut body, 70);
+        put_zig(&mut body, -2);
+        put_zig(&mut body, 0);
+        put_zig(&mut body, 0);
+        put_zig(&mut body, 0); // result_pos
+        put_zig(&mut body, 0); // face
+
+        let mut state = state();
+        let frames = to_java(&game_packet(play::ids::PLAYER_ACTION, body), &mut state).unwrap();
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        match decoded {
+            Decoded::Packet(ServerboundPacket::PlayerAction {
+                action, position, ..
+            }) => {
+                assert_eq!(action, 3);
+                assert_eq!(position, BlockCoord::new(4, 70, -2));
+            }
+            other => panic!("se esperaba PlayerAction, llegó {other:?}"),
+        }
+    }
+
+    #[test]
+    fn el_registro_de_biomas_da_el_id_de_bedrock_de_cada_bioma() {
+        let mut body = Vec::new();
+        write_string(&mut body, BIOME_REGISTRY);
+        write_varint(&mut body, 2);
+        for name in ["minecraft:desert", "minecraft:plains"] {
+            write_string(&mut body, name);
+            body.push(0); // sin datos: los conoce el cliente
+        }
+        let mut state = state();
+        state.phase = Phase::Configuration;
+        to_bedrock(0x07, &body, &mut state).unwrap();
+        assert_eq!(state.biomes.bedrock_id(0), 2);
+        assert_eq!(state.biomes.bedrock_id(1), 1);
+        assert!(state.biomes.unknown().is_empty());
+    }
+
+    #[test]
+    fn la_pantalla_de_carga_del_cliente_no_se_cuenta_como_ignorada() {
+        let mut state = state();
+        let frames = to_java(&game_packet(play::ids::LOADING_SCREEN, vec![0, 0]), &mut state);
+        assert_eq!(frames, Ok(Vec::new()));
+    }
+
+    #[test]
+    fn text_de_chat_es_chat_java() {
+        let mut body = Vec::new();
+        body.push(0); // localize
+        put_var(&mut body, 0); // TextData::MessageOnly
+        body.push(1); // TextPacketType::Chat
+        put_string(&mut body, "hola");
+
+        let mut state = state();
+        let frames = to_java(&game_packet(play::ids::TEXT, body), &mut state).unwrap();
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        match decoded {
+            Decoded::Packet(ServerboundPacket::Chat { message }) => assert_eq!(message, "hola"),
+            other => panic!("se esperaba Chat, llegó {other:?}"),
+        }
+    }
+
+    #[test]
+    fn player_auth_input_es_movimiento_java_con_la_misma_posicion() {
+        let mut body = Vec::new();
+        body.extend_from_slice(&(-12.0f32).to_le_bytes()); // pitch (Vec2.x)
+        body.extend_from_slice(&90.0f32.to_le_bytes()); // yaw (Vec2.y)
+        body.extend_from_slice(&1.5f32.to_le_bytes());
+        body.extend_from_slice(&64.0f32.to_le_bytes());
+        body.extend_from_slice(&(-3.25f32).to_le_bytes());
+        body.resize(64, 0); // el resto del paquete no hace falta para el movimiento
+        let mut state = state();
+        let frames = to_java(
+            &game_packet(play::ids::PLAYER_AUTH_INPUT, body),
+            &mut state,
+        )
+        .unwrap();
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        match decoded {
+            Decoded::Packet(ServerboundPacket::MovePlayer {
+                position: Some((x, y, z)),
+                rotation: Some((yaw, pitch)),
+                ..
+            }) => {
+                assert_eq!((x, y, z), (1.5, 64.0, -3.25));
+                assert_eq!((yaw, pitch), (90.0, -12.0));
+            }
+            other => panic!("se esperaba MovePlayer, llegó {other:?}"),
+        }
+    }
+
+    #[test]
+    fn inventory_transaction_de_colocar_es_use_item_on() {
+        fn var(out: &mut Vec<u8>, value: i64) {
+            let mut value = value as u64;
+            loop {
+                if value & !0x7f == 0 {
+                    out.push(value as u8);
+                    return;
+                }
+                out.push((value as u8 & 0x7f) | 0x80);
+                value >>= 7;
+            }
+        }
+        fn zig(out: &mut Vec<u8>, value: i32) {
+            var(out, i64::from(((value << 1) ^ (value >> 31)) as u32));
+        }
+        fn f32le(out: &mut Vec<u8>, value: f32) {
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+
+        let mut body = Vec::new();
+        zig(&mut body, 0); // legacy_request_id
+        body.push(0); // sin legacy set item slots
+        var(&mut body, 2); // ItemUseInventoryTransaction
+        var(&mut body, 0); // sin acciones
+        var(&mut body, 0); // action_type: clic sobre bloque
+        var(&mut body, 0); // trigger_type
+        zig(&mut body, 4);
+        zig(&mut body, 70);
+        zig(&mut body, -2);
+        body.push(1); // cara: arriba
+        zig(&mut body, 0); // ranura
+        var(&mut body, 0); // mano principal
+        body.extend_from_slice(&[0, 0, 0, 0]); // id i16 + pila u16
+        var(&mut body, 0); // aux
+        body.push(0); // sin net id
+        var(&mut body, 0); // block runtime id
+        var(&mut body, 0); // sin datos de objeto
+        for _ in 0..3 {
+            f32le(&mut body, 0.0); // from_position
+        }
+        f32le(&mut body, 4.5);
+        f32le(&mut body, 70.9);
+        f32le(&mut body, -1.5); // click_position
+        var(&mut body, 0); // bloque destino
+        var(&mut body, 0); // predicción
+        var(&mut body, 0); // enfriamiento
+
+        let mut state = state();
+        let frames = to_java(
+            &game_packet(play::ids::INVENTORY_TRANSACTION, body),
+            &mut state,
+        )
+        .unwrap();
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        let decoded = decode_serverbound(ProtocolState::Play, &payload).unwrap();
+        match decoded {
+            Decoded::Packet(ServerboundPacket::UseItemOn {
+                position,
+                direction,
+                hit_y,
+                ..
+            }) => {
+                assert_eq!(position, BlockCoord::new(4, 70, -2));
+                assert_eq!(direction, 1);
+                assert!((hit_y - 0.9).abs() < 1e-3, "hit_y = {hit_y}");
+            }
+            other => panic!("se esperaba UseItemOn, llegó {other:?}"),
+        }
+    }
+
+    #[test]
+    fn bloquear_una_piedra_usa_el_runtime_id_de_la_tabla() {
+        use mc_network::application::codec::packet::encode_clientbound;
+        struct Enc;
+        impl mc_network::ports::JsonEncoder for Enc {
+            fn status(&self, _: &mc_network::domain::ServerStatus) -> String {
+                String::new()
+            }
+            fn text_component(&self, text: &str) -> String {
+                text.to_owned()
+            }
+        }
+        let stone = BlockMap::shared().stone_java();
+        let packet = ClientboundPacket::BlockUpdate {
+            position: BlockCoord::new(4, 70, -2),
+            state: stone,
+        };
+        let payload = encode_clientbound(&packet, &Enc).unwrap();
+        let id = payload[0] as i32;
+        let mut state = state();
+        let packets = to_bedrock(id, &payload[1..], &mut state).unwrap();
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].id, play::ids::UPDATE_BLOCK);
+        let expected = BlockMap::shared().runtime_id(stone);
+        let mut body = &packets[0].body[..];
+        // posición: 3 varints con signo, y luego el runtime id.
+        for _ in 0..3 {
+            let (_, used) = mc_network::application::codec::varint::read(body).unwrap().unwrap();
+            body = &body[used..];
+        }
+        let (runtime, _) = mc_network::application::codec::varint::read(body).unwrap().unwrap();
+        assert_eq!(runtime as u32, expected);
+    }
+
+    #[test]
+    fn la_oferta_de_packs_anuncia_la_version_0_0_0() {
+        let info = play::resource_packs_info();
+        // 4 banderas, 16 bytes de uuid, luego la cadena.
+        assert_eq!(&info.body[20..26], &[5, b'0', b'.', b'0', b'.', b'0']);
+    }
+
+    #[test]
+    fn start_game_espera_la_confirmacion_de_la_pila() {
+        use mc_network::application::codec::packet::encode_clientbound;
+        struct Enc;
+        impl mc_network::ports::JsonEncoder for Enc {
+            fn status(&self, _: &mc_network::domain::ServerStatus) -> String {
+                String::new()
+            }
+            fn text_component(&self, text: &str) -> String {
+                text.to_owned()
+            }
+        }
+
+        let mut state = PlayState::new(PlayConfig {
+            seed: 1,
+            level_name: "Crate".to_owned(),
+            difficulty: 1,
+            view_distance: 8,
+        });
+        state.phase = Phase::Configuration;
+        let offer = to_bedrock(0x03, &[], &mut state).unwrap();
+        assert_eq!(offer.len(), 1);
+        assert_eq!(offer[0].id, play::ids::RESOURCE_PACKS_INFO);
+
+        let position = ClientboundPacket::PlayerPosition {
+            teleport_id: 1,
+            x: 1.0,
+            y: 64.0,
+            z: 2.0,
+            yaw: 0.0,
+            pitch: 0.0,
+        };
+        let payload = encode_clientbound(&position, &Enc).unwrap();
+        let id = payload[0] as i32;
+        let early = to_bedrock(id, &payload[1..], &mut state).unwrap();
+        assert!(early.is_empty(), "StartGame no sale antes de la pila");
+        assert!(!state.started);
+
+        let mut finished = Vec::new();
+        put_var(&mut finished, 2);
+        put_string(&mut finished, "");
+        to_java(
+            &game_packet(play::ids::RESOURCE_PACK_CLIENT_RESPONSE, finished),
+            &mut state,
+        )
+        .unwrap();
+        assert_eq!(state.outbound.len(), 1);
+        assert_eq!(state.outbound[0].id, play::ids::RESOURCE_PACK_STACK);
+        state.outbound.clear();
+
+        let mut stack_done = Vec::new();
+        put_var(&mut stack_done, 3);
+        put_string(&mut stack_done, "");
+        to_java(
+            &game_packet(play::ids::RESOURCE_PACK_CLIENT_RESPONSE, stack_done),
+            &mut state,
+        )
+        .unwrap();
+        let ids: Vec<u32> = state.outbound.iter().map(|packet| packet.id).collect();
+        let jigsaw = ids
+            .iter()
+            .position(|id| *id == play::ids::JIGSAW_STRUCTURE_DATA)
+            .expect("jigsaw");
+        let start = ids
+            .iter()
+            .position(|id| *id == play::ids::START_GAME)
+            .expect("start game");
+        assert!(jigsaw < start);
+        assert_eq!(*ids.last().unwrap(), play::ids::CHUNK_RADIUS_UPDATED);
+        assert!(!state.spawn_announced);
+        assert!(state.started);
+    }
+
+    #[test]
+    fn el_aviso_de_violacion_nombra_el_paquete_y_no_se_cuenta_como_ignorado() {
+        let mut body = Vec::new();
+        put_zig(&mut body, 0);
+        put_zig(&mut body, 2);
+        put_zig(&mut body, 11);
+        put_string(&mut body, "StartGame");
+        let mut state = state();
+        let frames = to_java(
+            &game_packet(play::ids::PACKET_VIOLATION_WARNING, body),
+            &mut state,
+        )
+        .unwrap();
+        assert!(frames.is_empty());
+        assert!(state.ignored.is_empty());
+        assert!(state.notes[0].contains("paquete 11"));
+        assert!(state.notes[0].contains("StartGame"));
+    }
+}

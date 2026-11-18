@@ -6,10 +6,11 @@
 //! La capa de juego (lotes, compresión, ajustes de red y `Login` sin verificar firmas)
 //! es la misma en los dos transportes.
 //!
-//! Lo que falta para jugar, y que el cliente ve explicado al entrar: `StartGame`,
-//! paquetes de recursos, el mundo en subchunks con los estados de bloque de Bedrock,
-//! entidades, inventario y la traducción del movimiento y del chat al modelo de 26.3.
-//! Ver `docs/rondas/fases-8-10.md`.
+//! Lo que hay para jugar: tras el `Login`, `NetherNet` arranca una sesión Java 26.3 con un
+//! `BedrockBridge` delante (`adapters/bridge.rs`). El puente inventa el login Java, traduce
+//! `StartGame`, los chunks con los runtime ids de Bedrock, el movimiento, romper/colocar y el
+//! chat, y cuenta los paquetes que aún no traduce. Las oleadas 4-7 (inventario, entidades,
+//! vida, cofres y combate) van después. Ver `docs/rondas/traduccion-bedrock.md`.
 //!
 //! Fuentes del formato: la documentación de RakNet de wiki.vg ("Raknet Protocol"),
 //! la de Bedrock ("Bedrock Protocol") y el código abierto de Cloudburst Protocol y
@@ -19,6 +20,8 @@ pub mod adapters;
 pub mod application;
 pub mod domain;
 
-pub use adapters::nethernet::NetherNetGateway;
+pub use adapters::bridge::BedrockBridge;
+pub use adapters::nethernet::{BedrockSessionFactory, NetherNetGateway};
 pub use adapters::udp::BedrockGateway;
 pub use application::connection::GatewayConfig;
+pub use application::translate::PlayConfig;
