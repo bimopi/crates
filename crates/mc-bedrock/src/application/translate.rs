@@ -73,6 +73,7 @@ pub struct PlayState {
     pub time: i64,
     pub started: bool,
     spawn_announced: bool,
+    spawn_chunk_queued: bool,
     /// Ya llegó `PlayerPosition`: hay dónde aparecer.
     position_known: bool,
     pack_stage: PackStage,
@@ -83,7 +84,7 @@ pub struct PlayState {
     pub notes: Vec<String>,
     pub client_info_sent: bool,
     pub sequence: i32,
-    pub pending_chunks: Vec<GamePacket>,
+    pending_chunks: Vec<((i32, i32), GamePacket)>,
     /// Paquetes Bedrock fuera de la tabla: id -> veces, para contarlos al desconectar.
     pub ignored: BTreeMap<u32, u32>,
     pub map: &'static BlockMap,
@@ -103,6 +104,7 @@ impl PlayState {
             time: 0,
             started: false,
             spawn_announced: false,
+            spawn_chunk_queued: false,
             position_known: false,
             pack_stage: PackStage::Idle,
             outbound: Vec::new(),
@@ -129,7 +131,7 @@ impl PlayState {
         self.started = true;
         let (x, y, z) = self.position;
         let (yaw, pitch) = self.rotation;
-        let spawn = (x as i32, y as i32, z as i32);
+        let spawn = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
         let info = StartInfo {
             entity_id: self.entity_id,
             game_mode: 1,
@@ -146,6 +148,10 @@ impl PlayState {
             view_distance: self.config.view_distance,
         };
         let radius = self.config.view_distance.clamp(2, 32) as u32 * 16;
+        self.notes.push(format!(
+            "Bedrock: StartGame en {spawn:?}, radio {radius} bloques, {} chunks en cola",
+            self.pending_chunks.len()
+        ));
         let mut out = vec![
             play::jigsaw_structure_data(),
             play::voxel_shapes(),
@@ -153,16 +159,26 @@ impl PlayState {
             play::network_chunk_publisher_update(spawn, radius),
         ];
         out.push(play::chunk_radius_updated(self.config.view_distance));
-        if !self.pending_chunks.is_empty() {
-            out.append(&mut self.pending_chunks);
-            self.announce_spawn(&mut out);
+        let center = self.spawn_chunk();
+        let queued: Vec<_> = self.pending_chunks.iter().map(|(coord, _)| *coord).collect();
+        self.spawn_chunk_queued = queued.contains(&center);
+        if !self.spawn_chunk_queued {
+            self.notes.push(format!("Bedrock: esperando chunk {center:?}; en cola: {queued:?}"));
         }
+        out.extend(self.pending_chunks.drain(..).map(|(_, packet)| packet));
+        self.announce_spawn(&mut out);
         out
     }
 
+    fn spawn_chunk(&self) -> (i32, i32) {
+        let (x, _, z) = self.position;
+        ((x.floor() as i32).div_euclid(16), (z.floor() as i32).div_euclid(16))
+    }
+
     fn announce_spawn(&mut self, out: &mut Vec<GamePacket>) {
-        if !self.spawn_announced {
+        if self.spawn_chunk_queued && !self.spawn_announced {
             self.spawn_announced = true;
+            self.notes.push("Bedrock: chunk de aparición encolado; enviando PlayerSpawn".to_owned());
             out.push(play::player_spawn());
         }
     }
@@ -242,11 +258,12 @@ pub fn to_bedrock(
                     let biome = state.biomes.bedrock_id(biomes[0]);
                     let packet = play::level_chunk(x, z, &block_states, biome, state.map);
                     if state.started {
+                        state.spawn_chunk_queued |= (x, z) == state.spawn_chunk();
                         let mut out = vec![packet];
                         state.announce_spawn(&mut out);
                         Ok(out)
                     } else {
-                        state.pending_chunks.push(packet);
+                        state.pending_chunks.push(((x, z), packet));
                         Ok(Vec::new())
                     }
                 }
@@ -284,6 +301,10 @@ pub fn to_java(
             Ok(Vec::new())
         }
         play::ids::CLIENT_CACHE_STATUS | play::ids::LOADING_SCREEN => Ok(Vec::new()),
+        113 => {
+            state.notes.push("Bedrock: el cliente confirmó la inicialización local".to_owned());
+            Ok(Vec::new())
+        }
         play::ids::PACKET_VIOLATION_WARNING => {
             state.notes.push(packet_violation(&packet.body));
             Ok(Vec::new())
