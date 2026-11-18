@@ -113,3 +113,14 @@ preliminar 0,5 s, superficie ~6 s.
   ronda): cuando lleguen, su coste irá en las mismas etapas.
 - `Session::generators` y `return_generators` quedan como restos vacíos para no tocar
   `mod.rs`/`join.rs` (otros agentes trabajan ahí); se pueden borrar al integrar.
+
+## Después de integrar (rama `integracion/roadmap`)
+
+- `Session::generators` y `return_generators` se borraron. El grupo es uno por datos,
+  semilla y **dimensión** (`pool_for(root, seed, dimension)`), con `DimensionGen` por hilo.
+- Los acuíferos de las fases 4 y 5 se evalúan con el programa compilado (no con el
+  intérprete) y reutilizan la densidad por bloque del relleno: 1 hilo sigue en ~15 ms/chunk.
+- Hash nuevo de referencia (cambia a propósito por los acuíferos): total
+  `7c41f7edf83eae47`, spawn `5531b7d1730e9517`, lejos `44312b6a70efa10d`. Igual con 1, 3 y
+  16 hilos. `join_bench` imprime también el hash de lo decorado (`db8eac2c37baf361`).
+
