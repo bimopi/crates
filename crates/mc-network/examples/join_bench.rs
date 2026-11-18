@@ -51,6 +51,19 @@ fn main() {
     }
     println!("insertar terreno: {:?}", started.elapsed());
 
+    // Decoración (árboles, menas...): cada chunk con sus ocho vecinos generados.
+    let started = Instant::now();
+    let decorator = mc_network::domain::world_state::decorator_for(
+        &root,
+        WORLD_SEED,
+        mc_network::domain::dimensions::Dimension::Overworld,
+    )
+    .unwrap();
+    println!("cargar decoración: {:?}", started.elapsed());
+    let started = Instant::now();
+    let decorated = world.decorate_chunks(&decorator, &chunks);
+    println!("decorar {decorated} chunks: {:?}", started.elapsed());
+
     let started = Instant::now();
     world.prefill_light(&chunks);
     let payloads = world.chunk_payloads(&chunks);
