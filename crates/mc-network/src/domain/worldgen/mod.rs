@@ -16,6 +16,7 @@
 //! noise.rs      ruido suave que sustituye a los ruidos "legacy" de vanilla
 //! ```
 
+pub mod aquifer;
 pub mod blocks;
 pub mod decorator;
 pub mod features;

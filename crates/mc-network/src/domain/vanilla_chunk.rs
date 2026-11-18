@@ -5,9 +5,9 @@
 //! `ClimateSampler`) y las reglas de superficie (`SurfaceRules` + `SurfaceSystem`). El
 //! resultado es la lista de estados de bloque de un chunk de 16×384×16 y sus 16 biomas.
 //!
-//! Lo que **no** está portado y se deja como aproximación explícita (ver los `TODO`):
-//! los acuíferos (`Aquifer`) de vanilla. Por eso el agua se rellena de forma tosca bajo
-//! el nivel del mar, y el bloque sólido es siempre piedra (sin la capa de pizarra).
+//! Los acuíferos (`Aquifer`) están en `worldgen::aquifer`; la pizarra profunda y la roca
+//! madre salen de las reglas de superficie. La decoración (menas, árboles...) va aparte,
+//! en `worldgen::decorator`, cuando el chunk tiene sus vecinos.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -64,6 +64,8 @@ pub struct VanillaChunkGen {
     surface: SurfaceSystem,
     rule: Rule,
     preliminary_surface: Arc<Density>,
+    /// Acuíferos de vanilla (`worldgen::aquifer`). Sin ellos, relleno tosco bajo el mar.
+    aquifer: Option<Arc<super::worldgen::aquifer::AquiferSampler>>,
 }
 
 /// Datos del data pack ya leídos, por carpeta y semilla. El primer generador los
@@ -118,6 +120,10 @@ impl VanillaChunkGen {
         // El mismo marco que el overworld de vanilla: de -64 a 319, mar en 63.
         let surface = SurfaceSystem::new(worldgen.clone(), &blocks, MIN_Y, MAX_Y, SEA_LEVEL)?;
         let preliminary_surface = worldgen.resolved(PRELIMINARY_SURFACE_LEVEL)?;
+        let aquifer = super::worldgen::aquifer::AquiferSampler::load(&worldgen, data_root, OVERWORLD_SETTINGS)
+            .ok()
+            .flatten()
+            .map(Arc::new);
         Ok(Self {
             worldgen,
             router,
@@ -126,6 +132,7 @@ impl VanillaChunkGen {
             surface,
             rule,
             preliminary_surface,
+            aquifer,
         })
     }
 
@@ -164,12 +171,15 @@ impl VanillaChunkGen {
             }
         }
 
-        // 2. Agua bajo el nivel del mar. Aproximación tosca: llena todo hueco bajo el mar,
-        // cuevas incluidas.
-        // TODO: los acuíferos (`Aquifer`) de vanilla no están portados. En vanilla cada
-        // celda de aire decide por su cuenta si es aire de cueva o un acuífero, y solo
-        // entonces se inunda. Sin ese modelo esto llena cualquier hueco por debajo del
-        // mar (también las cuevas) y nunca crea acuíferos por encima del mar.
+        // 2. Fluidos: cada hueco decide con los acuíferos de vanilla si es aire de cueva,
+        // agua, lava o una barrera de piedra. Si el ajuste no los trae, se llena de agua
+        // todo hueco bajo el nivel del mar (la aproximación de antes).
+        if let Some(aquifer) = &self.aquifer {
+            let worldgen = &self.worldgen;
+            let final_density = &self.router.final_density;
+            let density = |x: i32, y: i32, z: i32| f64::from(worldgen.eval(final_density, x, y, z));
+            aquifer.fill_chunk(worldgen, chunk_x, chunk_z, MIN_Y, WORLD_HEIGHT as i32, &density, &mut states);
+        } else {
         for local_z in 0..16i32 {
             for local_x in 0..16i32 {
                 for local_y in 0..=(SEA_LEVEL - MIN_Y) as usize {
@@ -179,6 +189,7 @@ impl VanillaChunkGen {
                     }
                 }
             }
+        }
         }
 
         // Alturas del terreno (bloque no aire más alto, más uno) y nivel de superficie
@@ -640,7 +651,8 @@ mod tests {
         // Océano: agua hasta el nivel del mar y un fondo de grava o arena.
         let ocean = gen.generate(0, 0).expect("chunk de océano");
         assert_eq!(
-            ocean.block_states[index(8, SEA_LEVEL, 8)],
+            // Como vanilla (`FluidStatus.at`): el agua llega hasta `sea_level - 1`.
+            ocean.block_states[index(8, SEA_LEVEL - 1, 8)],
             BLOCK_STATE_WATER,
             "el océano no llega al nivel del mar"
         );
