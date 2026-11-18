@@ -137,18 +137,12 @@ fn encode_storage(cells: &[u32]) -> Vec<u8> {
     }
     let bits = needed_bits(palette.len());
     out.push((bits << 1) | 1);
-    let mut word = 0u32;
-    let mut bit = 0u32;
-    for &cell in cells {
-        word |= index_of[&cell] << bit;
-        bit += u32::from(bits);
-        if bit >= 32 {
-            out.extend_from_slice(&word.to_le_bytes());
-            word = 0;
-            bit = 0;
+    // Ningún índice cruza el límite de una palabra; los bits sobrantes quedan a cero.
+    for group in cells.chunks(32 / usize::from(bits)) {
+        let mut word = 0u32;
+        for (slot, cell) in group.iter().enumerate() {
+            word |= index_of[cell] << (slot * usize::from(bits));
         }
-    }
-    if bit > 0 {
         out.extend_from_slice(&word.to_le_bytes());
     }
     put_signed_varint(&mut out, palette.len() as i32);
@@ -161,10 +155,13 @@ fn encode_storage(cells: &[u32]) -> Vec<u8> {
 /// Bits por bloque con los que Bedrock empaqueta una paleta de este tamaño.
 fn needed_bits(entries: usize) -> u8 {
     match entries {
-        0..=1 => 1,
-        2..=4 => 2,
-        5..=16 => 4,
-        17..=256 => 8,
+        0..=2 => 1,
+        3..=4 => 2,
+        5..=8 => 3,
+        9..=16 => 4,
+        17..=32 => 5,
+        33..=64 => 6,
+        65..=256 => 8,
         _ => 16,
     }
 }
@@ -192,6 +189,16 @@ pub fn section_index(y: i32) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn las_paletas_de_ancho_irregular_no_cruzan_palabras() {
+        for (entries, bits) in [(8, 3), (32, 5), (64, 6)] {
+            let cells: Vec<u32> = (0..SECTION_CELLS as u32).map(|i| i % entries).collect();
+            let encoded = encode_storage(&cells);
+            assert_eq!(encoded[0], (bits << 1) | 1);
+            assert_eq!(decode_storage(&encoded), cells);
+        }
+    }
 
     #[test]
     fn una_seccion_de_aire_es_un_subchunk_de_un_solo_tipo() {
@@ -251,7 +258,7 @@ mod tests {
             at += used;
             palette.push(unzigzag(value));
         }
-        values.iter().map(|&index| palette[index as usize]).collect()
+        values.iter().take(SECTION_CELLS).map(|&index| palette[index as usize]).collect()
     }
 
     fn unzigzag(value: i32) -> u32 {
