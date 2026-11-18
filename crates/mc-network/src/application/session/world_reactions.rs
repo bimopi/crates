@@ -50,10 +50,6 @@ where
                 self.resend_block(target)?;
                 return Ok(true);
             };
-            if self.placement_blocked(target) {
-                self.resend_block(target)?;
-                return Ok(true);
-            }
             self.change_block(target, fire)?;
         }
         if charge && !self.creative {

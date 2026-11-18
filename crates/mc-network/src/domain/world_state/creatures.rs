@@ -395,6 +395,17 @@ impl WorldState {
     /// Los muertos vivientes arden al sol; el fuego quita uno por segundo.
     fn burn(&mut self, mob: &mut Mob, day: bool, events: &mut MobEvents) {
         let was_burning = mob.fire_ticks > 0;
+        let (width, height) = mob.size();
+        let half = width * 0.5;
+        let min = (mob.x - half, mob.y + 0.001, mob.z - half);
+        let max = (mob.x + half, mob.y + height - 0.001, mob.z + half);
+        let lava = self.box_hits(min, max, |cell| fluid::is_lava(self.block_state(cell)));
+        let touching_fire = self.box_hits(min, max, |cell| super::fire::is_fire(self.block_state(cell)));
+        if lava {
+            mob.fire_ticks = mob.fire_ticks.max(300);
+        } else if touching_fire {
+            mob.fire_ticks = mob.fire_ticks.max(160);
+        }
         if mob.kind.stats().burns_in_daylight && day && !mob.is_baby() && self.weather == weather::CLEAR {
             let head = BlockCoord::new(mob.x.floor() as i32, (mob.y + mob.size().1 - 0.2).floor() as i32, mob.z.floor() as i32);
             if self.sees_sky(head) && self.random_unit() * 30.0 < 1.2 {
@@ -402,15 +413,22 @@ impl WorldState {
             }
         }
         if mob.fire_ticks > 0 {
-            if mob.fire_ticks % 20 == 0 {
+            if lava || touching_fire || mob.fire_ticks % 20 == 0 {
+                let (amount, kind) = if lava {
+                    (4.0, DamageKind::Lava)
+                } else if touching_fire {
+                    (1.0, DamageKind::InFire)
+                } else {
+                    (1.0, DamageKind::OnFire)
+                };
                 let id = mob.entity_id;
                 let index = self.mobs.iter().position(|other| other.entity_id == id);
                 if let Some(index) = index {
                     self.mobs[index] = *mob;
-                    if let Some(hurt) = self.hurt_mob(id, MobHit::new(1.0, DamageKind::OnFire)) {
+                     if let Some(hurt) = self.hurt_mob(id, MobHit::new(amount, kind)) {
                         *mob = hurt.mob;
                         if hurt.full {
-                            events.hurt.push((id, DamageKind::OnFire));
+                             events.hurt.push((id, kind));
                         }
                     }
                 }

@@ -16,6 +16,9 @@ where
         position: BlockCoord,
         offset: (i32, i32, i32),
     ) -> Result<(), SessionError> {
+        if kind.is_monster() && self.difficulty() == 0 {
+            return self.message_local("Los monstruos no aparecen en Pacífico. Usa /difficulty normal para habilitarlos.");
+        }
         // Como vanilla, el huevo aparece aunque el cuerpo del jugador ocupe la casilla
         // (al pulsar el suelo bajo sus pies): solo hace falta que sea aire.
         let target = position.offset(offset);
