@@ -137,6 +137,10 @@ mod decoration_tests {
         assert!(grass > 0, "no hay pasto");
         assert!(logs > 0, "el bosque no tiene troncos");
         assert!(ores > 0, "no hay menas");
+        let deepslate = count(&world, (0, 0), &["minecraft:deepslate"], &blocks);
+        let bedrock = count(&world, (0, 0), &["minecraft:bedrock"], &blocks);
+        assert!(deepslate > 1000, "sin pizarra profunda bajo y = 0");
+        assert!(bedrock >= 256, "sin roca madre");
         assert!(world.is_decorated((0, 0)));
     }
 
