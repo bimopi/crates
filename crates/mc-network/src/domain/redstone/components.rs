@@ -558,8 +558,7 @@ mod tests {
 
     #[test]
     fn a_lamp_lights_at_once_and_turns_off_four_ticks_later() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let lamp = at(0, 1, 0);
         level.named(lamp, "redstone_lamp");
         lever(&mut level, at(1, 1, 0), true);
@@ -574,8 +573,7 @@ mod tests {
 
     #[test]
     fn a_torch_on_a_powered_block_turns_off_and_burns_out_when_clocked() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let support = at(0, 1, 0);
         let torch = at(0, 2, 0);
         level.named(support, "stone");
@@ -626,8 +624,7 @@ mod tests {
 
     #[test]
     fn a_repeater_waits_its_delay_and_a_side_repeater_locks_it() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         // Entrada al oeste (x=-1), salida al este: `facing` apunta a la entrada.
         let diode = at(0, 1, 0);
         level.set(diode, repeater("west", 2));
@@ -674,8 +671,7 @@ mod tests {
     #[test]
     fn a_comparator_compares_and_subtracts() {
         for (mode, side_power, expected) in [("compare", 10, 15u8), ("compare", 15, 15), ("subtract", 6, 9)] {
-            let mut level = TestLevel::default();
-            level.floor = 1;
+            let mut level = TestLevel { floor: 1, ..TestLevel::default() };
             let diode = at(0, 1, 0);
             level.set(diode, comparator(mode));
             level.named(at(-1, 1, 0), "redstone_block");
@@ -692,8 +688,7 @@ mod tests {
             assert_eq!(signals.signal(diode, Facing::West), expected);
         }
         // Comparar con el lado más fuerte que la entrada: apagado.
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let diode = at(0, 1, 0);
         level.set(diode, comparator("compare"));
         dust_line(&mut level, at(-1, 1, 0), Facing::West, 5);
@@ -724,8 +719,7 @@ mod tests {
 
     #[test]
     fn a_pressure_plate_follows_what_stands_on_it() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let plate = at(0, 1, 0);
         level.named(plate, "stone_pressure_plate");
         let lamp = at(0, -1, 0);
@@ -743,8 +737,7 @@ mod tests {
         run(&mut level, 25);
         assert!(!powered(&level, plate));
 
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let weighted = at(0, 1, 0);
         level.named(weighted, "light_weighted_pressure_plate");
         level.entities.insert(weighted, (4, 0));
@@ -754,8 +747,7 @@ mod tests {
 
     #[test]
     fn iron_doors_and_trapdoors_open_with_power() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         let lower = at(0, 1, 0);
         let door = block_state::default_state("iron_door");
         let lower_state = block_state::with(door, "half", "lower");

@@ -5,6 +5,9 @@
 // listo para mandarse cuando él y sus ocho vecinos están decorados: así ningún árbol
 // del vecino aparece después de que el cliente lo haya recibido.
 
+/// Un centro a decorar con el terreno de sus 3×3 chunks, sacado de la caché.
+type DecorationJob = ((i32, i32), Vec<((i32, i32), ChunkTerrain)>);
+
 /// Hilos que como mucho decoran a la vez (uno por núcleo).
 fn decoration_threads() -> usize {
     std::thread::available_parallelism().map_or(1, |count| count.get())
@@ -39,7 +42,7 @@ impl WorldState {
                 continue;
             }
             // Cada trabajo se lleva el terreno de sus 3×3 chunks (disjuntos en la clase).
-            let mut jobs: Vec<((i32, i32), Vec<((i32, i32), ChunkTerrain)>)> = centers
+            let mut jobs: Vec<DecorationJob> = centers
                 .iter()
                 .map(|&center| {
                     let taken = (-1..=1)
@@ -49,7 +52,7 @@ impl WorldState {
                     (center, taken)
                 })
                 .collect();
-            let decorate = |(center, taken): &mut ((i32, i32), Vec<((i32, i32), ChunkTerrain)>)| {
+            let decorate = |(center, taken): &mut DecorationJob| {
                 let mut region = super::worldgen::Region::new(*center, decorator.min_y(), decorator.height());
                 for (chunk, terrain) in taken.iter_mut() {
                     region.attach(*chunk, &mut terrain.block_states, &terrain.biomes);

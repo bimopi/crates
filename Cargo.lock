@@ -104,7 +104,6 @@ dependencies = [
  "mc-protocol-java",
  "mc-registry",
  "mc-shared",
- "mc-world",
  "serde_json",
 ]
 

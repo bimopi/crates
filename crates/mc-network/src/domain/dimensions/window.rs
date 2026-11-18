@@ -57,7 +57,7 @@ mod tests {
     fn el_nether_ve_de_cero_a_doscientos_cincuenta_y_cinco() {
         assert_eq!(sections(Dimension::Overworld), (0, 24));
         assert_eq!(sections(Dimension::Nether), (4, 16));
-        let states: Vec<i32> = (0..24 * 4096).map(|index| (index / 4096) as i32).collect();
+        let states: Vec<i32> = (0..24 * 4096).map(|index| index / 4096).collect();
         let clipped = clip_states(Dimension::Nether, states.clone());
         assert_eq!(clipped.len(), 16 * 4096);
         // La primera sección del cliente es la de y = 0 (la quinta guardada).

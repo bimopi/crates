@@ -618,8 +618,7 @@ mod tests {
             .count();
         assert!(converted >= 3, "se extendió a {converted}");
         // Sin luz no se extiende.
-        let mut dark = TestLevel::default();
-        dark.sky = 0;
+        let mut dark = TestLevel { sky: 0, ..TestLevel::default() };
         dark.named(grass, "grass_block");
         dark.named(at(1, 5, 0), "dirt");
         tick_times(&mut dark, grass, 200);
@@ -642,8 +641,7 @@ mod tests {
         level.named(wheat, "wheat");
         tick_times(&mut level, wheat, 400);
         assert_eq!(block_state::get_int(level.state(wheat), "age"), Some(7));
-        let mut dark = TestLevel::default();
-        dark.sky = 5;
+        let mut dark = TestLevel { sky: 5, ..TestLevel::default() };
         dark.put(at(0, 4, 0), wet);
         dark.named(wheat, "wheat");
         tick_times(&mut dark, wheat, 400);
@@ -652,8 +650,7 @@ mod tests {
 
     #[test]
     fn a_ripe_stem_places_its_fruit_and_reverts_when_it_is_taken() {
-        let mut level = TestLevel::default();
-        level.floor = 5;
+        let mut level = TestLevel { floor: 5, ..TestLevel::default() };
         let stem = at(0, 5, 0);
         level.put(at(0, 4, 0), block_state::default_state("farmland"));
         level.put(stem, block_state::with_int(block_state::default_state("pumpkin_stem"), "age", 7));
@@ -803,8 +800,7 @@ mod tests {
 
     #[test]
     fn saplings_grow_into_a_tree() {
-        let mut level = TestLevel::default();
-        level.floor = 5;
+        let mut level = TestLevel { floor: 5, ..TestLevel::default() };
         let sapling = at(0, 5, 0);
         level.named(at(0, 4, 0), "dirt");
         level.named(sapling, "oak_sapling");

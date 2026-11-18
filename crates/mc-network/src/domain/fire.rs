@@ -291,8 +291,7 @@ mod tests {
 
     #[test]
     fn fire_needs_a_floor_or_something_that_burns() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let level = TestLevel { floor: 1, ..TestLevel::default() };
         let state_at = |cell: BlockCoord| level.state(cell);
         assert!(placement(&state_at, at(0, 1, 0)).is_some(), "sobre piedra");
         assert!(placement(&state_at, at(0, 5, 0)).is_none(), "en el aire");
@@ -311,8 +310,7 @@ mod tests {
 
     #[test]
     fn fire_spreads_through_planks_and_burns_them_away() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
+        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
         for x in -3..=3 {
             for z in -3..=3 {
                 level.named(at(x, 1, z), "oak_planks");
@@ -340,9 +338,7 @@ mod tests {
 
     #[test]
     fn rain_puts_out_fire_and_stone_does_not_burn() {
-        let mut level = TestLevel::default();
-        level.floor = 1;
-        level.raining = true;
+        let mut level = TestLevel { floor: 1, raining: true, ..TestLevel::default() };
         let start = at(0, 1, 0);
         let state_at = |cell: BlockCoord| level.state(cell);
         let fire = placement(&state_at, start).unwrap();
