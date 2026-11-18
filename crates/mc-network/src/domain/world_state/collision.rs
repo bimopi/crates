@@ -11,6 +11,9 @@ impl WorldState {
                     return false;
                 }
                 let state = self.block_state(cell);
+                if super::foliage::passes_through(state) {
+                    return false;
+                }
                 let shapes = COLLISION_INDICES.get(state as usize)
                     .map_or(COLLISION_SHAPES[1], |&i| COLLISION_SHAPES[usize::from(i)]);
                 let (x, y, z) = (f64::from(cell.x), f64::from(cell.y), f64::from(cell.z));

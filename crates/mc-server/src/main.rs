@@ -14,6 +14,7 @@ use mc_network::adapters::data_pack::{game_data_dir_for, load_catalog};
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
+use mc_network::adapters::level_dat::{self, LevelInfo};
 use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
 use mc_network::adapters::static_status::StaticStatus;
@@ -126,17 +127,22 @@ fn save_world(
     dimensions: &Dimensions<LocalChat>,
     world_path: &Path,
     rules_path: &Path,
+    level: &LevelInfo,
     only_if_dirty: bool,
 ) -> bool {
     let mut ok = true;
+    let mut overworld_clock = None;
     for (dimension, world, _) in dimensions.each() {
-        let (text, chunks, store, rules) = {
+        let (text, chunks, store, rules, clock) = {
             let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
             let dirty = guard.take_dirty();
             let text = (!only_if_dirty || dirty).then(|| world_file::render(&guard));
             let rules = (dimension == Dimension::Overworld && text.is_some()).then(|| guard.game_rules().clone());
-            (text, guard.take_unsaved_chunks(), guard.chunk_store(), rules)
+            let clock = (dimension == Dimension::Overworld && (!only_if_dirty || dirty))
+                .then(|| (guard.time(), guard.difficulty()));
+            (text, guard.take_unsaved_chunks(), guard.chunk_store(), rules, clock)
         };
+        overworld_clock = overworld_clock.or(clock);
         if let Some(store) = store {
             let mut failed = Vec::new();
             for (chunk, data) in &chunks {
@@ -166,6 +172,21 @@ fn save_world(
                 server_log::error(&format!("no se pudieron guardar las reglas de juego: {error}"));
                 ok = false;
             }
+        }
+    }
+    if let Some((time, difficulty)) = overworld_clock {
+        let info = LevelInfo {
+            time,
+            difficulty,
+            ..level.clone()
+        };
+        let root = match world_path.parent() {
+            Some(parent) if !parent.as_os_str().is_empty() => parent,
+            _ => Path::new("."),
+        };
+        if let Err(error) = level_dat::save(root, &info) {
+            server_log::error(&format!("no se pudo guardar level.dat: {error}"));
+            ok = false;
         }
     }
     ok
@@ -230,11 +251,9 @@ fn main() -> std::io::Result<()> {
     {
         return Err(std::io::Error::other("MC_WORLD_FILE apunta al diseño antiguo; desactívalo para migrar el guardado predeterminado").into());
     }
-    if world_root.join("level.dat").try_exists()? {
-        return Err(std::io::Error::other("El mundo contiene level.dat de vanilla; la importación NBT todavía no está soportada").into());
-    }
     world_layout::prepare(&world_root, explicit_world.is_none().then_some(Path::new(".")))?;
     let _world_lock = world_layout::lock(&world_root)?;
+    level_dat::ensure_world_gen_settings(&world_root, i64::from(seed))?;
     let world_path = explicit_world.unwrap_or_else(|| world_root.join("world-overrides.txt"));
     let rules_path = std::env::var_os("MC_GAMERULES_FILE").map_or_else(
         || world_root.join("data/minecraft/game_rules.dat"), PathBuf::from,
@@ -302,6 +321,11 @@ fn main() -> std::io::Result<()> {
     };
     // Un mundo y un difusor por dimensión: overworld, Nether y End.
     let mut loaded = dimension_worlds::load_all_with_regions(&world_path)?;
+    // `level.dat` manda sobre la hora: lo guarda también el servidor oficial al cerrar.
+    if let Some(info) = level_dat::load(&world_root)? {
+        let (difficulty, weather) = (loaded[0].difficulty(), loaded[0].weather());
+        loaded[0].restore_settings(info.time, difficulty, weather);
+    }
     let stored_rules = if rules_path.extension().is_some_and(|ext| ext == "dat") {
         match mc_network::adapters::game_rules_file::load(&rules_path) {
             Ok(rules) => Some(rules),
@@ -343,14 +367,29 @@ fn main() -> std::io::Result<()> {
         simulation_distance: properties.simulation_distance,
         ..WorldRules::default()
     };
+    let level_base: &'static LevelInfo = Box::leak(Box::new(LevelInfo {
+        level_name: properties.level_name.clone(),
+        game_type: match properties.gamemode.as_str() {
+            "creative" => 1,
+            "adventure" => 2,
+            "spectator" => 3,
+            _ => 0,
+        },
+        difficulty: 0,
+        time: 0,
+        spawn: (0, mc_network::domain::terrain::spawn_height(), 0),
+    }));
     let players: &'static InMemoryPlayers = Box::leak(Box::new(InMemoryPlayers::default()));
-    let positions_path = if let Some(path) = std::env::var_os("MC_PLAYERS_FILE") {
-        PathBuf::from(path)
+    let (players_dir, legacy_players) = if let Some(path) = std::env::var_os("MC_PLAYERS_FILE") {
+        let path = PathBuf::from(path);
+        let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
+        (dir, Some(path))
     } else {
         world_layout::migrate_player_positions(&world_root, Path::new("players.txt"))?;
-        world_root.join("players/data/players.txt")
+        (world_root.join("players/data"), Some(world_root.join("players/data/players.txt")))
     };
-    let positions: &'static PlayerPositions = Box::leak(Box::new(PlayerPositions::new(positions_path)?));
+    let positions: &'static PlayerPositions =
+        Box::leak(Box::new(PlayerPositions::new(players_dir, legacy_players)?));
     let mut hub = ServerHub::new(ServerConfig {
         motd: properties.motd.clone(),
         max_players: properties.max_players,
@@ -373,7 +412,7 @@ fn main() -> std::io::Result<()> {
         let world_path = world_path.clone();
         let rules_path = rules_path.clone();
         hub.set_saver(Box::new(move |_flush| {
-            let saved = save_world(dimensions, &world_path, &rules_path, false);
+            let saved = save_world(dimensions, &world_path, &rules_path, level_base, false);
             gameplay.save_block_entities();
             saved
         }));
@@ -607,7 +646,7 @@ fn main() -> std::io::Result<()> {
                 if hub.saving_disabled() && request == SAVE_NONE {
                     continue;
                 }
-                save_world(dimensions, world_path, rules_path, request == SAVE_NONE);
+                save_world(dimensions, world_path, rules_path, level_base, request == SAVE_NONE);
                 gameplay.save_block_entities();
             }
         });
@@ -762,7 +801,7 @@ fn main() -> std::io::Result<()> {
             server_log::error(&format!("no se pudieron guardar los chunks de {} al salir: {error}", dimension.key()));
         }
     }
-    save_world(dimensions, &world_path, &rules_path, false);
+    save_world(dimensions, &world_path, &rules_path, level_base, false);
     server_log::info("guardado; saliendo");
     Ok(())
 }

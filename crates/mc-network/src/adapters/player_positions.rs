@@ -4,6 +4,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
+use super::player_nbt;
 use crate::ports::player_store::{StoredPlayer, StoredPosition};
 use crate::ports::PlayerStore;
 use crate::domain::dimensions::respawn::RespawnPoint;
@@ -15,7 +16,7 @@ use crate::domain::BlockCoord;
 pub const FORMAT_HEADER: &str = "#v2";
 
 pub struct PlayerPositions {
-    path: PathBuf,
+    dir: PathBuf,
     players: Mutex<HashMap<String, StoredPlayer>>,
 }
 
@@ -120,7 +121,9 @@ fn parse_item(token: &str) -> Option<((usize, i32, i32), Option<String>)> {
     Some(((slot, item, count), components.filter(|text| !text.is_empty())))
 }
 
-/// Escribe un jugador como una línea de `players.txt`.
+/// Formato de `players.txt` que escribían las versiones anteriores. Solo lo usan las
+/// pruebas que comprueban que ese archivo sigue leyéndose.
+#[cfg(test)]
 fn format_line(name: &str, player: &StoredPlayer) -> String {
     let position = &player.position;
     let mut line = format!(
@@ -182,12 +185,17 @@ fn read_players(text: &str) -> HashMap<String, StoredPlayer> {
 }
 
 impl PlayerPositions {
-    pub fn new(path: PathBuf) -> io::Result<Self> {
-        let players = fs::read_to_string(&path)
+    /// Jugadores de `dir` (`<uuid>.dat`). El `players.txt` de una versión anterior, si se
+    /// indica, solo aporta a quien aún no tenga su `.dat`; no se modifica.
+    pub fn new(dir: PathBuf, legacy: Option<PathBuf>) -> io::Result<Self> {
+        let mut players = legacy
+            .as_ref()
+            .and_then(|path| fs::read_to_string(path).ok())
             .map(|text| read_players(&text))
             .unwrap_or_default();
+        players.extend(player_nbt::load_dir(&dir)?);
         Ok(Self {
-            path,
+            dir,
             players: Mutex::new(players),
         })
     }
@@ -204,14 +212,9 @@ impl PlayerStore for PlayerPositions {
 
     fn save(&self, name: &str, player: StoredPlayer) {
         let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
-        players.insert(name.to_owned(), player);
-        let mut text = format!("{FORMAT_HEADER}\n");
-        for (name, player) in players.iter() {
-            text.push_str(&format_line(name, player));
-            text.push('\n');
-        }
-        if let Err(error) = crate::adapters::atomic_file::write(&self.path, &text) {
-            eprintln!("no se pudieron guardar los jugadores: {error}");
+        players.insert(name.to_owned(), player.clone());
+        if let Err(error) = player_nbt::write_player(&self.dir, name, &player) {
+            eprintln!("no se pudo guardar el jugador {name}: {error}");
         }
     }
 }
