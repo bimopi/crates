@@ -66,11 +66,15 @@ where
         let Some((x, y, z)) = self.feet() else {
             return Ok(());
         };
-        let Some(damage) = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .body_in_fire(x, y, z)
+        let (wet, damage) = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            (world.body_in_water(x, y, z), world.body_in_fire(x, y, z))
+        };
+        if wet {
+            self.breath.fire_ticks = 0;
+            return Ok(());
+        }
+        let Some(damage) = damage
         else {
             return Ok(());
         };

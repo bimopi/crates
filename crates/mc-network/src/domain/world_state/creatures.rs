@@ -380,7 +380,6 @@ impl WorldState {
             body.velocity.1 = (body.velocity.1 + 0.1).min(0.1);
             body.velocity.0 *= 0.8;
             body.velocity.2 *= 0.8;
-            mob.fire_ticks = 0;
         }
         mob.x = body.x;
         mob.y = body.y;
@@ -399,6 +398,19 @@ impl WorldState {
         let half = width * 0.5;
         let min = (mob.x - half, mob.y + 0.001, mob.z - half);
         let max = (mob.x + half, mob.y + height - 0.001, mob.z + half);
+        if self.box_hits(min, max, |cell| {
+            fluid::is_water(self.block_state(cell))
+                || super::block_state::get(self.block_state(cell), "waterlogged") == Some("true")
+        }) {
+            mob.fire_ticks = 0;
+            if was_burning {
+                events.data.push(ClientboundPacket::Combat(packets::CombatPacket::EntityData {
+                    entity_id: mob.entity_id,
+                    values: vec![(mobs::DATA_SHARED_FLAGS, packets::DataValue::Byte(0))],
+                }));
+            }
+            return;
+        }
         let lava = self.box_hits(min, max, |cell| fluid::is_lava(self.block_state(cell)));
         let touching_fire = self.box_hits(min, max, |cell| super::fire::is_fire(self.block_state(cell)));
         if lava {
