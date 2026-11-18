@@ -97,7 +97,7 @@ where
     /// Genera los chunks alrededor de un bloque en el mundo actual.
     fn generate_around(&mut self, x: i32, z: i32, radius: i32) -> Result<(), SessionError> {
         let chunks = chunks_around(x.div_euclid(16), z.div_euclid(16), radius);
-        self.generate_chunks(&chunks)
+        self.prepare_full_chunks(&chunks)
     }
 
     /// Pone bloques en el mundo actual y los anuncia a los demás de la dimensión (este

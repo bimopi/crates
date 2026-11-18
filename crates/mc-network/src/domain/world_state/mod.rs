@@ -240,6 +240,7 @@ include!("creatures.rs");
 include!("storage.rs");
 include!("simulation.rs");
 include!("dimension.rs");
+include!("decoration.rs");
 
 #[cfg(test)]
 mod tests {

@@ -140,7 +140,7 @@ where
 
     /// Superficie del origen, ya generada. Es la `y` de aparición por defecto.
     fn spawn_surface(&mut self) -> Result<f64, SessionError> {
-        self.generate_chunks(&[(0, 0)])?;
+        self.prepare_full_chunks(&[(0, 0)])?;
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f64::from(world.column_at(0, 0).sky_top + 1))
     }
@@ -197,15 +197,8 @@ where
         let take = self.pending_chunks.len().min(CHUNK_BATCH);
         let batch: Vec<(i32, i32)> = self.pending_chunks.drain(..take).collect();
         self.send(&ClientboundPacket::ChunkBatchStart)?;
-        // La luz de cada chunk mira `LIGHT_PAD` bloques de sus ocho vecinos: se generan
-        // junto con el lote (los mismos generadores, en paralelo) para que salga exacta.
-        let with_ring: Vec<(i32, i32)> = batch
-            .iter()
-            .flat_map(|&(chunk_x, chunk_z)| {
-                (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz)))
-            })
-            .collect();
-        self.generate_chunks(&with_ring)?;
+        // Generados y decorados como vanilla antes de mandarlos (`prepare_full_chunks`).
+        self.prepare_full_chunks(&batch)?;
         let payloads = {
             let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
             world.prefill_light(&batch);

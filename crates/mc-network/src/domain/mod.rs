@@ -50,6 +50,7 @@ pub mod vanilla_random;
 pub mod vanilla_surface;
 pub mod uuid;
 pub mod weather;
+pub mod worldgen;
 pub mod world_rules;
 pub mod world_state;
 

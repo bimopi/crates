@@ -682,3 +682,4 @@ include!("creatures.rs");
 include!("survival.rs");
 include!("net.rs");
 include!("travel.rs");
+include!("decoration.rs");
