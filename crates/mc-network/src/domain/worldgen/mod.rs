@@ -20,6 +20,7 @@ pub mod aquifer;
 pub mod blocks;
 pub mod decorator;
 pub mod features;
+pub mod features_extra;
 pub mod library;
 pub mod model;
 pub mod noise;

@@ -48,6 +48,27 @@ pub enum Feature {
     FreezeTopLayer,
     MonsterRoom,
     Geode(Box<GeodeConfig>),
+    Vines,
+    NoOp,
+    NeighborSpread {
+        block: StateProvider,
+        accepted: BlockSet,
+        can_replace: BlockPredicate,
+        attempts: IntProvider,
+        xz_offset: IntProvider,
+        y_offset: IntProvider,
+    },
+    Pillar {
+        block: StateProvider,
+        can_replace: BlockPredicate,
+        chance: f32,
+        direction: Pos,
+        cap: Option<Arc<PlacedFeature>>,
+    },
+    HugeMushroom { red: bool, cap: StateProvider, stem: StateProvider, radius: i32, can_place_on: BlockPredicate },
+    Multiface(Box<super::features_extra::MultifaceConfig>),
+    HugeFungus(Box<super::features_extra::FungusConfig>),
+    EndSpikes,
     Unsupported(String),
 }
 
@@ -285,6 +306,20 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
         Feature::FreezeTopLayer => place_freeze_top_layer(ctx, origin),
         Feature::MonsterRoom => place_monster_room(ctx, origin),
         Feature::Geode(config) => place_geode(ctx, config, origin),
+        Feature::Vines => super::features_extra::place_vines(ctx, origin),
+        Feature::NoOp => false,
+        Feature::NeighborSpread { block, accepted, can_replace, attempts, xz_offset, y_offset } => {
+            super::features_extra::place_neighbor_spread(ctx, block, accepted, can_replace, attempts, xz_offset, y_offset, origin)
+        }
+        Feature::Pillar { block, can_replace, chance, direction, cap } => {
+            super::features_extra::place_pillar(ctx, block, can_replace, *chance, *direction, cap.as_ref(), origin)
+        }
+        Feature::HugeMushroom { red, cap, stem, radius, can_place_on } => {
+            super::features_extra::place_huge_mushroom(ctx, *red, cap, stem, *radius, can_place_on, origin)
+        }
+        Feature::Multiface(config) => super::features_extra::place_multiface(ctx, config, origin),
+        Feature::HugeFungus(config) => super::features_extra::place_huge_fungus(ctx, config, origin),
+        Feature::EndSpikes => super::features_extra::place_end_spikes(ctx, origin),
         Feature::Unsupported(_) => false,
     }
 }

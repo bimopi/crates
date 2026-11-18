@@ -360,6 +360,77 @@ impl Loader<'_> {
             "freeze_top_layer" => Some(Feature::FreezeTopLayer),
             "monster_room" => Some(Feature::MonsterRoom),
             "geode" => self.geode(value).map(|config| Feature::Geode(Box::new(config))),
+            "vines" => Some(Feature::Vines),
+            // La lista de pilares del data pack viene vacía: se calculan con la semilla.
+            "end_spike" => Some(Feature::EndSpikes),
+            "no_op" => Some(Feature::NoOp),
+            "random_neighbor_spread" => {
+                let ints = |key: &str| IntProvider::parse(value.get(key).unwrap_or(&serde_json::Value::Null));
+                self.provider(value.get("block").unwrap_or(&Value::Null)).map(|block| Feature::NeighborSpread {
+                    block,
+                    accepted: BlockSet::parse(value.get("accepted_neighbors").unwrap_or(&Value::Null), blocks),
+                    can_replace: predicate("can_replace"),
+                    attempts: ints("attempts"),
+                    xz_offset: ints("xz_offset"),
+                    y_offset: ints("y_offset"),
+                })
+            }
+            "single_block_pillar" => {
+                let block = self.provider(value.get("block").unwrap_or(&Value::Null));
+                let cap = value.get("cap_feature").map(|cap| self.placed_holder(cap));
+                block.map(|block| Feature::Pillar {
+                    block,
+                    can_replace: predicate("can_replace"),
+                    chance: value.get("chance_to_continue").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+                    direction: super::model::direction(value.get("direction").and_then(Value::as_str).unwrap_or("up")),
+                    cap,
+                })
+            }
+            "huge_red_mushroom" | "huge_brown_mushroom" => {
+                let cap = self.provider(value.get("cap_provider").unwrap_or(&Value::Null));
+                let stem = self.provider(value.get("stem_provider").unwrap_or(&Value::Null));
+                match (cap, stem) {
+                    (Some(cap), Some(stem)) => Some(Feature::HugeMushroom {
+                        red: kind == "huge_red_mushroom",
+                        cap,
+                        stem,
+                        radius: value.get("foliage_radius").and_then(Value::as_i64).unwrap_or(2) as i32,
+                        can_place_on: predicate("can_place_on"),
+                    }),
+                    _ => None,
+                }
+            }
+            "huge_fungus" => {
+                let state = |key: &str| value.get(key).and_then(|state| parse_state(state, blocks));
+                match (state("valid_base_block"), state("stem_state"), state("hat_state"), state("decor_state")) {
+                    (Some(base), Some(stem), Some(hat), Some(decor)) => Some(Feature::HugeFungus(Box::new(
+                        super::features_extra::FungusConfig {
+                            valid_base: blocks.block_of(base).unwrap_or(usize::MAX),
+                            stem,
+                            hat,
+                            decor,
+                            replaceable: predicate("replaceable_blocks"),
+                            planted: value.get("planted").and_then(Value::as_bool).unwrap_or(false),
+                        },
+                    ))),
+                    _ => None,
+                }
+            }
+            "multiface_growth" => value
+                .get("block")
+                .and_then(|state| parse_state(state, blocks))
+                .map(|block| {
+                    let flag = |key: &str, default: bool| value.get(key).and_then(Value::as_bool).unwrap_or(default);
+                    Feature::Multiface(Box::new(super::features_extra::MultifaceConfig {
+                        block,
+                        search_range: value.get("search_range").and_then(Value::as_i64).unwrap_or(10) as i32,
+                        floor: flag("can_place_on_floor", false),
+                        ceiling: flag("can_place_on_ceiling", false),
+                        wall: flag("can_place_on_wall", false),
+                        spreading_chance: value.get("chance_of_spreading").and_then(Value::as_f64).unwrap_or(0.5) as f32,
+                        can_be_placed_on: BlockSet::parse(value.get("can_be_placed_on").unwrap_or(&Value::Null), blocks),
+                    }))
+                }),
             _ => None,
         };
         feature.unwrap_or_else(|| {
