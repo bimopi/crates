@@ -1,4 +1,27 @@
+include!("../tables/collision_table.rs");
+
 impl WorldState {
+    fn collision_hits(&self, min: (f64, f64, f64), max: (f64, f64, f64)) -> bool {
+        // Algunas formas sobresalen de su celda, como las paredes y vallas.
+        self.box_hits(
+            (min.0 - 0.5, min.1 - 0.5, min.2 - 0.5),
+            (max.0 + 0.5, max.1 + 0.5, max.2 + 0.5),
+            |cell| {
+                if !is_in_world(cell.y) {
+                    return false;
+                }
+                let state = self.block_state(cell);
+                let shapes = COLLISION_INDICES.get(state as usize)
+                    .map_or(COLLISION_SHAPES[1], |&i| COLLISION_SHAPES[usize::from(i)]);
+                let (x, y, z) = (f64::from(cell.x), f64::from(cell.y), f64::from(cell.z));
+                shapes.iter().any(|b| {
+                    min.0 < x + b[3] && max.0 > x + b[0]
+                        && min.1 < y + b[4] && max.1 > y + b[1]
+                        && min.2 < z + b[5] && max.2 > z + b[2]
+                })
+            },
+        )
+    }
     /// Fracción de una caja de jugador visible desde el centro de la explosión,
     /// muestreada en una rejilla de 3×3×3 rayos.
     pub fn explosion_exposure(&self, origin: (f64, f64, f64), feet: (f64, f64, f64)) -> f64 {
@@ -45,7 +68,10 @@ impl WorldState {
     }
 
     pub fn blocks_body(&self, x: f64, y: f64, z: f64) -> bool {
-        self.body_hits(x, y, z, |position| self.blocks_movement(position))
+        self.collision_hits(
+            (x - PLAYER_HALF_WIDTH + BOX_INSET, y + BOX_INSET, z - PLAYER_HALF_WIDTH + BOX_INSET),
+            (x + PLAYER_HALF_WIDTH - BOX_INSET, y + PLAYER_HEIGHT - BOX_INSET, z + PLAYER_HALF_WIDTH - BOX_INSET),
+        )
     }
 
     /// La cabeza está dentro de un bloque de agua. Ahí empieza a bajar el aire.
@@ -99,10 +125,9 @@ impl WorldState {
     /// un salto, no. Las hojas y el pasto no cuentan: el cuerpo los atraviesa, y si
     /// contaran, una caída entre árboles se reiniciaría a media copa.
     pub fn supports_body(&self, x: f64, y: f64, z: f64) -> bool {
-        self.box_hits(
+        self.collision_hits(
             (x - PLAYER_HALF_WIDTH + BOX_INSET, y - 0.05, z - PLAYER_HALF_WIDTH + BOX_INSET),
             (x + PLAYER_HALF_WIDTH - BOX_INSET, y, z + PLAYER_HALF_WIDTH - BOX_INSET),
-            |position| self.blocks_movement(position),
         )
     }
 

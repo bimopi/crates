@@ -110,6 +110,8 @@ def parse_nbt(data):
             return [payload(et) for _ in range(n)]
         if tag == 10:
             return compound_body()
+        if tag == 11:
+            return [i32() for _ in range(i32())]
         raise ValueError(f"tag {tag} no soportado en {pos}")
 
     def _advance(n):

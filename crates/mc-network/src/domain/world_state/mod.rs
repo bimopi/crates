@@ -465,6 +465,22 @@ mod tests {
     }
 
     #[test]
+    fn player_collision_uses_the_shape_of_each_block_state() {
+        use crate::domain::block_state::{default_state, with};
+        let mut world = WorldState::flat();
+        let cell = BlockCoord::new(0, 64, 0);
+        for block in ["leaf_litter", "short_grass", "lever", "redstone_wire"] {
+            world.set_block_state(cell, default_state(block));
+            assert!(!world.blocks_body(0.5, 64.0, 0.5), "{block}");
+        }
+        let slab = with(default_state("stone_slab"), "type", "bottom");
+        assert!(world.set_block_state(cell, slab));
+        assert!(world.blocks_body(0.5, 64.25, 0.5));
+        assert!(!world.blocks_body(0.5, 64.5, 0.5));
+        assert!(world.supports_body(0.5, 64.5, 0.5));
+    }
+
+    #[test]
     fn a_wall_blocks_the_segment_even_if_both_ends_are_clear() {
         let mut world = WorldState::flat();
         assert!(world.set_block_state(BlockCoord::new(1, 64, 0), BLOCK_STATE_AIR + 1));
