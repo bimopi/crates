@@ -39,13 +39,27 @@ fn write_chunk_body(
     block_states: &[i32],
     light: &ChunkLight,
 ) -> Result<(), CodecError> {
-    varint::write(out, 0);
+    write_heightmaps(out, block_states);
     let sections = section_buffer(biomes, block_states)?;
     varint::write(out, sections.len() as i32);
     out.extend_from_slice(&sections);
     varint::write(out, 0);
     write_light(out, light);
     Ok(())
+}
+
+/// Los mapas de altura que van al cliente (`Heightmap.Types` con uso `CLIENT`), como
+/// `Map<Types, long[]>`: número de entradas y, por cada una, su id y el array de `long`.
+fn write_heightmaps(out: &mut Vec<u8>, block_states: &[i32]) {
+    let maps = crate::domain::heightmap::client_maps(block_states);
+    varint::write(out, maps.len() as i32);
+    for (id, data) in maps {
+        varint::write(out, id);
+        varint::write(out, data.len() as i32);
+        for word in data {
+            out.extend_from_slice(&word.to_be_bytes());
+        }
+    }
 }
 
 fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result<Vec<u8>, CodecError> {
@@ -59,7 +73,10 @@ fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result
         GLOBAL_BIOME_BITS,
     )?;
     let mut out = Vec::new();
-    for section in 0..SECTION_COUNT {
+    // Las secciones que trae el chunk: 24 en el overworld y 16 en el Nether y el End
+    // (ya recortadas a la altura de su `dimension_type`).
+    let section_count = (block_states.len() / SECTION_CELLS).min(SECTION_COUNT);
+    for section in 0..section_count {
         let cells = &block_states[section * SECTION_CELLS..(section + 1) * SECTION_CELLS];
         let non_air = cells
             .iter()

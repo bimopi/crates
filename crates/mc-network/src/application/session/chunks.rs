@@ -6,13 +6,6 @@ const CHUNK_BATCH: usize = 64;
 /// del jugador (o dos) encuentra el terreno nuevo hecho.
 const PREFETCH_RINGS: i32 = 2;
 
-/// Antes devolvía los generadores de la conexión a un grupo común. Ahora el grupo es
-/// del servidor (`worldgen_pool`) y la sesión no tiene generadores propios: se deja
-/// para no tocar la salida de la sesión.
-pub(crate) fn return_generators(_data_root: &std::path::Path, _seed: i64, generators: Vec<VanillaChunkGen>) {
-    drop(generators);
-}
-
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
 where
     T: Transport,
@@ -60,10 +53,15 @@ where
                 .collect()
         };
         missing.dedup();
+        // Lo que ya está guardado en las regiones se lee en vez de regenerarse.
+        if !missing.is_empty() {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            missing = world.restore_stored_terrain(&missing);
+        }
         if missing.is_empty() {
             return Ok(());
         }
-        let pool = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed).map_err(SessionError::Worldgen)?;
+        let pool = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed, self.dimension).map_err(SessionError::Worldgen)?;
         let generated = pool.generate(&missing).map_err(SessionError::Worldgen)?;
         let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         for ((chunk_x, chunk_z), chunk) in generated {
@@ -96,14 +94,14 @@ where
         if ring.is_empty() {
             return;
         }
-        if let Ok(pool) = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed) {
+        if let Ok(pool) = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed, self.dimension) {
             pool.prefetch(&ring);
         }
     }
 
     /// Superficie del origen, ya generada. Es la `y` de aparición por defecto.
     fn spawn_surface(&mut self) -> Result<f64, SessionError> {
-        self.generate_chunks(&[(0, 0)])?;
+        self.prepare_full_chunks(&[(0, 0)])?;
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f64::from(world.column_at(0, 0).sky_top + 1))
     }
@@ -160,15 +158,8 @@ where
         let take = self.pending_chunks.len().min(CHUNK_BATCH);
         let batch: Vec<(i32, i32)> = self.pending_chunks.drain(..take).collect();
         self.send(&ClientboundPacket::ChunkBatchStart)?;
-        // La luz de cada chunk mira `LIGHT_PAD` bloques de sus ocho vecinos: se generan
-        // junto con el lote (los mismos generadores, en paralelo) para que salga exacta.
-        let with_ring: Vec<(i32, i32)> = batch
-            .iter()
-            .flat_map(|&(chunk_x, chunk_z)| {
-                (-1..=1).flat_map(move |dx| (-1..=1).map(move |dz| (chunk_x + dx, chunk_z + dz)))
-            })
-            .collect();
-        self.generate_chunks(&with_ring)?;
+        // Generados y decorados como vanilla antes de mandarlos (`prepare_full_chunks`).
+        self.prepare_full_chunks(&batch)?;
         let payloads = {
             let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
             world.prefill_light(&batch);

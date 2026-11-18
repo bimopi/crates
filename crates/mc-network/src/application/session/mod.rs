@@ -13,7 +13,7 @@ use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
-    MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE,
+    MAX_VIEW_DISTANCE,
 };
 use crate::domain::mobs::{self, MobKind};
 use crate::domain::fluid;
@@ -25,7 +25,11 @@ use crate::domain::neighbor_updates;
 use crate::domain::redstone;
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
-use crate::domain::vanilla_chunk::VanillaChunkGen;
+use crate::domain::world_rules::WorldRules;
+use crate::application::dimensions::Dimensions;
+use crate::domain::dimensions::respawn::{self, RespawnPoint};
+use crate::domain::dimensions::{self, end_portal, nether_portal, Dimension};
+use crate::domain::{heightmap, item_ids};
 use crate::domain::{
     falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent, ClientboundPacket,
     ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
@@ -118,10 +122,19 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     /// Dónde está el data pack del juego y con qué semilla se genera el terreno.
     data_root: PathBuf,
     seed: i64,
-    /// Generadores de vanilla de esta conexión, uno por núcleo: así el reparto de
-    /// chunks no depende del candado del mundo y todos los núcleos trabajan. Se cargan
-    /// al primer chunk que hace falta; el mundo recuerda los chunks ya hechos.
-    generators: Vec<VanillaChunkGen>,
+    /// Las tres dimensiones, si el servidor las tiene. Sin ellas (pruebas), solo hay
+    /// el mundo de `world`.
+    dimensions: Option<&'a Dimensions<B>>,
+    /// La dimensión en la que está el jugador; `world` y `broadcaster` son los suyos.
+    dimension: Dimension,
+    /// Cama o ancla donde reaparece.
+    respawn_point: Option<RespawnPoint>,
+    /// Desde cuándo está dentro de un portal del Nether.
+    portal_entered: Option<Instant>,
+    /// Hasta cuándo no puede volver a cruzar.
+    portal_cooldown_until: Option<Instant>,
+    /// Ha salido del portal desde el último viaje (al llegar se aparece dentro de uno).
+    left_portal: bool,
     entity_id: i32,
     uuid: Uuid,
     joined: bool,
@@ -169,6 +182,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     using_item: Option<(Instant, i16)>,
     /// Compresión de paquetes activa: se activa al enviar set_compression en el login.
     compression: bool,
+    /// Borde, protección del spawn y distancia de simulación (de `server.properties`).
+    rules: WorldRules,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -210,7 +225,12 @@ where
             block_drops: None,
             data_root,
             seed,
-            generators: Vec::new(),
+            dimensions: None,
+            dimension: Dimension::Overworld,
+            respawn_point: None,
+            portal_entered: None,
+            portal_cooldown_until: None,
+            left_portal: true,
             entity_id: 0,
             uuid: Uuid::from_be_bytes([0; 16]),
             joined: false,
@@ -252,7 +272,14 @@ where
             breaking: None,
             using_item: None,
             compression: false,
+            rules: WorldRules::default(),
         }
+    }
+
+    /// Usa estas reglas del mundo (borde, protección del spawn, simulación).
+    pub fn with_world_rules(mut self, rules: WorldRules) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Usa estas tablas de botín al romper bloques en supervivencia.
@@ -280,6 +307,7 @@ where
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
+                    self.tick_portal()?;
                 }
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
@@ -300,6 +328,7 @@ where
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
+                    self.tick_portal()?;
                 }
             }
         }
@@ -529,13 +558,7 @@ where
             }
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
-                    self.dead = false;
-                    self.vitals = Vitals::FULL;
-                    self.breath = Breath::FRESH;
-                    self.fall_distance = 0.0;
-                    self.send_health()?;
-                    let y = self.spawn_surface()?;
-                    self.teleport(0.5, y, 0.5)?;
+                    self.respawn_after_death()?;
                 }
                 Ok(true)
             }
@@ -652,3 +675,5 @@ include!("drops.rs");
 include!("creatures.rs");
 include!("survival.rs");
 include!("net.rs");
+include!("travel.rs");
+include!("decoration.rs");

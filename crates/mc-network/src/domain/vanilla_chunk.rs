@@ -11,9 +11,10 @@
 //! entre hilos. Cada `VanillaChunkGen` solo añade su memoria de trabajo, así que crear
 //! uno por hilo es casi gratis.
 //!
-//! Lo que **no** está portado y se deja como aproximación explícita (ver los `TODO`):
-//! los acuíferos (`Aquifer`) de vanilla. Por eso el agua se rellena de forma tosca bajo
-//! el nivel del mar, y el bloque sólido es siempre piedra (sin la capa de pizarra).
+//! Los acuíferos (`Aquifer`) están en `worldgen::aquifer` y sus funciones se compilan en
+//! el mismo programa; la pizarra profunda y la roca madre salen de las reglas de
+//! superficie. La decoración (menas, árboles...) va aparte, en `worldgen::decorator`,
+//! cuando el chunk tiene sus vecinos.
 
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -29,6 +30,7 @@ use super::vanilla_density::{BinaryOp, Density, Simple, UnaryOp};
 use super::vanilla_noise::lerp3;
 use super::vanilla_surface::{BlockStates, Rule, SurfaceRules, SurfaceSystem, SurfaceWorld};
 use super::vanilla_worldgen::{Router, VanillaWorldgen};
+use super::worldgen::aquifer::{AquiferEval, AquiferNoise, AquiferSampler};
 
 /// Semilla del mundo mientras no haya archivo de configuración. Es la del generador
 /// de terreno anterior (`terrain::SEED`): con ella el origen (0,0) cae en un bosque
@@ -104,6 +106,9 @@ struct WorldgenShared {
     biomes: ParameterList,
     surface: SurfaceSystem,
     rule: Rule,
+    /// Acuíferos de vanilla (`worldgen::aquifer`) y sus seis funciones compiladas, en el
+    /// orden de `AquiferNoise::ALL`. Sin ellos, relleno tosco bajo el mar.
+    aquifer: Option<(AquiferSampler, [NodeId; 6])>,
 }
 
 // `ParameterList` guarda la última hoja encontrada en un `RefCell`; cada generador
@@ -156,7 +161,18 @@ impl WorldgenShared {
         for tree in trees {
             surface_densities.push((Arc::as_ptr(tree) as usize, compiler.add(tree)?));
         }
+        let aquifer = match AquiferSampler::load(&worldgen, data_root, OVERWORLD_SETTINGS) {
+            Ok(Some(sampler)) => {
+                let mut nodes = [0; 6];
+                for (slot, noise) in nodes.iter_mut().zip(AquiferNoise::ALL) {
+                    *slot = compiler.add(sampler.noise(noise))?;
+                }
+                Some((sampler, nodes))
+            }
+            _ => None,
+        };
         Ok(Self {
+            aquifer,
             program: compiler.finish(),
             final_density,
             final_shape,
@@ -210,6 +226,11 @@ pub struct VanillaChunkGen {
     biomes: ParameterList,
     /// Esquinas de las cinco funciones interpoladas del chunk en curso.
     corners: Vec<f32>,
+    /// Memoria aparte para las funciones de los acuíferos (otras posiciones y columnas).
+    aquifer_scratch: DensityScratch,
+    /// `final_density` de cada bloque del chunk en curso (mismo índice que los estados):
+    /// los acuíferos la necesitan para las barreras.
+    densities: Vec<f32>,
 }
 
 // `ParameterList` usa un `RefCell` interno; el generador entero se mueve con él y nunca
@@ -227,6 +248,8 @@ impl VanillaChunkGen {
             climate_scratch: DensityScratch::new(&shared.program),
             biomes: shared.biomes.clone(),
             corners: Vec::new(),
+            aquifer_scratch: DensityScratch::new(&shared.program),
+            densities: vec![0.0; SECTION_COUNT * 4096],
             shared,
         })
     }
@@ -254,7 +277,9 @@ impl VanillaChunkGen {
                         let x = chunk_x * 16 + local_x;
                         let z = chunk_z * 16 + local_z;
                         for y in MIN_Y..=MAX_Y {
-                            if self.scratch.sample(program, shared.final_density, x, y, z) > 0.0 {
+                            let density = self.scratch.sample(program, shared.final_density, x, y, z);
+                            self.densities[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = density;
+                            if density > 0.0 {
                                 states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
                             }
                         }
@@ -263,15 +288,23 @@ impl VanillaChunkGen {
             }
         }
 
-        // 2. Agua bajo el nivel del mar. Aproximación tosca: llena todo hueco bajo el mar,
-        // cuevas incluidas.
-        // TODO: los acuíferos (`Aquifer`) de vanilla no están portados. En vanilla cada
-        // celda de aire decide por su cuenta si es aire de cueva o un acuífero, y solo
-        // entonces se inunda. Sin ese modelo esto llena cualquier hueco por debajo del
-        // mar (también las cuevas) y nunca crea acuíferos por encima del mar.
-        for state in &mut states[..=(SEA_LEVEL - MIN_Y) as usize * 256 + 255] {
-            if *state == BLOCK_STATE_AIR {
-                *state = BLOCK_STATE_WATER;
+        // 2. Fluidos: cada hueco decide con los acuíferos de vanilla si es aire de cueva,
+        // agua, lava o una barrera de piedra. Si el ajuste no los trae, se llena de agua
+        // todo hueco bajo el nivel del mar (la aproximación de antes).
+        if let Some((aquifer, nodes)) = &shared.aquifer {
+            self.aquifer_scratch.set_chunk(chunk_x, chunk_z);
+            let mut noise = CompiledAquifer { program, nodes, scratch: &mut self.aquifer_scratch };
+            let densities = &self.densities;
+            let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
+            let density = |x: i32, y: i32, z: i32| {
+                f64::from(densities[cell_index(x - min_x, (y - MIN_Y) as usize, z - min_z)])
+            };
+            aquifer.fill_chunk(&mut noise, chunk_x, chunk_z, MIN_Y, WORLD_HEIGHT as i32, &density, &mut states);
+        } else {
+            for state in &mut states[..=(SEA_LEVEL - MIN_Y) as usize * 256 + 255] {
+                if *state == BLOCK_STATE_AIR {
+                    *state = BLOCK_STATE_WATER;
+                }
             }
         }
 
@@ -373,6 +406,7 @@ impl VanillaChunkGen {
         }
 
         let corners = &self.corners;
+        let densities = &mut self.densities;
         let cell = |function: usize, i: usize, j: usize, k: usize| -> [f32; 8] {
             [
                 corners[at(function, i, j, k)],
@@ -414,10 +448,13 @@ impl VanillaChunkGen {
                                     thick + ridge * shape.ridge_scale
                                 };
                                 let y = base_y + dy;
-                                if squeezed.min(noodle_value) > 0.0 {
-                                    let local_x = cell_x as i32 * cell_xz + dx;
-                                    let local_z = cell_z as i32 * cell_xz + dz;
-                                    states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
+                                let density = squeezed.min(noodle_value);
+                                let local_x = cell_x as i32 * cell_xz + dx;
+                                let local_z = cell_z as i32 * cell_xz + dz;
+                                let index = cell_index(local_x, (y - MIN_Y) as usize, local_z);
+                                densities[index] = density;
+                                if density > 0.0 {
+                                    states[index] = BLOCK_STATE_STONE;
                                 }
                             }
                         }
@@ -425,6 +462,20 @@ impl VanillaChunkGen {
                 }
             }
         }
+    }
+}
+
+/// Las funciones de los acuíferos evaluadas con el programa compilado.
+struct CompiledAquifer<'a> {
+    program: &'a DensityProgram,
+    nodes: &'a [NodeId; 6],
+    scratch: &'a mut DensityScratch,
+}
+
+impl AquiferEval for CompiledAquifer<'_> {
+    fn eval(&mut self, noise: AquiferNoise, x: i32, y: i32, z: i32) -> f64 {
+        let node = self.nodes[noise as usize];
+        f64::from(self.scratch.sample(self.program, node, x, y, z))
     }
 }
 
@@ -817,7 +868,8 @@ mod tests {
         // Océano: agua hasta el nivel del mar y un fondo de grava o arena.
         let ocean = gen.generate(0, 0).expect("chunk de océano");
         assert_eq!(
-            ocean.block_states[index(8, SEA_LEVEL, 8)],
+            // Como vanilla (`FluidStatus.at`): el agua llega hasta `sea_level - 1`.
+            ocean.block_states[index(8, SEA_LEVEL - 1, 8)],
             BLOCK_STATE_WATER,
             "el océano no llega al nivel del mar"
         );

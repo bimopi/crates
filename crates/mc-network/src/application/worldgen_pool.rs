@@ -4,8 +4,10 @@
 //! jugadores entrando a la vez lanzaban 16 hilos que se peleaban por los núcleos, y dos
 //! sesiones que pedían el mismo chunk lo generaban dos veces. Ahora:
 //!
-//! - Hay un grupo por datos y semilla, con un hilo por núcleo y un `VanillaChunkGen`
-//!   por hilo (lo caro, el árbol compilado y las reglas, ya es común con `Arc`).
+//! - Hay un grupo por datos, semilla y dimensión, con un hilo por núcleo y un
+//!   generador por hilo (`DimensionGen`: en el overworld lo caro, el árbol compilado y
+//!   las reglas, ya es común con `Arc`). El del Nether y el del End se crean la primera
+//!   vez que alguien entra en ellos.
 //! - Las peticiones urgentes (lo que una sesión va a mandar ya) pasan delante de las de
 //!   fondo (los anillos siguientes, que se adelantan para cuando el jugador se mueva).
 //! - Un chunk pedido por varias sesiones se genera una sola vez; si ya estaba en la
@@ -16,7 +18,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 
-use crate::domain::vanilla_chunk::{GeneratedChunk, VanillaChunkGen};
+use crate::domain::dimensions::generator::DimensionGen;
+use crate::domain::dimensions::Dimension;
+use crate::domain::vanilla_chunk::GeneratedChunk;
 
 /// Chunks generados de fondo que se guardan como mucho a la espera (~400 KB cada uno).
 /// Si se llena, se tira el más antiguo: se volverá a generar si de verdad hace falta.
@@ -55,28 +59,38 @@ pub struct WorldgenPool {
     threads: usize,
 }
 
-static POOLS: Mutex<Vec<(PathBuf, i64, Arc<WorldgenPool>)>> = Mutex::new(Vec::new());
+type PoolKey = (PathBuf, i64, Dimension);
 
-/// El grupo del mundo, creado la primera vez con un hilo por núcleo.
-pub fn pool_for(data_root: &Path, seed: i64) -> Result<Arc<WorldgenPool>, String> {
+static POOLS: Mutex<Vec<(PoolKey, Arc<WorldgenPool>)>> = Mutex::new(Vec::new());
+
+/// El grupo de la dimensión, creado la primera vez con un hilo por núcleo.
+pub fn pool_for(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Arc<WorldgenPool>, String> {
     let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((_, _, pool)) = pools.iter().find(|(root, stored, _)| root == data_root && *stored == seed) {
+    if let Some((_, pool)) = pools
+        .iter()
+        .find(|((root, stored, dim), _)| root == data_root && *stored == seed && *dim == dimension)
+    {
         return Ok(Arc::clone(pool));
     }
     let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let pool = Arc::new(WorldgenPool::start(data_root, seed, threads)?);
-    pools.push((data_root.to_path_buf(), seed, Arc::clone(&pool)));
+    let pool = Arc::new(WorldgenPool::start_dimension(data_root, seed, dimension, threads)?);
+    pools.push(((data_root.to_path_buf(), seed, dimension), Arc::clone(&pool)));
     Ok(pool)
 }
 
 impl WorldgenPool {
-    /// Arranca `threads` hilos con su generador. El primero lee el data pack; si falla,
-    /// el error sale aquí y no se crea ningún hilo.
+    /// Arranca `threads` hilos con el generador del overworld.
     pub fn start(data_root: &Path, seed: i64, threads: usize) -> Result<Self, String> {
+        Self::start_dimension(data_root, seed, Dimension::Overworld, threads)
+    }
+
+    /// Arranca `threads` hilos con su generador de la dimensión. El primero lee el data
+    /// pack; si falla, el error sale aquí y no se crea ningún hilo.
+    pub fn start_dimension(data_root: &Path, seed: i64, dimension: Dimension, threads: usize) -> Result<Self, String> {
         let threads = threads.max(1);
         let mut generators = Vec::with_capacity(threads);
         for _ in 0..threads {
-            generators.push(VanillaChunkGen::new(data_root, seed)?);
+            generators.push(DimensionGen::new(data_root, seed, dimension)?);
         }
         let shared = Arc::new(Shared {
             state: Mutex::new(State::default()),
@@ -90,7 +104,7 @@ impl WorldgenPool {
                 .spawn(move || worker(&shared, generator))
                 .map_err(|error| format!("no se pudo crear un hilo de generación: {error}"))?;
         }
-        println!("[mundo] generador de terreno listo con {threads} hilos compartidos");
+        println!("[mundo] generador de terreno de {dimension:?} listo con {threads} hilos compartidos");
         Ok(Self { shared, threads })
     }
 
@@ -178,7 +192,7 @@ impl WorldgenPool {
 }
 
 /// Bucle de un hilo: lo urgente primero, luego lo de fondo.
-fn worker(shared: &Shared, mut generator: VanillaChunkGen) {
+fn worker(shared: &Shared, mut generator: DimensionGen) {
     loop {
         let chunk = {
             let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -190,7 +204,12 @@ fn worker(shared: &Shared, mut generator: VanillaChunkGen) {
             }
         };
         // Un fallo del generador no debe dejar colgadas a las sesiones que esperan.
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| generator.generate(chunk.0, chunk.1)))
+        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let generated = generator.generate(chunk.0, chunk.1);
+            // La memoria por bloque del generador de ruido (Nether, End) crece con el mundo.
+            generator.clear_caches();
+            generated
+        }))
             .unwrap_or_else(|_| Err(format!("el generador falló en el chunk {chunk:?}")));
         let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.in_flight.remove(&chunk);
@@ -216,7 +235,7 @@ fn worker(shared: &Shared, mut generator: VanillaChunkGen) {
 mod tests {
     use super::*;
     use crate::adapters::data_pack::game_data_dir;
-    use crate::domain::vanilla_chunk::WORLD_SEED;
+    use crate::domain::vanilla_chunk::{VanillaChunkGen, WORLD_SEED};
 
     #[test]
     fn the_pool_gives_the_same_chunks_as_a_lone_generator() {

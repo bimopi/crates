@@ -32,10 +32,36 @@ fn main() {
     }
     println!("insertar terreno: {:?}", started.elapsed());
 
+    // Decoración (árboles, menas...): cada chunk con sus ocho vecinos generados.
+    let started = Instant::now();
+    let decorator = mc_network::domain::world_state::decorator_for(
+        &root,
+        WORLD_SEED,
+        mc_network::domain::dimensions::Dimension::Overworld,
+    )
+    .unwrap();
+    println!("cargar decoración: {:?}", started.elapsed());
+    let started = Instant::now();
+    let decorated = world.decorate_chunks(&decorator, &chunks);
+    println!("decorar {decorated} chunks: {:?}", started.elapsed());
+
     let started = Instant::now();
     world.prefill_light(&chunks);
     let payloads = world.chunk_payloads(&chunks);
     println!("luz + cargas: {:?}", started.elapsed());
+
+    // Hash FNV-1a de los bloques decorados: la decoración debe ser determinista (mismo
+    // hash en cada ejecución, con cualquier número de hilos).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for payload in &payloads {
+        for state in &payload.block_states {
+            for byte in state.to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    println!("hash de los bloques decorados {hash:016x}");
 
     let started = Instant::now();
     let mut bytes = 0usize;

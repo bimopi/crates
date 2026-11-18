@@ -10,6 +10,13 @@ pub struct ServerProperties {
     pub server_version: String,
     pub enable_java_compatibility: bool,
     pub enable_bedrock_compatibility: bool,
+    /// Radio del cuadrado protegido alrededor del spawn (`spawn-protection`, vanilla 16).
+    /// Cero lo desactiva.
+    pub spawn_protection: i32,
+    /// Distancia de simulación en chunks (`simulation-distance`, vanilla 10).
+    pub simulation_distance: i32,
+    /// Radio máximo del borde del mundo (`max-world-size`, vanilla 29999984).
+    pub max_world_size: i32,
 }
 
 impl Default for ServerProperties {
@@ -20,6 +27,9 @@ impl Default for ServerProperties {
             server_version: "26.3".to_owned(),
             enable_java_compatibility: false,
             enable_bedrock_compatibility: false,
+            spawn_protection: 16,
+            simulation_distance: 10,
+            max_world_size: 29_999_984,
         }
     }
 }
@@ -54,7 +64,18 @@ impl ServerProperties {
                 "max-players debe ser mayor que cero",
             ));
         }
+        let spawn_protection =
+            parse_value(&values, "spawn-protection", defaults.spawn_protection)?.max(0);
+        // Vanilla acota la distancia de simulación a 3..=32 (`DedicatedServerProperties`)
+        // y el tamaño del mundo a 1..=29999984.
+        let simulation_distance =
+            parse_value(&values, "simulation-distance", defaults.simulation_distance)?.clamp(3, 32);
+        let max_world_size = parse_value(&values, "max-world-size", defaults.max_world_size)?
+            .clamp(1, defaults.max_world_size);
         Ok(Self {
+            spawn_protection,
+            simulation_distance,
+            max_world_size,
             server_port,
             max_players,
             server_version: values
@@ -97,12 +118,18 @@ impl ServerProperties {
              max-players={}\n\
              server-version={}\n\
              enable-java-compatibility={}\n\
-             enable-bedrock-compatibility={}\n",
+             enable-bedrock-compatibility={}\n\
+             spawn-protection={}\n\
+             simulation-distance={}\n\
+             max-world-size={}\n",
             self.server_port,
             self.max_players,
             self.server_version,
             self.enable_java_compatibility,
             self.enable_bedrock_compatibility,
+            self.spawn_protection,
+            self.simulation_distance,
+            self.max_world_size,
         )
     }
 }
@@ -180,6 +207,21 @@ mod tests {
         assert_eq!(properties.server_version, "26.3");
         assert!(properties.enable_java_compatibility);
         assert!(!properties.enable_bedrock_compatibility);
+    }
+
+    #[test]
+    fn parses_spawn_protection_simulation_distance_and_world_size() {
+        let properties = ServerProperties::parse(
+            "spawn-protection=0\nsimulation-distance=50\nmax-world-size=1000\n",
+        )
+        .expect("configuración válida");
+        assert_eq!(properties.spawn_protection, 0);
+        assert_eq!(properties.simulation_distance, 32, "se acota como vanilla");
+        assert_eq!(properties.max_world_size, 1000);
+        let defaults = ServerProperties::default();
+        assert_eq!(defaults.spawn_protection, 16);
+        assert_eq!(defaults.simulation_distance, 10);
+        assert_eq!(ServerProperties::parse(&defaults.to_properties()).unwrap(), defaults);
     }
 
     #[test]

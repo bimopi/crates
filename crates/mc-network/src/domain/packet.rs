@@ -149,6 +149,16 @@ pub enum ClientboundPacket {
         entity_id: i32,
         dimension_type_id: i32,
         view_radius: i32,
+        /// El nivel en el que entra el jugador.
+        dimension: super::dimensions::Dimension,
+    },
+    /// Cambio de dimensión o reaparición (`ClientboundRespawnPacket`).
+    Respawn {
+        dimension_type_id: i32,
+        dimension: super::dimensions::Dimension,
+        game_mode: i32,
+        /// Qué conserva el cliente: 1 atributos, 2 datos de entidad, 3 todo.
+        data_to_keep: u8,
     },
     GameEvent {
         event: u8,
@@ -288,6 +298,20 @@ pub enum ClientboundPacket {
     },
     SetChunkCacheRadius {
         radius: i32,
+    },
+    /// `ClientboundSetSimulationDistancePacket`: radio de chunks que el servidor simula.
+    SetSimulationDistance {
+        distance: i32,
+    },
+    /// `ClientboundInitializeBorderPacket`: el borde del mundo, quieto (sin cambio de
+    /// tamaño en curso: el tamaño viejo y el nuevo son el mismo).
+    InitializeBorder {
+        center_x: f64,
+        center_z: f64,
+        size: f64,
+        absolute_max_size: i32,
+        warning_blocks: i32,
+        warning_time: i32,
     },
     SetCursorItem {
         item: ItemStack,
