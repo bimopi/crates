@@ -1,5 +1,6 @@
 # Rust
 /target/
+target-verify/*
 **/*.rs.bk
 
 # Estado del mundo en tiempo de ejecución (lo escribe el servidor)
@@ -16,6 +17,10 @@
 /banned-players.json
 /banned-ips.json
 /logs/
+
+world/*
+world/
+
 
 # Sistema operativo
 .DS_Store

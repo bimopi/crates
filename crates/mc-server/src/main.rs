@@ -14,6 +14,7 @@ use mc_network::adapters::data_pack::{game_data_dir_for, load_catalog};
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::adapters::local_chat::LocalChat;
 use mc_network::adapters::offline_profiles::OfflineProfiles;
+use mc_network::adapters::anvil;
 use mc_network::adapters::level_dat::{self, LevelInfo};
 use mc_network::adapters::player_positions::PlayerPositions;
 use mc_network::adapters::players::InMemoryPlayers;
@@ -154,6 +155,18 @@ fn save_world(
             if !failed.is_empty() {
                 ok = false;
                 world.lock().unwrap_or_else(PoisonError::into_inner).requeue_unsaved(&failed);
+            }
+            // Las regiones tocadas se exportan también a Anvil para el servidor oficial.
+            let root = match world_path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+            let region_dir = dimension_worlds::region_dir(root, dimension);
+            for region in anvil::regions_of(chunks.iter().map(|(chunk, _)| *chunk)) {
+                if let Err(error) = anvil::export_region(store.as_ref(), dimension, region, &region_dir) {
+                    server_log::error(&format!("no se pudo exportar la región {region:?} a Anvil: {error}"));
+                    ok = false;
+                }
             }
         }
         if let Some(text) = text {

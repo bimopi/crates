@@ -18,6 +18,33 @@ pub const END_SPAWN: BlockCoord = BlockCoord { x: 100, y: 50, z: 0 };
 /// `Direction.WEST.toYRot()`: al llegar al End se mira al oeste, hacia la isla.
 pub const END_SPAWN_YAW: f32 = 90.0;
 
+pub const BEDROCK: i32 = 88;
+
+/// Fuente central. El interior permanece vacío hasta que se active la salida.
+pub fn exit_fountain(center: BlockCoord, active: bool) -> Vec<(BlockCoord, i32)> {
+    let mut blocks = Vec::new();
+    for x in -3..=3 {
+        for z in -3..=3 {
+            let distance = x * x + z * z;
+            if distance > 12 {
+                continue;
+            }
+            if distance <= 6 {
+                blocks.push((center.offset((x, -1, z)), BEDROCK));
+                if distance != 0 {
+                    blocks.push((center.offset((x, 0, z)), if active { END_PORTAL } else { BLOCK_STATE_AIR }));
+                }
+            } else {
+                blocks.push((center.offset((x, 0, z)), BEDROCK));
+            }
+        }
+    }
+    for y in 0..=3 {
+        blocks.push((center.offset((0, y, 0)), BEDROCK));
+    }
+    blocks
+}
+
 /// Orientación de un marco: norte, sur, oeste, este (orden de sus estados).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Facing {
@@ -109,6 +136,16 @@ pub fn platform_blocks() -> Vec<(BlockCoord, i32)> {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[test]
+    fn la_fuente_solo_tiene_portal_cuando_esta_activa() {
+        let center = BlockCoord::new(0, 64, 0);
+        let inactive = exit_fountain(center, false);
+        let active = exit_fountain(center, true);
+        assert!(inactive.iter().all(|&(_, state)| state != END_PORTAL));
+        assert_eq!(active.iter().filter(|&&(_, state)| state == END_PORTAL).count(), 20);
+        assert!(active.contains(&(center, BEDROCK)));
+    }
 
     fn state(eye: bool, facing: Facing) -> i32 {
         let index = match facing {

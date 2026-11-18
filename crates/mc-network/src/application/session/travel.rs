@@ -387,6 +387,16 @@ where
             let spawn = end_portal::END_SPAWN;
             session.generate_around(spawn.x, spawn.z, 1)?;
             session.place_quietly(&end_portal::platform_blocks())?;
+            session.generate_around(0, 0, 1)?;
+            // La columna central de roca madre identifica una fuente ya creada,
+            // incluso después de reiniciar o si se construye encima de ella.
+            let has_fountain = (0..=252).any(|y| {
+                (0..=3).all(|dy| session.block_state(BlockCoord::new(0, y + dy, 0)) == end_portal::BEDROCK)
+            });
+            if !has_fountain {
+                let center = BlockCoord::new(0, session.spawn_surface()? as i32, 0);
+                session.place_quietly(&end_portal::exit_fountain(center, false))?;
+            }
             Ok((
                 f64::from(spawn.x) + 0.5,
                 f64::from(spawn.y),

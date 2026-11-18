@@ -1,4 +1,5 @@
 pub mod access_json;
+pub mod anvil;
 pub mod atomic_file;
 pub mod game_rules_file;
 pub mod level_dat;
