@@ -234,6 +234,13 @@ impl WorldState {
         doomed.len()
     }
 
+    /// ¿Está en memoria el terreno del chunk de `position`? Un chunk descargado lee aire,
+    /// así que nada que dependa de sus bloques debe decidir sobre él.
+    pub fn is_terrain_loaded(&self, position: BlockCoord) -> bool {
+        self.terrain
+            .contains_key(&(position.x.div_euclid(16), position.z.div_euclid(16)))
+    }
+
     /// Estado de un bloque según el terreno generado, sin contar los cambios del jugador.
     pub fn terrain_block(&self, position: BlockCoord) -> i32 {
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));

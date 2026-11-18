@@ -88,9 +88,13 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .filter_map(|position| entities.get(position).map(|entity| (position, entity.kind)))
             .collect()
     };
-    let states: Vec<i32> = {
+    // Solo los chunks en memoria: uno descargado lee aire, y eso borraría el contenido.
+    let states: Vec<Option<i32>> = {
         let world = world.lock().unwrap_or_else(PoisonError::into_inner);
-        entries.iter().map(|(position, _)| world.block_state(*position)).collect()
+        entries
+            .iter()
+            .map(|(position, _)| world.is_terrain_loaded(*position).then(|| world.block_state(*position)))
+            .collect()
     };
     let mut block_changes: Vec<(BlockCoord, i32)> = Vec::new();
     let mut orphans: Vec<(BlockCoord, Vec<ItemStack>)> = Vec::new();
@@ -100,6 +104,7 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         for ((position, kind), state) in entries.iter().zip(states.iter()) {
+            let Some(state) = state else { continue };
             let name = gameplay.blocks.block_name(*state).unwrap_or("");
             if !gameplay.blocks.is_empty() && ContainerBlock::for_block(name) != Some(*kind) {
                 // El bloque ya no está (explosión, pistón...): el contenido cae. Romperlo

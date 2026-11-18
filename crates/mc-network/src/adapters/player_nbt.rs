@@ -187,7 +187,8 @@ pub fn load_dir(dir: &Path) -> io::Result<HashMap<String, StoredPlayer>> {
         if path.extension().is_none_or(|ext| ext != "dat") {
             continue;
         }
-        let (name, player) = from_tag(&nbt_file::read_gzip(&path)?)
+        let (name, player) = nbt_file::read_gzip(&path)
+            .and_then(|tag| from_tag(&tag))
             .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
         players.insert(name, player);
     }
@@ -204,6 +205,16 @@ mod tests {
         assert_eq!(bytes[6] >> 4, 3);
         assert_eq!(bytes[8] >> 6, 0b10);
         assert_eq!(file_name("Notch").len(), 36 + 4);
+    }
+
+    #[test]
+    fn a_damaged_player_file_is_an_error_and_is_not_dropped_silently() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("crate-player-damaged-{}", std::process::id()));
+        std::fs::create_dir_all(&dir)?;
+        std::fs::write(dir.join("0123.dat"), b"roto")?;
+        let error = load_dir(&dir).expect_err("un jugador dañado debe detener la carga");
+        assert!(error.to_string().contains("0123.dat"), "{error}");
+        std::fs::remove_dir_all(dir)
     }
 
     #[test]

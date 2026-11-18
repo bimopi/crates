@@ -424,6 +424,11 @@ impl BlockEntities {
     }
 
     /// ¿Hay algo nuevo que guardar? Lo deja a falso.
+    /// Hay cambios sin guardar, sin consumirlos (el guardado de texto los consume después).
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
     pub fn take_dirty(&mut self) -> bool {
         std::mem::take(&mut self.dirty)
     }

@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::io::BufRead;
 mod world_layout;
 use std::net::{TcpListener, UdpSocket};
@@ -29,6 +30,8 @@ use mc_network::application::{block_tick, world_tick};
 use mc_network::domain::dimensions::Dimension;
 use mc_network::application::game_hooks::GameHooks;
 use mc_network::application::gameplay::Gameplay;
+use mc_network::domain::containers::block_entities::BlockEntity;
+use mc_network::domain::BlockCoord;
 use mc_network::application::block_entity_tick;
 use mc_network::application::Session;
 use mc_network::domain::block_registry::BlockRegistry;
@@ -129,6 +132,7 @@ fn save_world(
     world_path: &Path,
     rules_path: &Path,
     level: &LevelInfo,
+    gameplay: &Gameplay,
     only_if_dirty: bool,
 ) -> bool {
     let mut ok = true;
@@ -162,8 +166,31 @@ fn save_world(
                 _ => Path::new("."),
             };
             let region_dir = dimension_worlds::region_dir(root, dimension);
-            for region in anvil::regions_of(chunks.iter().map(|(chunk, _)| *chunk)) {
-                if let Err(error) = anvil::export_region(store.as_ref(), dimension, region, &region_dir) {
+            // Las entidades de bloque son de la overworld; si cambiaron, se exportan sus regiones.
+            let (entities, entity_regions) = if dimension == Dimension::Overworld {
+                let map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
+                let touched = !only_if_dirty || map.is_dirty();
+                let entities: Vec<(BlockCoord, BlockEntity)> = if touched {
+                    map.positions()
+                        .into_iter()
+                        .filter_map(|position| map.get(position).map(|entity| (position, entity.clone())))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                let regions = anvil::regions_of(
+                    entities.iter().map(|(p, _)| (p.x.div_euclid(16), p.z.div_euclid(16))),
+                );
+                (entities, regions)
+            } else {
+                (Vec::new(), BTreeSet::new())
+            };
+            let mut regions = anvil::regions_of(chunks.iter().map(|(chunk, _)| *chunk));
+            regions.extend(entity_regions);
+            for region in regions {
+                if let Err(error) =
+                    anvil::export_region_with(store.as_ref(), dimension, region, &region_dir, &entities)
+                {
                     server_log::error(&format!("no se pudo exportar la región {region:?} a Anvil: {error}"));
                     ok = false;
                 }
@@ -256,17 +283,17 @@ fn main() -> std::io::Result<()> {
         PathBuf::from(&properties.level_name)
     };
     if world_root.as_os_str().is_empty() {
-        return Err(std::io::Error::other("level-name no puede estar vacío").into());
+        return Err(std::io::Error::other("level-name no puede estar vacío"));
     }
     if explicit_world.is_some()
         && !world_root.join("dimensions/minecraft").try_exists()?
         && ["region", "DIM-1", "DIM1"].iter().any(|name| world_root.join(name).exists())
     {
-        return Err(std::io::Error::other("MC_WORLD_FILE apunta al diseño antiguo; desactívalo para migrar el guardado predeterminado").into());
+        return Err(std::io::Error::other("MC_WORLD_FILE apunta al diseño antiguo; desactívalo para migrar el guardado predeterminado"));
     }
     world_layout::prepare(&world_root, explicit_world.is_none().then_some(Path::new(".")))?;
     let _world_lock = world_layout::lock(&world_root)?;
-    level_dat::ensure_world_gen_settings(&world_root, i64::from(seed))?;
+    level_dat::ensure_world_gen_settings(&world_root, seed)?;
     let world_path = explicit_world.unwrap_or_else(|| world_root.join("world-overrides.txt"));
     let rules_path = std::env::var_os("MC_GAMERULES_FILE").map_or_else(
         || world_root.join("data/minecraft/game_rules.dat"), PathBuf::from,
@@ -339,6 +366,23 @@ fn main() -> std::io::Result<()> {
         let (difficulty, weather) = (loaded[0].difficulty(), loaded[0].weather());
         loaded[0].restore_settings(info.time, difficulty, weather);
     }
+    // Entidades de bloque de la overworld guardadas en los `.mca`: se añaden las que el
+    // texto `block-entities.txt` no tenga, sin pisar lo que Crate ya conoce.
+    let imported_entities = anvil::import_block_entities(&dimension_worlds::region_dir(&world_root, Dimension::Overworld))?;
+    if !imported_entities.is_empty() {
+        let mut map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut added = 0;
+        for (position, entity) in imported_entities {
+            if map.get(position).is_none() {
+                map.insert(position, entity);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            map.mark_dirty();
+            println!("overworld: {added} entidades de bloque importadas de Anvil (.mca)");
+        }
+    }
     let stored_rules = if rules_path.extension().is_some_and(|ext| ext == "dat") {
         match mc_network::adapters::game_rules_file::load(&rules_path) {
             Ok(rules) => Some(rules),
@@ -346,16 +390,16 @@ fn main() -> std::io::Result<()> {
                 match std::fs::read_to_string(world_root.join("data/crate/world-gamerules.txt")) {
                     Ok(text) => Some(GameRules::from_text(&text)),
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-                    Err(error) => return Err(error.into()),
+                    Err(error) => return Err(error),
                 }
             }
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         }
     } else {
         match std::fs::read_to_string(&rules_path) {
             Ok(text) => Some(GameRules::from_text(&text)),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.into()),
+            Err(error) => return Err(error),
         }
     };
     for world in &mut loaded {
@@ -425,7 +469,7 @@ fn main() -> std::io::Result<()> {
         let world_path = world_path.clone();
         let rules_path = rules_path.clone();
         hub.set_saver(Box::new(move |_flush| {
-            let saved = save_world(dimensions, &world_path, &rules_path, level_base, false);
+            let saved = save_world(dimensions, &world_path, &rules_path, level_base, gameplay, false);
             gameplay.save_block_entities();
             saved
         }));
@@ -659,7 +703,7 @@ fn main() -> std::io::Result<()> {
                 if hub.saving_disabled() && request == SAVE_NONE {
                     continue;
                 }
-                save_world(dimensions, world_path, rules_path, level_base, request == SAVE_NONE);
+                save_world(dimensions, world_path, rules_path, level_base, gameplay, request == SAVE_NONE);
                 gameplay.save_block_entities();
             }
         });
@@ -814,7 +858,7 @@ fn main() -> std::io::Result<()> {
             server_log::error(&format!("no se pudieron guardar los chunks de {} al salir: {error}", dimension.key()));
         }
     }
-    save_world(dimensions, &world_path, &rules_path, level_base, false);
+    save_world(dimensions, &world_path, &rules_path, level_base, gameplay, false);
     server_log::info("guardado; saliendo");
     Ok(())
 }

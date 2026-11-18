@@ -57,7 +57,12 @@ pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3
     for (world, dimension) in worlds.iter_mut().zip(Dimension::ALL) {
         let dir = region_dir(&root, dimension);
         let legacy = world.override_count();
-        world.set_chunk_store(std::sync::Arc::new(RegionStore::open(&dir)?));
+        let store = RegionStore::open(&dir)?;
+        let imported = super::anvil::import_missing(&store, dimension, &dir)?;
+        if imported > 0 {
+            println!("{}: {imported} chunks importados de Anvil (.mca)", dimension.key());
+        }
+        world.set_chunk_store(std::sync::Arc::new(store));
         let stored = world.load_stored_edits()?;
         println!(
             "{}: chunks en {} ({stored} ediciones guardadas, {legacy} del texto)",

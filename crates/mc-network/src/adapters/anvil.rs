@@ -17,11 +17,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 
 use super::atomic_file;
+use super::block_entity_nbt;
 use super::level_dat::DATA_VERSION;
+use crate::domain::containers::block_entities::BlockEntity;
+use crate::domain::BlockCoord;
 use super::nbt_file::{self, Tag};
 use crate::domain::block_state;
 use crate::domain::dimensions::Dimension;
-use crate::ports::{ChunkStore, StoredChunk};
+use crate::ports::{ChunkStore, StoredChunk, StoredTerrain};
 
 const SECTOR: usize = 4096;
 const SECTION_CELLS: usize = 4096;
@@ -63,7 +66,7 @@ fn block_states_tag(cells: &[i32]) -> io::Result<Tag> {
     let mut entries = Vec::with_capacity(palette.len());
     for state in &palette {
         let block = block_state::block(*state).ok_or_else(|| invalid(format!("estado {state} sin bloque")))?;
-        let mut entry = vec![("Name".into(), Tag::String(format!("minecraft:{}", block.name)))];
+        let name = format!("minecraft:{}", block.name);
         let properties: Vec<(String, Tag)> = block
             .props
             .iter()
@@ -71,10 +74,16 @@ fn block_states_tag(cells: &[i32]) -> io::Result<Tag> {
                 block_state::get(*state, prop.name).map(|value| (prop.name.to_owned(), Tag::String(value.into())))
             })
             .collect();
-        if !properties.is_empty() {
-            entry.push(("Properties".into(), Tag::Compound(properties)));
-        }
-        entries.push(Tag::Compound(entry));
+        // La forma que escribe Java 26.3: un bloque sin propiedades es su nombre a secas;
+        // con propiedades, `id` y `properties` (sin `Name`, que no acepta).
+        entries.push(if properties.is_empty() {
+            Tag::String(name)
+        } else {
+            Tag::Compound(vec![
+                ("id".into(), Tag::String(name)),
+                ("properties".into(), Tag::Compound(properties)),
+            ])
+        });
     }
     let mut out = vec![("palette".into(), Tag::List(entries))];
     if palette.len() > 1 {
@@ -107,7 +116,13 @@ fn biomes_tag(column: &[String; 16]) -> Tag {
     Tag::Compound(out)
 }
 
-fn chunk_tag(chunk: (i32, i32), dimension: Dimension, cells: &[i32], column: &[String; 16]) -> io::Result<Tag> {
+fn chunk_tag(
+    chunk: (i32, i32),
+    dimension: Dimension,
+    cells: &[i32],
+    column: &[String; 16],
+    block_entities: Vec<Tag>,
+) -> io::Result<Tag> {
     if cells.len() != SECTION_BLOCKS * SECTION_CELLS {
         return Err(invalid(format!(
             "el chunk {chunk:?} tiene {} celdas; se esperan {}",
@@ -136,7 +151,7 @@ fn chunk_tag(chunk: (i32, i32), dimension: Dimension, cells: &[i32], column: &[S
         ("InhabitedTime".into(), Tag::Long(0)),
         ("isLightOn".into(), Tag::Byte(0)),
         ("sections".into(), Tag::List(sections)),
-        ("block_entities".into(), Tag::List(vec![])),
+        ("block_entities".into(), Tag::List(block_entities)),
         ("block_ticks".into(), Tag::List(vec![])),
         ("fluid_ticks".into(), Tag::List(vec![])),
         (
@@ -230,6 +245,18 @@ pub fn export_region(
     region: (i32, i32),
     dir: &Path,
 ) -> io::Result<usize> {
+    export_region_with(store, dimension, region, dir, &[])
+}
+
+/// Como `export_region`, con las entidades de bloque de la dimensión: cada una va en el
+/// chunk que contiene su casilla.
+pub fn export_region_with(
+    store: &dyn ChunkStore,
+    dimension: Dimension,
+    region: (i32, i32),
+    dir: &Path,
+    entities: &[(BlockCoord, BlockEntity)],
+) -> io::Result<usize> {
     let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
     let mut entries = read_entries(&path)?;
     let stamp = now_seconds();
@@ -247,7 +274,13 @@ pub fn export_region(
                     .ok_or_else(|| invalid(format!("edición fuera del chunk {chunk:?}")))?;
                 *slot = state;
             }
-            let tag = chunk_tag(chunk, dimension, &cells, &terrain.biomes)?;
+            let mut block_entities = Vec::new();
+            for (position, entity) in entities {
+                if position.x.div_euclid(16) == chunk.0 && position.z.div_euclid(16) == chunk.1 {
+                    block_entities.push(block_entity_nbt::to_tag(*position, entity)?);
+                }
+            }
+            let tag = chunk_tag(chunk, dimension, &cells, &terrain.biomes, block_entities)?;
             let raw = nbt_file::to_bytes(&tag)?;
             let mut payload = vec![2u8];
             payload.extend(zlib(&raw)?);
@@ -293,11 +326,235 @@ pub fn read_region_chunks(path: &Path) -> io::Result<Vec<((i32, i32), Tag)>> {
     Ok(out)
 }
 
+/// Índices de un array empaquetado como lo escribe Java (sin cruzar entre `i64`).
+fn unpack(data: Option<&[i64]>, palette_len: usize, min_bits: u32, count: usize) -> io::Result<Vec<usize>> {
+    let Some(longs) = data else {
+        return Ok(vec![0; count]);
+    };
+    let bits = bits_for(palette_len, min_bits);
+    let per_long = (64 / bits) as usize;
+    if longs.len() < count.div_ceil(per_long) {
+        return Err(invalid("array de índices demasiado corto"));
+    }
+    let mask = (1u64 << bits) - 1;
+    (0..count)
+        .map(|i| {
+            let value = ((longs[i / per_long] as u64) >> ((i % per_long) as u32 * bits)) & mask;
+            let value = value as usize;
+            if value < palette_len {
+                Ok(value)
+            } else {
+                Err(invalid("índice de paleta fuera de rango"))
+            }
+        })
+        .collect()
+}
+
+fn long_array(tag: Option<&Tag>) -> io::Result<Option<&[i64]>> {
+    match tag {
+        None => Ok(None),
+        Some(Tag::LongArray(values)) => Ok(Some(values)),
+        Some(_) => Err(invalid("data no es un array de longs")),
+    }
+}
+
+/// Estado de bloque de Crate para una entrada de paleta de Java. Un bloque sin propiedades
+/// puede venir como su nombre a secas.
+fn state_of(entry: &Tag) -> io::Result<i32> {
+    let name = match entry {
+        Tag::String(name) => name.as_str(),
+        // Java también lo escribe envuelto en un compuesto de clave vacía.
+        Tag::Compound(entries) if entries.len() == 1 && entries[0].0.is_empty() => entries[0]
+            .1
+            .as_str()
+            .ok_or_else(|| invalid("entrada de paleta envuelta no textual"))?,
+        // Java escribe `Name`/`Properties` o `id`/`properties` según la versión del chunk.
+        _ => entry
+            .get("Name")
+            .or_else(|| entry.get("id"))
+            .and_then(Tag::as_str)
+            .ok_or_else(|| invalid("entrada de paleta sin nombre de bloque"))?,
+    };
+    let short = name.strip_prefix("minecraft:").unwrap_or(name);
+    let block = block_state::by_name(short).ok_or_else(|| invalid(format!("bloque desconocido {name}")))?;
+    let mut state = block.default;
+    if let Some(Tag::Compound(properties)) = entry.get("Properties").or_else(|| entry.get("properties")) {
+        for (prop, value) in properties {
+            let value = value.as_str().ok_or_else(|| invalid(format!("propiedad {prop} no textual")))?;
+            state = block
+                .with(state, prop, value)
+                .ok_or_else(|| invalid(format!("{name}: {prop}={value} no existe")))?;
+        }
+    }
+    Ok(state)
+}
+
+/// Terreno de Crate a partir del NBT de un chunk de Java. Falla si el chunk no tiene las
+/// secciones de la dimensión o si trae un bloque que Crate no conoce.
+pub fn terrain_from_nbt(tag: &Tag, dimension: Dimension) -> io::Result<StoredTerrain> {
+    let expected = (dimension.height() / 16) as usize;
+    let sections = tag
+        .get("sections")
+        .and_then(Tag::as_list)
+        .ok_or_else(|| invalid("chunk sin sections"))?;
+    if sections.len() != expected {
+        return Err(invalid(format!("{} secciones; la dimensión tiene {expected}", sections.len())));
+    }
+    let mut block_states = Vec::with_capacity(expected * SECTION_CELLS);
+    let mut biomes: Option<[String; 16]> = None;
+    for section in sections {
+        let states = section.get("block_states").ok_or_else(|| invalid("sección sin block_states"))?;
+        let palette = states
+            .get("palette")
+            .and_then(Tag::as_list)
+            .ok_or_else(|| invalid("paleta de bloques ausente"))?;
+        let converted = palette.iter().map(state_of).collect::<io::Result<Vec<i32>>>()?;
+        let indices = unpack(long_array(states.get("data"))?, converted.len(), 4, SECTION_CELLS)?;
+        block_states.extend(indices.into_iter().map(|index| converted[index] as u16));
+        if biomes.is_none() {
+            let biome = section.get("biomes").ok_or_else(|| invalid("sección sin biomes"))?;
+            let names = biome
+                .get("palette")
+                .and_then(Tag::as_list)
+                .ok_or_else(|| invalid("paleta de biomas ausente"))?
+                .iter()
+                .map(|name| name.as_str().map(str::to_owned).ok_or_else(|| invalid("bioma no textual")))
+                .collect::<io::Result<Vec<String>>>()?;
+            // Las celdas de la primera capa de cuartos (qy = 0): índice qz·4 + qx.
+            let cells = unpack(long_array(biome.get("data"))?, names.len(), 1, 64)?;
+            biomes = Some(std::array::from_fn(|column| names[cells[column]].clone()));
+        }
+    }
+    Ok(StoredTerrain {
+        block_states,
+        biomes: biomes.ok_or_else(|| invalid("chunk sin biomas"))?,
+        decorated: true,
+    })
+}
+
+fn region_of_file(name: &str) -> Option<(i32, i32)> {
+    let inner = name.strip_prefix("r.")?.strip_suffix(".mca")?;
+    let (x, z) = inner.split_once('.')?;
+    Some((x.parse().ok()?, z.parse().ok()?))
+}
+
+/// Importa a Crate los chunks completos (`minecraft:full`) de los `.mca` de `dir` que su
+/// almacén aún no tiene. Lo que Crate ya guardó no se reemplaza, y un chunk a medio
+/// generar se deja para que Crate lo genere. Devuelve cuántos chunks se importaron.
+pub fn import_missing(store: &dyn ChunkStore, dimension: Dimension, dir: &Path) -> io::Result<usize> {
+    let names = match std::fs::read_dir(dir) {
+        Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut imported = 0;
+    for entry in names {
+        let path = entry.path();
+        let Some(region) = entry.file_name().to_str().and_then(region_of_file) else {
+            continue;
+        };
+        for (position, tag) in read_region_chunks(&path)? {
+            if position.0.div_euclid(32) != region.0 || position.1.div_euclid(32) != region.1 {
+                return Err(invalid(format!("{}: el chunk {position:?} no pertenece a la región", path.display())));
+            }
+            if store.load(position)?.is_some() {
+                continue;
+            }
+            if tag.get("Status").and_then(Tag::as_str) != Some("minecraft:full") {
+                continue;
+            }
+            let terrain = terrain_from_nbt(&tag, dimension)
+                .map_err(|error| invalid(format!("{} chunk {position:?}: {error}", path.display())))?;
+            store.save(position, &StoredChunk { terrain: Some(terrain), edits: Vec::new() })?;
+            imported += 1;
+        }
+    }
+    Ok(imported)
+}
+
+/// Entidades de bloque de los chunks completos de los `.mca` de `dir`.
+pub fn import_block_entities(dir: &Path) -> io::Result<Vec<(BlockCoord, BlockEntity)>> {
+    let names = match std::fs::read_dir(dir) {
+        Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut out = Vec::new();
+    for entry in names {
+        let path = entry.path();
+        if entry.file_name().to_str().and_then(region_of_file).is_none() {
+            continue;
+        }
+        for (_, tag) in read_region_chunks(&path)? {
+            if tag.get("Status").and_then(Tag::as_str) != Some("minecraft:full") {
+                continue;
+            }
+            let Some(list) = tag.get("block_entities").and_then(Tag::as_list) else {
+                continue;
+            };
+            for item in list {
+                if let Some(found) = block_entity_nbt::from_tag(item)
+                    .map_err(|error| invalid(format!("{}: {error}", path.display())))?
+                {
+                    out.push(found);
+                }
+            }
+        }
+    }
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::adapters::region_file::RegionStore;
-    use crate::ports::StoredTerrain;
+
+    #[test]
+    fn what_crate_exports_comes_back_the_same_after_an_import() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("crate-anvil-import-{}", std::process::id()));
+        let source = RegionStore::open(dir.join("origen"))?;
+        let chunk = stone_column_chunk();
+        source.save((2, 3), &chunk)?;
+        let mca = dir.join("mca");
+        export_region(&source, Dimension::Overworld, (0, 0), &mca)?;
+        let target = RegionStore::open(dir.join("destino"))?;
+        assert_eq!(import_missing(&target, Dimension::Overworld, &mca)?, 1);
+        let imported = target.load((2, 3))?.expect("chunk importado");
+        let mut expected = chunk.terrain.expect("terreno").block_states;
+        expected[1] = block_state::default_state("stone") as u16;
+        let terrain = imported.terrain.expect("terreno importado");
+        assert_eq!(terrain.block_states, expected);
+        assert_eq!(terrain.biomes[0], "minecraft:plains");
+        assert_eq!(import_missing(&target, Dimension::Overworld, &mca)?, 0, "no reimporta");
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn a_plain_name_in_the_palette_is_a_block_without_properties() -> io::Result<()> {
+        assert_eq!(state_of(&Tag::String("minecraft:air".into()))?, block_state::default_state("air"));
+        let wrapped = Tag::Compound(vec![(String::new(), Tag::String("minecraft:air".into()))]);
+        assert_eq!(state_of(&wrapped)?, block_state::default_state("air"));
+        let by_id = Tag::Compound(vec![
+            ("id".into(), Tag::String("minecraft:oak_leaves".into())),
+            (
+                "properties".into(),
+                Tag::Compound(vec![("distance".into(), Tag::String("2".into()))]),
+            ),
+        ]);
+        let leaves = block_state::by_name("oak_leaves").expect("hojas de roble");
+        assert_eq!(state_of(&by_id)?, leaves.with(leaves.default, "distance", "2").expect("distancia"));
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_block_stops_the_import_instead_of_corrupting_the_world() -> io::Result<()> {
+        let tag = Tag::Compound(vec![(
+            "sections".into(),
+            Tag::List(vec![]),
+        )]);
+        assert!(terrain_from_nbt(&tag, Dimension::Overworld).is_err());
+        Ok(())
+    }
 
     fn stone_column_chunk() -> StoredChunk {
         let stone = block_state::default_state("stone") as u16;
@@ -332,7 +589,10 @@ mod tests {
         let palette = first.get("palette").and_then(Tag::as_list).expect("paleta");
         let names: Vec<&str> = palette
             .iter()
-            .filter_map(|entry| entry.get("Name").and_then(Tag::as_str))
+            .filter_map(|entry| match entry {
+                Tag::String(name) => Some(name.as_str()),
+                _ => entry.get("id").and_then(Tag::as_str),
+            })
             .collect();
         assert!(names.contains(&"minecraft:stone"), "{names:?}");
         assert!(names.contains(&"minecraft:air"), "{names:?}");
