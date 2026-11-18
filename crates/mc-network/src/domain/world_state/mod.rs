@@ -192,6 +192,8 @@ pub struct WorldState {
     dimension: super::dimensions::Dimension,
     /// Ticks programados, cambios por avisar y azar de la simulación de bloques.
     block_sim: super::scheduled_ticks::BlockSimulation,
+    /// Reglas de juego (`/gamerule`).
+    game_rules: mc_commands::domain::gamerules::GameRules,
 }
 
 impl Default for WorldState {
@@ -224,6 +226,7 @@ impl Default for WorldState {
             simulation: None,
             dimension: super::dimensions::Dimension::Overworld,
             block_sim: super::scheduled_ticks::BlockSimulation::default(),
+            game_rules: mc_commands::domain::gamerules::GameRules::default(),
         }
     }
 }
@@ -231,6 +234,7 @@ impl Default for WorldState {
 // El mundo se parte por tema. Cada archivo es otro `impl` del mismo módulo,
 // así los campos siguen siendo privados.
 include!("settings.rs");
+include!("rules.rs");
 include!("drops.rs");
 include!("falling.rs");
 include!("fluids.rs");

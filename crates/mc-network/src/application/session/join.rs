@@ -83,7 +83,7 @@ where
             .collect();
         StoredPlayer {
             position,
-            mode: if self.creative { 1 } else { 0 },
+            mode: i32::from(self.server.game_mode),
             health: self.vitals.health,
             food: self.vitals.food,
             saturation: self.vitals.saturation,
@@ -94,15 +94,8 @@ where
         }
     }
 
-    fn info_entry(&self) -> PlayerInfoEntry {
-        PlayerInfoEntry {
-            uuid: self.uuid,
-            name: self.player_name.clone(),
-            game_mode: if self.creative { 1 } else { 0 },
-        }
-    }
-
     fn leave(&mut self) {
+        self.leave_multiplayer();
         if let Some(id) = self.subscription.take() {
             self.broadcaster.unregister(id);
         }
@@ -134,8 +127,12 @@ where
             }
             // Solo quien llegó a entrar sale: una conexión cortada en el login o la
             // configuración no anuncia una salida que nadie vio empezar.
-            let text = format!("{} salió del juego", self.player_name);
-            let _ = self.broadcast_system(text);
+            let text = McText::translatable(
+                "multiplayer.player.left",
+                vec![McText::literal(self.player_name.clone())],
+            )
+            .color("yellow");
+            let _ = self.broadcast_text(text);
         }
     }
 
@@ -169,8 +166,9 @@ where
         })?;
         // Restaura el estado guardado antes de anunciar habilidades, inventario y
         // salud. Sin jugador guardado se quedan los valores por defecto.
+        let stored = self.player_store.load(&self.player_name);
+        self.restore_game_mode(stored.as_ref().map(|player| player.mode));
         if let Some(player) = &stored {
-            self.creative = player.mode == 1;
             self.vitals = Vitals {
                 health: player.health,
                 food: player.food,
@@ -248,19 +246,10 @@ where
                 self.inventory.armor(3),
             ],
         });
-        self.send(&ClientboundPacket::PlayerInfoAdd {
-            entries: vec![self.info_entry()],
-        })?;
+        // Modo, permisos, comandos, datos del servidor, lista con modo y latencia,
+        // marcadores y barras de jefe.
+        self.send_multiplayer_join(&others)?;
         if !others.is_empty() {
-            let entries = others
-                .iter()
-                .map(|player| PlayerInfoEntry {
-                    uuid: player.uuid,
-                    name: player.name.clone(),
-                    game_mode: 1,
-                })
-                .collect();
-            self.send(&ClientboundPacket::PlayerInfoAdd { entries })?;
             // Solo se ven los jugadores de la misma dimensión.
             let here: Vec<_> = others.iter().filter(|player| self.same_dimension(player.entity_id)).collect();
             for player in here {
@@ -287,13 +276,7 @@ where
             }
         }
         let subscription = self.subscription.unwrap_or(u64::MAX);
-        let info = packet::encode_clientbound(
-            &ClientboundPacket::PlayerInfoAdd {
-                entries: vec![self.info_entry()],
-            },
-            self.encoder,
-        )?;
-        self.broadcast_everywhere_except(frame::encode(&info));
+        self.announce_join_info()?;
         let entity = packet::encode_clientbound(
             &ClientboundPacket::AddPlayerEntity {
                 entity_id: self.entity_id,
@@ -316,8 +299,12 @@ where
         self.sent_on_ground = true;
         self.sent_ready = true;
         self.sync_equipment()?;
-        let text = format!("{} se unió al juego", self.player_name);
-        self.broadcast_system(text)?;
+        let text = McText::translatable(
+            "multiplayer.player.joined",
+            vec![McText::literal(self.player_name.clone())],
+        )
+        .color("yellow");
+        self.broadcast_text(text)?;
         Ok(())
     }
 }

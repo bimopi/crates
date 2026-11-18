@@ -49,6 +49,32 @@ where
         }
     }
 
+    /// Un paquete para todos los jugadores de todas las dimensiones.
+    fn broadcast_packet_everywhere(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(packet, self.encoder)?;
+        self.broadcast_everywhere(frame::encode(&payload));
+        Ok(())
+    }
+
+    /// Un paquete para todos los de todas las dimensiones menos esta conexión.
+    fn broadcast_packet_everywhere_except(&mut self, packet: &ClientboundPacket) -> Result<(), SessionError> {
+        let payload = packet::encode_clientbound(packet, self.encoder)?;
+        self.broadcast_everywhere_except(frame::encode(&payload));
+        Ok(())
+    }
+
+    /// Un marco para una sola conexión, esté en la dimensión que esté.
+    fn send_to_subscription(&mut self, subscription: u64, framed: Vec<u8>) {
+        match self.dimensions {
+            Some(dimensions) => {
+                for (_, _, broadcaster) in dimensions.each() {
+                    broadcaster.send_to(subscription, framed.clone());
+                }
+            }
+            None => self.broadcaster.send_to(subscription, framed),
+        }
+    }
+
     /// ¿Está ese jugador en la misma dimensión que este?
     fn same_dimension(&self, entity_id: i32) -> bool {
         self.dimensions
@@ -84,6 +110,9 @@ where
             self.subscription = Some(id);
             self.chat_rx = Some(receiver);
             dimensions.set_player(self.entity_id, to);
+            if let Some(hub) = self.hub {
+                hub.set_subscription(self.entity_id, id);
+            }
         }
         self.loaded_chunks.clear();
         self.pending_chunks.clear();

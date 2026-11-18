@@ -587,7 +587,10 @@ pub fn tick_clock<B: Broadcaster, E: JsonEncoder>(
 ) {
     let time = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.advance_time(1);
+        // Regla `advance_time`: con ella apagada la hora se queda quieta.
+        if guard.game_rules().bool("advance_time") {
+            guard.advance_time(1);
+        }
         guard.time()
     };
     if time % 20 == 0 {
@@ -628,6 +631,10 @@ pub fn tick_weather<B: Broadcaster, E: JsonEncoder>(
 ) {
     let changed = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        // Regla `advance_weather`: el clima no cambia solo.
+        if !guard.game_rules().bool("advance_weather") {
+            return;
+        }
         guard.tick_weather()
     };
     if let Some(weather) = changed {
@@ -732,7 +739,7 @@ mod tests {
     }
 
     impl Broadcaster for LockProbe<'_> {
-        fn register(&self) -> (u64, Receiver<Vec<u8>>) {
+        fn register(&self) -> (u64, Receiver<crate::ports::Outgoing>) {
             let (_sender, receiver) = std::sync::mpsc::channel();
             (0, receiver)
         }

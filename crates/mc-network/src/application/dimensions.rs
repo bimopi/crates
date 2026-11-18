@@ -105,6 +105,40 @@ impl<B: Broadcaster> Dimensions<B> {
     }
 }
 
+/// Las tres dimensiones vistas como un solo difusor: lo que se manda llega a todos los
+/// jugadores, estén donde estén (consola, RCON, chat y lista de jugadores). `send_to`
+/// se reparte entre los tres difusores: los ids de conexión son únicos en el proceso,
+/// así que solo lo entrega el que tiene esa conexión.
+pub struct AllDimensions<'a, B>(pub &'a Dimensions<B>);
+
+impl<B: Broadcaster> Broadcaster for AllDimensions<'_, B> {
+    fn register(&self) -> (u64, std::sync::mpsc::Receiver<crate::ports::Outgoing>) {
+        self.0.broadcaster(Dimension::Overworld).register()
+    }
+
+    fn unregister(&self, id: u64) {
+        for broadcaster in &self.0.broadcasters {
+            broadcaster.unregister(id);
+        }
+    }
+
+    fn broadcast(&self, framed: Vec<u8>) {
+        self.0.broadcast_all(framed);
+    }
+
+    fn broadcast_except(&self, exclude: u64, framed: Vec<u8>) {
+        for broadcaster in &self.0.broadcasters {
+            broadcaster.broadcast_except(exclude, framed.clone());
+        }
+    }
+
+    fn send_to(&self, id: u64, framed: Vec<u8>) {
+        for broadcaster in &self.0.broadcasters {
+            broadcaster.send_to(id, framed.clone());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

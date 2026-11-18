@@ -90,6 +90,13 @@ impl<'a> Reader<'a> {
         Ok(text.to_owned())
     }
 
+    /// Lo que queda del paquete (la carga de un canal de plugin).
+    pub fn read_rest(&mut self) -> &'a [u8] {
+        let rest = &self.bytes[self.pos..];
+        self.pos = self.bytes.len();
+        rest
+    }
+
     fn take(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
         let bytes = self.bytes;
         let end = self

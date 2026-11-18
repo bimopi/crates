@@ -1,5 +1,6 @@
 mod decode;
 mod encode;
+mod server;
 
 pub use decode::{decode_serverbound, Decoded};
 pub use encode::encode_clientbound;

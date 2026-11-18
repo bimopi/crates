@@ -178,7 +178,11 @@ where
     fn may_interact(&self, position: BlockCoord) -> bool {
         // La protección del spawn solo cubre la dimensión de reaparición (el overworld),
         // como `MinecraftServer.isUnderSpawnProtection`; el borde vale en todas.
-        let exempt = self.creative || self.dimension != Dimension::Overworld;
+        // Como vanilla, la protección no vale mientras no haya operadores, y un operador
+        // no la tiene.
+        let exempt = self.dimension != Dimension::Overworld
+            || self.permission() > 0
+            || self.server_hub().access().ops.is_empty();
         self.rules.may_interact(position, exempt)
     }
 
@@ -212,8 +216,9 @@ where
             _ => {}
         }
         // Como `ServerPlayerGameMode.handleBlockBreakAction`: fuera del borde o en el
-        // spawn protegido no se pica, y el cliente recibe el bloque de vuelta.
-        if !self.may_interact(position) {
+        // spawn protegido no se pica, y el cliente recibe el bloque de vuelta. Tampoco en
+        // aventura o espectador, ni fuera del alcance.
+        if !self.may_interact(position) || !self.may_edit(position) || !self.within_reach(position) {
             self.breaking = None;
             return self.resend_block(position);
         }
@@ -345,6 +350,11 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Espectador no interactúa; nadie toca bloques fuera de su alcance.
+        if self.server.game_mode == 3 || !self.within_reach(position) {
+            self.resend_block(position)?;
+            return self.resend_block(position.offset(offset));
+        }
         // `ServerLevel.mayInteract` en la casilla pulsada y en la de al lado (la que
         // ocuparía el bloque): si no, se devuelven las dos como hace vanilla.
         let beside = position.offset(offset);
@@ -388,6 +398,10 @@ where
             }
             Interaction::Blocked => return self.resend_block(position),
             Interaction::Place => {}
+        }
+        // Aventura y la zona protegida: se puede usar lo interactivo, no colocar.
+        if !self.may_edit(position.offset(offset)) {
+            return self.resend_block(position.offset(offset));
         }
         // Los cubos no colocan bloques: se usan con `use_item`, con la mirada del cliente.
         let held = self.inventory.held();

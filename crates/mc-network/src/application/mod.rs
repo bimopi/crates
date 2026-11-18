@@ -1,6 +1,10 @@
 pub mod block_tick;
 pub mod codec;
 pub mod dimensions;
+pub mod commands;
+pub mod console;
+pub mod hub;
+pub mod multiplayer;
 pub mod session;
 pub mod world_tick;
 pub mod worldgen_pool;

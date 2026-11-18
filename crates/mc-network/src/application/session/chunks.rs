@@ -155,7 +155,12 @@ where
         if self.pending_chunks.is_empty() {
             return Ok(());
         }
-        let take = self.pending_chunks.len().min(CHUNK_BATCH);
+        // Al ritmo que pide el cliente (`ChunkBatchReceived`), como `PlayerChunkSender`.
+        let take = self.pending_chunks.len().min(CHUNK_BATCH).min(self.chunk_allowance());
+        if take == 0 {
+            return Ok(());
+        }
+        self.chunk_batch_sent(take);
         let batch: Vec<(i32, i32)> = self.pending_chunks.drain(..take).collect();
         self.send(&ClientboundPacket::ChunkBatchStart)?;
         // Generados y decorados como vanilla antes de mandarlos (`prepare_full_chunks`).

@@ -251,7 +251,7 @@ mod tests {
     struct Count(StdMutex<usize>);
 
     impl Broadcaster for Count {
-        fn register(&self) -> (u64, Receiver<Vec<u8>>) {
+        fn register(&self) -> (u64, Receiver<crate::ports::Outgoing>) {
             let (_sender, receiver) = std::sync::mpsc::channel();
             (0, receiver)
         }
