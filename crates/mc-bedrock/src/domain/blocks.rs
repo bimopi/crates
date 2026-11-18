@@ -255,7 +255,7 @@ mod tests {
     }
 
     fn unzigzag(value: i32) -> u32 {
-        ((value >> 1) ^ -(value & 1)) as u32
+        ((value as u32) >> 1) ^ (0u32.wrapping_sub(value as u32 & 1))
     }
 
     #[test]

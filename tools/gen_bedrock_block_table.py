@@ -236,7 +236,10 @@ def main():
     for index, (identifier, props) in enumerate(palette):
         ordinal_of.setdefault(canonical(identifier, props), index)
         stored_keys.setdefault(identifier, set()).update(props)
-    stone = ordinal_of[canonical("stone", {})]
+    measured = json.loads(CANONICAL.with_name("block_state_data.json").read_text(encoding="utf-8"))
+    wire_ids = [measured[str(i)]["hashedNetworkId"] for i in range(len(palette))]
+    stone_ordinal = ordinal_of[canonical("stone", {})]
+    stone = wire_ids[stone_ordinal]
     count = max(len(mappings), max(names) + 1)
     table = []
     missing = Counter()
@@ -259,8 +262,8 @@ def main():
             runtime = ordinal_of.get(trimmed)
         if runtime is None:
             missing[key] += 1
-            runtime = stone
-        table.append(runtime)
+            runtime = stone_ordinal
+        table.append(wire_ids[runtime])
     OUT.parent.mkdir(parents=True, exist_ok=True)
     with OUT.open("wb") as handle:
         handle.write(struct.pack("<I", stone))

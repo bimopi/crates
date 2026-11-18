@@ -139,7 +139,7 @@ pub fn start_game(info: &StartInfo) -> GamePacket {
     body.extend_from_slice(&0u64.to_le_bytes()); // checksum del registro de bloques
     body.extend_from_slice(&[0; 16]); // world template id
     body.push(0); // sin generación en el cliente
-    body.push(0); // los ids de red no son hashes: son runtime ids
+    body.push(1); // ids de red: hashes canónicos de los estados Bedrock
     body.push(0); // network permissions
     body.push(0); // sin join info opcional
     for _ in 0..4 {

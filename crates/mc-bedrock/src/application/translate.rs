@@ -231,9 +231,8 @@ pub fn to_bedrock(
                 ClientboundPacket::PlayerPosition {
                     x, y, z, yaw, pitch, ..
                 } => {
-                    let unchanged = state.position_known
-                        && state.position == (x, y, z)
-                        && state.rotation == (yaw, pitch);
+                    let same_position = state.position_known && state.position == (x, y, z);
+                    let unchanged = same_position && state.rotation == (yaw, pitch);
                     state.position = (x, y, z);
                     state.rotation = (yaw, pitch);
                     state.position_known = true;
@@ -248,7 +247,7 @@ pub fn to_bedrock(
                             z,
                             yaw,
                             pitch,
-                            2, // teletransporte
+                            if same_position { 3 } else { 2 }, // rotación o teletransporte
                         )])
                     } else {
                         Ok(state.release_spawn())

@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(storage[0], 0x01);
         let expected = crate::domain::blocks::BlockMap::shared().stone();
         let (value, _) = mc_network::application::codec::varint::read(&storage[1..]).unwrap().unwrap();
-        let value = ((value >> 1) ^ -(value & 1)) as u32;
+        let value = ((value as u32) >> 1) ^ (0u32.wrapping_sub(value as u32 & 1));
         assert_eq!(value, expected);
     }
 
