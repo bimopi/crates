@@ -290,8 +290,8 @@ impl Inventory {
             self.slots[slot] = self.carried;
             self.carried = ItemStack::empty();
             outcome.changed.push(slot);
-        } else if target.item_id == self.carried.item_id {
-            let room = MAX_STACK - target.count;
+        } else if target.stacks_with(self.carried) {
+            let room = target.max_stack() - target.count;
             let moved = self.carried.count.min(room);
             if moved > 0 {
                 self.slots[slot].count = target.count + moved;
@@ -314,10 +314,7 @@ impl Inventory {
         if self.carried.is_empty() {
             if !target.is_empty() {
                 let take = (target.count + 1) / 2;
-                self.carried = ItemStack {
-                    count: take,
-                    item_id: target.item_id,
-                };
+                self.carried = target.with_count(take);
                 let remaining = target.count - take;
                 if remaining <= 0 {
                     self.slots[slot] = ItemStack::empty();
@@ -327,13 +324,13 @@ impl Inventory {
                 outcome.changed.push(slot);
             }
         } else if target.is_empty() {
-            self.slots[slot] = ItemStack::one(self.carried.item_id);
+            self.slots[slot] = self.carried.with_count(1);
             self.carried.count -= 1;
             if self.carried.count <= 0 {
                 self.carried = ItemStack::empty();
             }
             outcome.changed.push(slot);
-        } else if target.item_id == self.carried.item_id && target.count < MAX_STACK {
+        } else if target.stacks_with(self.carried) && target.count < target.max_stack() {
             self.slots[slot].count += 1;
             self.carried.count -= 1;
             if self.carried.count <= 0 {
@@ -385,10 +382,7 @@ impl Inventory {
         if menu_slot < 0 {
             if !self.carried.is_empty() {
                 let amount = if button == 1 { self.carried.count } else { 1 };
-                outcome.dropped.push(ItemStack {
-                    count: amount,
-                    item_id: self.carried.item_id,
-                });
+                outcome.dropped.push(self.carried.with_count(amount));
                 self.carried.count -= amount;
                 if self.carried.count <= 0 {
                     self.carried = ItemStack::empty();
@@ -405,10 +399,7 @@ impl Inventory {
             return;
         }
         let amount = if button == 1 { target.count } else { 1 };
-        outcome.dropped.push(ItemStack {
-            count: amount,
-            item_id: target.item_id,
-        });
+        outcome.dropped.push(target.with_count(amount));
         let remaining = target.count - amount;
         if remaining <= 0 {
             self.slots[slot] = ItemStack::empty();
@@ -427,16 +418,12 @@ impl Inventory {
         if target.is_empty() {
             return;
         }
-        self.carried = ItemStack {
-            count: MAX_STACK,
-            item_id: target.item_id,
-        };
+        self.carried = target.with_count(target.max_stack());
     }
 
     /// Reparte `stack` por las casillas de `order`: primero las pilas iguales con
     /// hueco y luego las vacías. Devuelve lo que no cupo.
     fn merge_into(&mut self, stack: ItemStack, order: &[usize], changed: &mut Vec<usize>) -> ItemStack {
-        let item_id = stack.item_id;
         let mut remaining = stack.count;
 
         for &index in order {
@@ -444,10 +431,10 @@ impl Inventory {
                 break;
             }
             let target = self.slots[index];
-            if target.is_empty() || target.item_id != item_id {
+            if target.is_empty() || !target.stacks_with(stack) {
                 continue;
             }
-            let room = MAX_STACK - target.count;
+            let room = stack.max_stack() - target.count;
             if room <= 0 {
                 continue;
             }
@@ -464,21 +451,16 @@ impl Inventory {
             if !self.slots[index].is_empty() {
                 continue;
             }
-            self.slots[index] = ItemStack {
-                count: remaining,
-                item_id,
-            };
-            remaining = 0;
+            let placed = remaining.min(stack.max_stack());
+            self.slots[index] = stack.with_count(placed);
+            remaining -= placed;
             changed.push(index);
         }
 
         if remaining <= 0 {
             ItemStack::empty()
         } else {
-            ItemStack {
-                count: remaining,
-                item_id,
-            }
+            stack.with_count(remaining)
         }
     }
 }
@@ -520,22 +502,22 @@ mod tests {
     fn right_click_takes_half_and_places_one() {
         let mut inventory = Inventory::starting();
         inventory.click(36, 1, ContainerInput::Pickup, false);
-        assert_eq!(inventory.carried(), ItemStack { count: 32, item_id: 1 });
-        assert_eq!(inventory.slot(36), ItemStack { count: 32, item_id: 1 });
+        assert_eq!(inventory.carried(), ItemStack::new(1, 32));
+        assert_eq!(inventory.slot(36), ItemStack::new(1, 32));
 
         inventory.click(20, 1, ContainerInput::Pickup, false);
         assert_eq!(inventory.slot(20), ItemStack::one(1));
-        assert_eq!(inventory.carried(), ItemStack { count: 31, item_id: 1 });
+        assert_eq!(inventory.carried(), ItemStack::new(1, 31));
     }
 
     #[test]
     fn left_click_merges_onto_a_same_item_stack() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 10, item_id: 1 });
-        inventory.set_slot(37, ItemStack { count: 20, item_id: 1 });
-        inventory.set_carried(ItemStack { count: 10, item_id: 1 });
+        inventory.set_slot(36, ItemStack::new(1, 10));
+        inventory.set_slot(37, ItemStack::new(1, 20));
+        inventory.set_carried(ItemStack::new(1, 10));
         inventory.click(37, 0, ContainerInput::Pickup, false);
-        assert_eq!(inventory.slot(37), ItemStack { count: 30, item_id: 1 });
+        assert_eq!(inventory.slot(37), ItemStack::new(1, 30));
         assert!(inventory.carried().is_empty());
     }
 
@@ -583,25 +565,25 @@ mod tests {
         assert!(inventory.slot(36).is_empty());
         assert!(outcome.held_changed);
 
-        inventory.set_slot(20, ItemStack { count: 5, item_id: 7 });
+        inventory.set_slot(20, ItemStack::new(7, 5));
         let outcome = inventory.click(20, 0, ContainerInput::Throw, false);
         assert_eq!(outcome.dropped, vec![ItemStack::one(7)]);
-        assert_eq!(inventory.slot(20), ItemStack { count: 4, item_id: 7 });
+        assert_eq!(inventory.slot(20), ItemStack::new(7, 4));
 
-        inventory.set_carried(ItemStack { count: 3, item_id: 5 });
+        inventory.set_carried(ItemStack::new(5, 3));
         let outcome = inventory.click(-999, 0, ContainerInput::Throw, false);
         assert_eq!(outcome.dropped, vec![ItemStack::one(5)]);
-        assert_eq!(inventory.carried(), ItemStack { count: 2, item_id: 5 });
+        assert_eq!(inventory.carried(), ItemStack::new(5, 2));
         assert!(outcome.carried_changed);
     }
 
     #[test]
     fn give_fills_existing_then_empty_and_reports_full() {
         let mut inventory = Inventory::starting();
-        inventory.set_slot(36, ItemStack { count: 60, item_id: 1 });
-        let outcome = inventory.give(ItemStack { count: 10, item_id: 1 });
+        inventory.set_slot(36, ItemStack::new(1, 60));
+        let outcome = inventory.give(ItemStack::new(1, 10));
         assert_eq!(inventory.slot(36), ItemStack::of(1));
-        assert_eq!(inventory.slot(18), ItemStack { count: 6, item_id: 1 });
+        assert_eq!(inventory.slot(18), ItemStack::new(1, 6));
         assert!(outcome.stored);
         assert!(outcome.changed.contains(&36));
         assert!(outcome.changed.contains(&18));

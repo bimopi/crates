@@ -179,10 +179,7 @@ where
             for (slot, item_id, count) in &player.items {
                 self.inventory.set_slot(
                     *slot,
-                    ItemStack {
-                        count: *count,
-                        item_id: *item_id,
-                    },
+                    ItemStack::new(*item_id, *count),
                 );
             }
         }

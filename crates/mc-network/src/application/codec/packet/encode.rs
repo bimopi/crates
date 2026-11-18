@@ -21,6 +21,7 @@ pub fn encode_clientbound<E: JsonEncoder>(
 ) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::new();
     match packet {
+        ClientboundPacket::Combat(combat) => super::combat::encode(combat, &mut out)?,
         ClientboundPacket::StatusResponse(status) => {
             varint::write(&mut out, 0x00);
             writer::write_string(&mut out, &encoder.status(status));

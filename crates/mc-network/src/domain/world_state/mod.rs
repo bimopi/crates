@@ -194,6 +194,8 @@ pub struct WorldState {
     block_sim: super::scheduled_ticks::BlockSimulation,
     /// Reglas de juego (`/gamerule`).
     game_rules: mc_commands::domain::gamerules::GameRules,
+    /// Proyectiles, orbes de experiencia y muertes pendientes (`combat.rs`).
+    combat: CombatWorld,
 }
 
 impl Default for WorldState {
@@ -227,6 +229,7 @@ impl Default for WorldState {
             dimension: super::dimensions::Dimension::Overworld,
             block_sim: super::scheduled_ticks::BlockSimulation::default(),
             game_rules: mc_commands::domain::gamerules::GameRules::default(),
+            combat: CombatWorld::default(),
         }
     }
 }
@@ -249,6 +252,7 @@ include!("simulation.rs");
 include!("dimension.rs");
 include!("decoration.rs");
 include!("ticks.rs");
+include!("combat.rs");
 
 #[cfg(test)]
 mod tests {

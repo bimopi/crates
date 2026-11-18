@@ -521,10 +521,7 @@ where
             total += take;
             let left = stack.count - take;
             let rest = if left > 0 {
-                ItemStack {
-                    count: left,
-                    item_id: stack.item_id,
-                }
+                ItemStack { count: left, ..stack }
             } else {
                 ItemStack::empty()
             };

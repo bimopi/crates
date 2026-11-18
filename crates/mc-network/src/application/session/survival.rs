@@ -100,10 +100,9 @@ where
         if !self.joined {
             return Ok(());
         }
+        self.tick_combat()?;
         for damage in self.entities.take_damage(self.entity_id) {
-            if !self.creative && !self.dead {
-                self.apply_damage(damage.amount, damage.message)?;
-            }
+            self.receive_damage(damage)?;
         }
         self.autosave_player();
         let elapsed = self.vitals_at.elapsed();
@@ -156,6 +155,7 @@ where
             .unwrap_or_else(PoisonError::into_inner)
             .game_rules()
             .bool("keep_inventory");
+        self.on_combat_death(&text)?;
         if !keep_inventory {
             self.drop_inventory()?;
         }
@@ -234,6 +234,9 @@ where
             else {
                 continue;
             };
+            if self.hazard_immune(hazard) {
+                continue;
+            }
             let message = match hazard {
                 Hazard::Drown => format!("{} se ahogó", self.player_name),
                 Hazard::Lava => format!("{} intentó nadar en lava", self.player_name),

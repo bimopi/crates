@@ -478,7 +478,7 @@ pub fn stacks_for(item_id: i32, count: i32) -> Vec<ItemStack> {
     let mut stacks = Vec::new();
     while left > 0 {
         let take = left.min(MAX_STACK);
-        stacks.push(ItemStack { item_id, count: take });
+        stacks.push(ItemStack::new(item_id, take));
         left -= take;
     }
     stacks

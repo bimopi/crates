@@ -5,6 +5,7 @@ pub mod commands;
 pub mod console;
 pub mod hub;
 pub mod multiplayer;
+pub mod combat_tick;
 pub mod session;
 pub mod world_tick;
 pub mod worldgen_pool;

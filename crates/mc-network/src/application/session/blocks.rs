@@ -210,6 +210,7 @@ where
             PLAYER_ACTION_DROP_ITEM => return self.drop_held(false),
             PLAYER_ACTION_RELEASE_USE_ITEM => {
                 self.using_item = None;
+                self.release_combat_item()?;
                 return Ok(());
             }
             PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND => return self.swap_offhand(),
@@ -462,8 +463,11 @@ where
         if self.placement_blocked(target) || !has_support {
             return self.resend_block(target);
         }
-        if self.change_block(target, state)? && !self.creative {
-            self.consume_held()?;
+        if self.change_block(target, state)? {
+            if !self.creative {
+                self.consume_held()?;
+            }
+            self.after_block_placed(target, held.item_id)?;
         }
         Ok(())
     }
@@ -474,15 +478,17 @@ where
         if !self.creative && survival::break_time(state, held_item).is_none() {
             return self.resend_block(position);
         }
-        if self.change_block(position, BLOCK_STATE_AIR)? && !self.creative {
+        if self.change_block(position, BLOCK_STATE_AIR)? {
             // Como `ServerPlayerGameMode.destroyBlock`: sin la herramienta correcta no
             // hay botín ni cansancio; con ella decide la tabla de botín del bloque.
-            if survival::can_harvest(state, held_item) {
+            let harvested = !self.creative && survival::can_harvest(state, held_item);
+            if harvested {
                 for stack in self.harvest_drops(position, state, held_item) {
                     self.spawn_drop(position, stack)?;
                 }
                 self.note_exhaustion(0.005)?;
             }
+            self.after_block_broken(position, state, held_item, harvested)?;
         }
         Ok(())
     }

@@ -32,6 +32,7 @@ use mc_network::domain::world_rules::{WorldBorder, WorldRules};
 use mc_network::domain::{Players, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
 
+mod entity_loot;
 mod loot_drops;
 mod server_log;
 mod server_properties;
@@ -227,6 +228,8 @@ fn main() -> std::io::Result<()> {
             None
         }
     };
+    let entity_drops: Option<&dyn mc_network::ports::EntityDrops> =
+        block_drops.as_ref().map(|drops| drops as _);
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
         block_drops.as_ref().map(|drops| drops as _);
     let blocks = match BlockRegistry::load(&data_root.join("blocks.json")) {
@@ -385,10 +388,21 @@ fn main() -> std::io::Result<()> {
                         encoder,
                         block_drops,
                     );
+                    // Criaturas, proyectiles, orbes y explosiones de creeper (con su botín).
+                    mc_network::application::combat_tick::tick_for(
+                        world,
+                        players,
+                        &|entity_id| dimensions.player_dimension(entity_id) == dimension,
+                        chat,
+                        encoder,
+                        mc_network::application::combat_tick::Loot {
+                            blocks: block_drops,
+                            entities: entity_drops,
+                        },
+                    );
                     if dimension == Dimension::Overworld {
                         world_tick::tick_clock(world, chat, encoder);
                         world_tick::tick_weather(world, chat, encoder);
-                        world_tick::tick_mobs(world, players, chat, encoder);
                     }
                 }
             }

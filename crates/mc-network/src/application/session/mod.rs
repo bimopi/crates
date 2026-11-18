@@ -179,6 +179,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     hub: Option<&'a crate::application::hub::ServerHub>,
     /// Lo propio de esta conexión en el servidor multijugador.
     server: crate::application::multiplayer::SessionExtras,
+    /// Golpes, efectos, experiencia y objetos de uso (`combat.rs`).
+    combat: CombatState,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -270,6 +272,7 @@ where
             rules: WorldRules::default(),
             hub: None,
             server: crate::application::multiplayer::SessionExtras::default(),
+            combat: CombatState::new(),
         }
     }
 
@@ -564,6 +567,10 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::Combat(action) => {
+                self.handle_combat(action)?;
+                Ok(true)
+            }
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
                     self.respawn_after_death()?;
@@ -574,6 +581,7 @@ where
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
                         self.using_item = None;
+                        self.combat.attack_reset = Instant::now();
                         self.sync_equipment()?;
                     }
                 }
@@ -684,6 +692,7 @@ include!("blocks.rs");
 include!("drops.rs");
 include!("creatures.rs");
 include!("survival.rs");
+include!("combat.rs");
 include!("net.rs");
 include!("travel.rs");
 include!("decoration.rs");

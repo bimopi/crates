@@ -1,9 +1,47 @@
+use crate::domain::combat::damage::DamageKind;
 use crate::domain::{ItemStack, PlayerSnapshot};
 
+/// Daño que otra parte del servidor (otra sesión, el tic del mundo) deja en el buzón
+/// de un jugador. Lo aplica su propia sesión: escudo, armadura, empuje y muerte.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlayerDamage {
     pub amount: f32,
     pub message: String,
+    pub kind: DamageKind,
+    /// Entidad que lo causa (el jugador o la criatura que pega o dispara).
+    pub attacker: Option<i32>,
+    /// El que lo causa es una criatura: el daño se ajusta a la dificultad.
+    pub from_mob: bool,
+    /// Desde dónde llega, para el escudo y el empuje.
+    pub source: Option<(f64, f64, f64)>,
+    /// Empuje extra en la dirección del golpe: fuerza y dirección `(x, z)`.
+    pub extra_push: Option<(f64, (f64, f64))>,
+    /// Segundos que deja inútil el escudo si lo para (hachas).
+    pub disables_shield_seconds: f32,
+    /// Llevar al jugador a otro sitio antes del daño (perla de ender).
+    pub teleport: Option<(f64, f64, f64)>,
+}
+
+impl PlayerDamage {
+    /// Daño sin tipo (`minecraft:generic`): no lo para la armadura ni empuja.
+    pub fn new(amount: f32, message: String) -> Self {
+        Self {
+            amount,
+            message,
+            kind: DamageKind::Generic,
+            attacker: None,
+            from_mob: false,
+            source: None,
+            extra_push: None,
+            disables_shield_seconds: 0.0,
+            teleport: None,
+        }
+    }
+
+    pub fn with_kind(mut self, kind: DamageKind) -> Self {
+        self.kind = kind;
+        self
+    }
 }
 
 pub trait PlayerRegistry {
@@ -28,5 +66,12 @@ pub trait PlayerRegistry {
     /// pueden contarlos sin copiar a nadie.
     fn count(&self) -> usize {
         self.snapshot().len()
+    }
+    /// Marca si al jugador se le puede atacar (supervivencia y vivo). Por defecto no
+    /// guarda nada; el adaptador en memoria sí, para la IA de las criaturas.
+    fn set_vulnerable(&self, _entity_id: i32, _vulnerable: bool) {}
+    /// ¿Se le puede atacar? Por defecto sí.
+    fn is_vulnerable(&self, _entity_id: i32) -> bool {
+        true
     }
 }

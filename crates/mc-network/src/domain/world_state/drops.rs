@@ -146,7 +146,7 @@ impl WorldState {
             let mut other = index + 1;
             while other < self.drops.len() {
                 if !self.drops[other].visible
-                    || self.drops[index].stack.item_id != self.drops[other].stack.item_id
+                    || !self.drops[index].stack.stacks_with(self.drops[other].stack)
                     || self.drops[other].stack.is_empty()
                 {
                     other += 1;
@@ -159,7 +159,7 @@ impl WorldState {
                     other += 1;
                     continue;
                 }
-                let room = MAX_STACK - self.drops[index].stack.count;
+                let room = self.drops[index].stack.max_stack().min(MAX_STACK) - self.drops[index].stack.count;
                 if room <= 0 {
                     other += 1;
                     continue;

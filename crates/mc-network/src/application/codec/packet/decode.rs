@@ -189,6 +189,12 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x1C) => ServerboundPacket::KeepAlive {
             id: reader.read_i64()?,
         },
+        (ProtocolState::Play, combat_id) if super::combat::is_combat(combat_id) => {
+            match super::combat::decode(combat_id, &mut reader) {
+                Some(action) => ServerboundPacket::Combat(action?),
+                None => return Ok(Decoded::Unknown { id }),
+            }
+        }
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
             return Ok(match super::server::decode(state, id, &mut reader)? {
                 Some(packet) => Decoded::Packet(ServerboundPacket::Server(packet)),

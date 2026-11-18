@@ -1,3 +1,4 @@
+mod combat;
 mod decode;
 mod encode;
 mod server;

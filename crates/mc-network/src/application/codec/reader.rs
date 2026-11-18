@@ -62,6 +62,11 @@ impl<'a> Reader<'a> {
         self.take(count).map(|_| ())
     }
 
+    /// Los siguientes `count` bytes tal cual (p. ej. el valor de un componente con longitud).
+    pub fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
+        self.take(count)
+    }
+
     pub fn read_uuid(&mut self) -> Result<Uuid, CodecError> {
         let mut array = [0u8; 16];
         array.copy_from_slice(self.take(16)?);

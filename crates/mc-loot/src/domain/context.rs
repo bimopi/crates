@@ -1,3 +1,4 @@
+use super::entity::EntitySnapshot;
 use crate::ports::WorldView;
 
 /// Herramienta con la que se rompe: nombre del objeto y nivel de cada encantamiento.
@@ -52,6 +53,12 @@ pub struct LootContext<'a> {
     pub has_entity: bool,
     pub world: Option<&'a dyn WorldView>,
     pub luck: f32,
+    /// La criatura que muere (`this` en las tablas de entidades).
+    pub this_entity: Option<&'a EntitySnapshot>,
+    /// Quien la mató (`attacker` y `direct_attacker`).
+    pub attacker: Option<&'a EntitySnapshot>,
+    /// La mató un jugador o la golpeó hace poco (`killed_by_player`).
+    pub killed_by_player: bool,
 }
 
 impl<'a> LootContext<'a> {

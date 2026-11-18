@@ -51,6 +51,8 @@ pub enum ServerboundPacket {
     ClientInformation {
         view_distance: i32,
     },
+    /// Golpes, interacción con entidades, balanceo del brazo y correr (`domain::combat`).
+    Combat(super::combat::packets::CombatAction),
     /// Usar el objeto de una mano. `yaw` y `pitch` son la mirada del cliente, en grados.
     UseItem {
         hand: i32,
@@ -117,6 +119,8 @@ pub struct PlayerInfoEntry {
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientboundPacket {
+    /// Golpes, criaturas, experiencia, efectos, sonidos y partículas (`domain::combat`).
+    Combat(super::combat::packets::CombatPacket),
     StatusResponse(ServerStatus),
     PongResponse {
         time: i64,
