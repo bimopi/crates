@@ -47,8 +47,9 @@ impl GatewayConfig {
             max_players,
             port,
             java_version: java_version.to_owned(),
-            advertised_protocol: 827,
-            advertised_version: "1.21.100".to_owned(),
+            // 2225 es el protocolo de Bedrock 26.60 a 26.62 (esquemas de Mojang de la 1.26.62).
+            advertised_protocol: 2225,
+            advertised_version: "1.26.62".to_owned(),
         }
     }
 }
@@ -310,30 +311,68 @@ impl Gateway {
     }
 }
 
-/// Paquetes de juego del cliente: ajustes de red y login.
-fn game_packet(peer: &mut Peer, packet: &GamePacket, config: &GatewayConfig) -> Vec<Vec<u8>> {
+/// Respuesta de la capa de juego, igual por RakNet y por NetherNet.
+pub struct GameReply {
+    pub packets: Vec<GamePacket>,
+    /// Si el lote de salida lleva el byte de compresión.
+    pub compress: bool,
+    /// Compresión de los lotes que lleguen después de esta respuesta.
+    pub compression: bool,
+    pub close: bool,
+    pub note: Option<String>,
+}
+
+/// Ajustes de red y, en el login, el aviso de que el mundo aún no se traduce.
+pub fn reply(packet: &GamePacket, config: &GatewayConfig, compression: bool) -> Option<GameReply> {
     match packet.id {
         REQUEST_NETWORK_SETTINGS => {
             let protocol = Bytes::new(&packet.body).i32_be().unwrap_or(0);
             if protocol < MIN_BEDROCK_PROTOCOL {
-                peer.closing = true;
-                return peer.send(&encode_batch(&[play_status(PLAY_STATUS_FAILED_CLIENT)], false));
+                return Some(GameReply {
+                    packets: vec![play_status(PLAY_STATUS_FAILED_CLIENT)],
+                    compress: false,
+                    compression,
+                    close: true,
+                    note: Some(format!("Bedrock: protocolo {protocol}, demasiado viejo")),
+                });
             }
-            let out = peer.send(&encode_batch(&[network_settings()], false));
-            peer.compression = true;
-            out
+            Some(GameReply {
+                packets: vec![network_settings()],
+                compress: false,
+                compression: true,
+                close: false,
+                note: Some(format!("Bedrock: ajustes de red, protocolo {protocol}")),
+            })
         }
         LOGIN => {
             let login = parse_login(&packet.body).ok();
             let name = login.as_ref().and_then(|login| login.name.clone());
-            let protocol = login.map_or(0, |login| login.protocol);
-            peer.closing = true;
-            let mut out = peer.send(&encode_batch(&[disconnect(&explanation(config, name.as_deref(), protocol))], true));
-            out.extend(peer.send(&[DISCONNECTION_NOTIFICATION]));
-            out
+            let protocol = login.as_ref().map(|login| login.protocol).unwrap_or(0);
+            let who = name.clone().unwrap_or_else(|| "sin nombre".to_owned());
+            Some(GameReply {
+                packets: vec![disconnect(&explanation(config, name.as_deref(), protocol))],
+                compress: true,
+                compression,
+                close: true,
+                note: Some(format!("Bedrock: {who} (protocolo {protocol}) conectó; el mundo aún no se traduce")),
+            })
         }
-        _ => Vec::new(),
+        _ => None,
     }
+}
+
+/// Paquetes de juego del cliente: ajustes de red y login.
+fn game_packet(peer: &mut Peer, packet: &GamePacket, config: &GatewayConfig) -> Vec<Vec<u8>> {
+    let Some(reply) = reply(packet, config, peer.compression) else {
+        return Vec::new();
+    };
+    peer.compression = reply.compression;
+    peer.closing = reply.close;
+    let mut out = peer.send(&encode_batch(&reply.packets, reply.compress));
+    if packet.id == LOGIN {
+        out.extend(peer.send(&[DISCONNECTION_NOTIFICATION]));
+    }
+    out
 }
 
 /// Lo que ve el jugador Bedrock: la conexión funciona, el juego aún no se traduce.
@@ -411,7 +450,7 @@ mod tests {
         assert_eq!(&pong[9..17], &0x1234i64.to_be_bytes());
         assert_eq!(&pong[17..33], &MAGIC);
         let motd = String::from_utf8(pong[35..].to_vec()).unwrap();
-        assert!(motd.starts_with("MCPE;Crate;827;1.21.100;0;20;4660;"), "{motd}");
+        assert!(motd.starts_with("MCPE;Crate;2225;1.26.62;0;20;4660;"), "{motd}");
     }
 
     #[test]

@@ -1,9 +1,10 @@
 //! Puerta Bedrock (fase 10 del ROADMAP).
 //!
 //! Lo que hay: el listener UDP con RakNet (ping de la lista de servidores, apertura de
-//! conexión, marcos fiables con trozos y acuses), la capa de juego (lotes `0xFE`,
-//! compresión), los ajustes de red y el `Login` sin cuenta (se lee el nombre del
-//! jugador de los JWT, sin verificar firmas: modo offline como el Java).
+//! conexión, marcos fiables con trozos y acuses) y, en el mismo puerto, NetherNet para
+//! los clientes 26.60 o más nuevos (`GET`/`POST /v1/join` por TCP y el juego por WebRTC).
+//! La capa de juego (lotes, compresión, ajustes de red y `Login` sin verificar firmas)
+//! es la misma en los dos transportes.
 //!
 //! Lo que falta para jugar, y que el cliente ve explicado al entrar: `StartGame`,
 //! paquetes de recursos, el mundo en subchunks con los estados de bloque de Bedrock,
@@ -18,5 +19,6 @@ pub mod adapters;
 pub mod application;
 pub mod domain;
 
+pub use adapters::nethernet::NetherNetGateway;
 pub use adapters::udp::BedrockGateway;
 pub use application::connection::GatewayConfig;

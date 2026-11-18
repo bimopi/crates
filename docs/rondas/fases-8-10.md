@@ -88,6 +88,7 @@ Pruebas:
   - `RequestNetworkSettings` → `NetworkSettings`. Los protocolos anteriores al 649 reciben `PlayStatus` de cliente viejo;
   - `Login` offline: se lee el nombre de los JWT sin verificar firmas, también con el formato nuevo `Certificate`.
 - Tras el `Login`, el cliente recibe un `Disconnect` que explica la situación: la conexión funciona, pero el mundo, las entidades y el inventario aún no se traducen, y puede entrar con Java 26.3, 26.2 o 26.1. Al arrancar con el interruptor encendido, el servidor escribe lo mismo en la consola.
+- Desde entonces se añadió NetherNet en el mismo puerto (TCP `/v1/join` y WebRTC). Un cliente 26.62 entra por ahí. El anuncio es el protocolo 2225, no el 827. El trabajo de traducción está en [traduccion-bedrock.md](traduccion-bedrock.md).
 - Pruebas (14): bytes de ping/pong, apertura, conjuntos de marcos, ACK/NACK, trozos, lote de `RequestNetworkSettings`, login con los dos formatos, el flujo entero hasta el rechazo y un ping por un socket real en 127.0.0.1.
 
 ### `server.properties`
@@ -109,4 +110,4 @@ Ni un cliente Java 26.2 o 26.1 ni un cliente Bedrock se han conectado. Todo est�
 - que la respuesta a `SELECT_KNOWN_PACKS` con varias versiones de `core` funcione;
 - el orden de los campos de `ENTITY_POSITION_SYNC` en 26.3;
 - las reglas de sustitución de bloques nuevos;
-- el MOTD y el protocolo anunciado en Bedrock (827 / 1.21.100 está puesto a mano).
+- el MOTD de Bedrock (el protocolo anunciado quedó en 2225 / 1.26.62).

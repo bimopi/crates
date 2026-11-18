@@ -4,7 +4,18 @@
 
 # Estado del mundo en tiempo de ejecución (lo escribe el servidor)
 /world-overrides.txt
+/world-gamerules.txt
+/block-entities.txt
 /players.txt
+/player-progress/
+/region/
+/DIM-1/
+/DIM1/
+/ops.json
+/whitelist.json
+/banned-players.json
+/banned-ips.json
+/logs/
 
 # Sistema operativo
 .DS_Store

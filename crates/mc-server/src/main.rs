@@ -34,7 +34,7 @@ use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::world_rules::{WorldBorder, WorldRules};
 use mc_network::domain::{Players, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
-use mc_bedrock::{BedrockGateway, GatewayConfig};
+use mc_bedrock::{BedrockGateway, GatewayConfig, NetherNetGateway};
 use mc_protocol_java::{JavaCompatibility, TranslatingTransport};
 
 mod entity_loot;
@@ -374,8 +374,9 @@ fn main() -> std::io::Result<()> {
             }
         }
     });
-    // Puerta Bedrock (fase 10): RakNet y login; explica al cliente lo que aún no se traduce.
-    let bedrock = if properties.enable_bedrock_compatibility {
+    // Puerta Bedrock (fase 10): RakNet por UDP y NetherNet por TCP, en el mismo puerto.
+    // El login explica que el mundo aún no se traduce.
+    let (bedrock, nethernet) = if properties.enable_bedrock_compatibility {
         let config = GatewayConfig::new(
             "Crate",
             properties.max_players,
@@ -387,7 +388,7 @@ fn main() -> std::io::Result<()> {
             .ok()
             .and_then(|mut addresses| addresses.next())
             .unwrap_or_else(|| std::net::SocketAddr::from(([0, 0, 0, 0], properties.bedrock_port)));
-        match BedrockGateway::bind(bedrock_address, config) {
+        let udp = match BedrockGateway::bind(bedrock_address, config.clone()) {
             Ok(gateway) => {
                 server_log::info(&format!(
                     "puerta Bedrock en UDP {host}:{}: acepta la conexión y el login, pero aún no traduce el mundo",
@@ -399,9 +400,10 @@ fn main() -> std::io::Result<()> {
                 server_log::error(&format!("no se pudo abrir la puerta Bedrock en UDP {}: {error}", properties.bedrock_port));
                 None
             }
-        }
+        };
+        (udp, Some(NetherNetGateway::new(bedrock_address, config)))
     } else {
-        None
+        (None, None)
     };
 
     // El hub vive lo que el proceso: los ganchos de comandos le mandan órdenes a las
@@ -416,6 +418,9 @@ fn main() -> std::io::Result<()> {
                     server_log::error(&format!("la puerta Bedrock se cerró: {error}"));
                 }
             });
+        }
+        if let Some(nethernet) = nethernet {
+            scope.spawn(move || nethernet.run(stopping, server_log::info));
         }
         let players = &players;
         let positions = &positions;

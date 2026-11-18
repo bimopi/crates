@@ -4,7 +4,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-# Puerta Bedrock: RakNet sobre UDP, el inicio de sesión sin cuenta de Microsoft y un
-# rechazo claro mientras falte la traducción del mundo (fase 10 del ROADMAP).
+# Puerta Bedrock: RakNet sobre UDP y NetherNet (HTTP /v1/join y WebRTC) para los
+# clientes 26.60 en adelante. El inicio de sesión lee el nombre sin verificar la
+# cuenta de Microsoft y explica que el mundo aún no se traduce.
 [dependencies]
+bytes = "1"
 flate2 = "1"
+futures = "0.3"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-nethernet = { path = "../../work/axolotl-upstream/crates/tokio-nethernet", features = ["endpoint"] }

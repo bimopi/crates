@@ -56,7 +56,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 ### Compatibilidad (fase 10)
 
 - `mc-protocol-java`: traductor en el transporte para clientes Java 26.2 (776) y 26.1 (775) con `enable-java-compatibility=true` (solo con `server-version=26.3`). Tablas de bloques, objetos, entidades, sonidos, menús, registros y tags por versión.
-- `mc-bedrock`: puerta RakNet con login offline en `bedrock-port`; acepta la conexión y explica al cliente que el mundo aún no se traduce.
+- `mc-bedrock`: puerta RakNet (UDP) y NetherNet (TCP `GET`/`POST /v1/join` y WebRTC) en `bedrock-port`. Un cliente 26.62 entra, hace el login y recibe un `Disconnect`: el mundo todavía no se traduce. El encargo del módulo de traducción está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md).
 
 ## Diferencias con vanilla que hay que conocer
 
@@ -69,7 +69,7 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Pistones** sin `moving_piston` ni slime/miel; **árboles por retoño** simples (los de la generación sí son los de vanilla).
 - **Dispensadores**: sueltan el objeto (sin los comportamientos especiales de flechas, cubos o fuegos artificiales) y el soltador no mete en el contenedor de delante.
 - **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
-- **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2/26.1 ni Bedrock se ha conectado de verdad.
+- **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 sí entra por NetherNet y se desconecta al terminar el login.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
 - `view-distance` se lee pero no se aplica (el cliente pide hasta 10). `online-mode=true` sigue en offline.
 - **El origen puede caer encima de un árbol**: la aparición usa la columna más alta (hojas incluidas) del chunk (0,0), que con la decoración es la copa de un roble (y = 83 con la semilla fija; el suelo está en y = 71). Por eso la parte del cofre de la prueba ignorada `containers_e2e` (que pone el cofre en el suelo de al lado) ya no pasa; la de la rejilla 2×2 sí (con `gamemode=creative`). Falta buscar el sitio de aparición como `PlayerSpawnFinder`.
@@ -145,9 +145,14 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 ### 10. Compatibilidad
 
 - Java 1.21–1.21.11 (767–774): un paso `26.1 → 1.21.11` con sus tablas.
-- Traducir los paquetes que hoy se descartan (chat de jugador, comandos, combate, recetas, objetos con componentes).
-- Bedrock: `StartGame`, recursos, biomas, objetos, subchunks con estados de Bedrock, entidades, inventario, movimiento y chat.
-- Probar con clientes reales 26.2, 26.1 y Bedrock.
+- Traducir los paquetes Java que hoy se descartan (chat de jugador, comandos, combate, recetas, objetos con componentes).
+- **Traducción Bedrock, que es el trabajo siguiente.** El detalle, las firmas y el orden están en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md). En corto:
+  1. Un `BedrockBridge` que implementa `Transport` y se lo pasa a `Session::run`. La sesión sigue hablando solo Java 26.3.
+  2. Dejar de mandar `Disconnect` en el `Login`. Mandar `PlayStatus`, recursos vacíos y `StartGame`.
+  3. `LevelChunkWithLight` → subchunks con runtime ids de Bedrock (`subchunks`, `runtime_id`), no con el id de estado Java.
+  4. `PlayerAuthInput` → `MovePlayer`, y romper o colocar → `PlayerAction` y `UseItemOn`.
+  5. Después, y solo después: inventario, entidades, chat, vida, contenedores y combate.
+- Probar con clientes reales 26.2 y 26.1. Bedrock 26.62 ya entra; falta que juegue.
 
 ## Qué no entra en el camino cercano
 

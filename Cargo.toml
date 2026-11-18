@@ -12,6 +12,8 @@ members = [
     "crates/mc-bedrock",
     "crates/mc-server",
 ]
+# `work/` es otro workspace (axolotl). Sin excluirlo, Cargo atribuye sus crates a este.
+exclude = ["work"]
 
 [workspace.package]
 version = "0.1.0"
