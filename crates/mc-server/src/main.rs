@@ -33,6 +33,8 @@ use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::world_rules::{WorldBorder, WorldRules};
 use mc_network::domain::{Players, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
+use mc_bedrock::{BedrockGateway, GatewayConfig};
+use mc_protocol_java::{JavaCompatibility, TranslatingTransport};
 
 mod entity_loot;
 mod loot_drops;
@@ -326,6 +328,13 @@ fn main() -> std::io::Result<()> {
         }));
     }
     let listener = TcpListener::bind((address.0.as_str(), address.1))?;
+    // Clientes Java 26.2 y 26.1 traducidos en el transporte (fase 10).
+    let java_compatibility = JavaCompatibility {
+        enabled: properties.enable_java_compatibility,
+    };
+    if java_compatibility.enabled {
+        server_log::info(&format!("compatibilidad Java: se traducen clientes 26.2 y 26.1 a {}", game_version.name));
+    }
     let status = StaticStatus::new(ServerStatus {
         description: properties.motd.clone(),
         favicon: favicon(Path::new("server-icon.png")),
@@ -364,10 +373,46 @@ fn main() -> std::io::Result<()> {
             }
         }
     });
+    // Puerta Bedrock (fase 10): RakNet y login; explica al cliente lo que aún no se traduce.
+    let bedrock = if properties.enable_bedrock_compatibility {
+        let config = GatewayConfig::new(
+            "Crate",
+            properties.max_players,
+            properties.bedrock_port,
+            game_version.name,
+        );
+        // En la misma dirección que el servidor Java (`server-ip`).
+        let bedrock_address = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), properties.bedrock_port))
+            .ok()
+            .and_then(|mut addresses| addresses.next())
+            .unwrap_or_else(|| std::net::SocketAddr::from(([0, 0, 0, 0], properties.bedrock_port)));
+        match BedrockGateway::bind(bedrock_address, config) {
+            Ok(gateway) => {
+                server_log::info(&format!(
+                    "puerta Bedrock en UDP {host}:{}: acepta la conexión y el login, pero aún no traduce el mundo",
+                    properties.bedrock_port
+                ));
+                Some(gateway)
+            }
+            Err(error) => {
+                server_log::error(&format!("no se pudo abrir la puerta Bedrock en UDP {}: {error}", properties.bedrock_port));
+                None
+            }
+        }
+    } else {
+        None
+    };
 
     let hub = &hub;
     let stopping = || shutdown::requested() || hub.stop_requested();
     thread::scope(|scope| {
+        if let Some(mut gateway) = bedrock {
+            scope.spawn(move || {
+                if let Err(error) = gateway.run(stopping) {
+                    server_log::error(&format!("la puerta Bedrock se cerró: {error}"));
+                }
+            });
+        }
         let players = &players;
         let positions = &positions;
         let world_path = &world_path;
@@ -561,7 +606,9 @@ fn main() -> std::io::Result<()> {
                     let data_root = &data_root;
                     scope.spawn(move || {
                         let peer = stream.peer_addr().ok();
-                        let transport = match TcpTransport::new(stream) {
+                        let transport = match TcpTransport::new(stream)
+                            .map(|tcp| TranslatingTransport::new(tcp, java_compatibility))
+                        {
                             Ok(transport) => transport,
                             Err(error) => {
                                 server_log::error(&format!("conexión {peer:?} no se pudo configurar: {error}"));

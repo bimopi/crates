@@ -44,6 +44,8 @@ pub struct ServerProperties {
     pub query_port: u16,
     pub view_distance: i32,
     pub player_movement_check: bool,
+    /// Puerto UDP de la puerta Bedrock (RakNet). Solo se abre con la compatibilidad Bedrock.
+    pub bedrock_port: u16,
 }
 
 impl Default for ServerProperties {
@@ -77,6 +79,7 @@ impl Default for ServerProperties {
             query_port: 25565,
             view_distance: 10,
             player_movement_check: true,
+            bedrock_port: 19132,
         }
     }
 }
@@ -144,6 +147,13 @@ impl ServerProperties {
             return Err(invalid_value("difficulty", &difficulty));
         }
         let op_permission_level: u8 = parse_value(&values, "op-permission-level", defaults.op_permission_level)?;
+        let bedrock_port = parse_value(&values, "bedrock-port", defaults.bedrock_port)?;
+        if bedrock_port == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "bedrock-port debe estar entre 1 y 65535",
+            ));
+        }
         Ok(Self {
             spawn_protection,
             simulation_distance,
@@ -177,20 +187,27 @@ impl ServerProperties {
             query_port: parse_value(&values, "query.port", defaults.query_port)?,
             view_distance: parse_value(&values, "view-distance", defaults.view_distance)?,
             player_movement_check: parse_bool(&values, "player-movement-check", defaults.player_movement_check)?,
+            bedrock_port,
         })
     }
 
+    /// La traducción Java solo existe para perfiles completos: hoy, servidor 26.3 con
+    /// clientes 26.2 y 26.1 (`mc-protocol-java`). La puerta Bedrock se puede encender:
+    /// acepta la conexión RakNet y el login y explica al cliente lo que aún falta.
     pub fn validate_compatibility_options(&self) -> io::Result<()> {
-        if self.enable_java_compatibility {
+        if self.enable_java_compatibility && self.server_version != JAVA_TRANSLATION_BASE {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
-                "la traducción entre versiones Java todavía no está disponible",
+                format!(
+                    "la traducción entre versiones Java solo existe con server-version={JAVA_TRANSLATION_BASE}, no con {}",
+                    self.server_version
+                ),
             ));
         }
-        if self.enable_bedrock_compatibility {
+        if self.enable_bedrock_compatibility && self.bedrock_port == self.server_port {
             return Err(io::Error::new(
-                io::ErrorKind::Unsupported,
-                "la compatibilidad con clientes Bedrock todavía no está disponible",
+                io::ErrorKind::InvalidInput,
+                "bedrock-port no puede ser el mismo que server-port",
             ));
         }
         Ok(())
@@ -239,6 +256,7 @@ impl ServerProperties {
             ("server-version", self.server_version.clone()),
             ("enable-java-compatibility", self.enable_java_compatibility.to_string()),
             ("enable-bedrock-compatibility", self.enable_bedrock_compatibility.to_string()),
+            ("bedrock-port", self.bedrock_port.to_string()),
             ("motd", self.motd.clone()),
             ("level-seed", self.level_seed.clone()),
             ("gamemode", self.gamemode.clone()),
@@ -284,6 +302,9 @@ impl ServerProperties {
         out
     }
 }
+
+/// Versión base para la que hay perfiles de traducción Java completos.
+const JAVA_TRANSLATION_BASE: &str = "26.3";
 
 fn parse_properties(text: &str) -> io::Result<HashMap<String, String>> {
     let mut values = HashMap::new();
@@ -390,24 +411,41 @@ mod tests {
     }
 
     #[test]
-    fn rejects_enabling_compatibility_until_adapters_exist() {
+    fn compatibility_switches_need_a_complete_profile() {
         let java = ServerProperties {
             enable_java_compatibility: true,
             ..ServerProperties::default()
         };
-        let error = java
-            .validate_compatibility_options()
-            .expect_err("el adaptador Java todavía no está implementado");
+        java.validate_compatibility_options()
+            .expect("26.3 tiene traducción para 26.2 y 26.1");
+        let other_base = ServerProperties {
+            enable_java_compatibility: true,
+            server_version: "26.2".to_owned(),
+            ..ServerProperties::default()
+        };
+        let error = other_base.validate_compatibility_options().unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 
         let bedrock = ServerProperties {
             enable_bedrock_compatibility: true,
             ..ServerProperties::default()
         };
-        let error = bedrock
+        bedrock
             .validate_compatibility_options()
-            .expect_err("el adaptador Bedrock todavía no está implementado");
-        assert_eq!(error.kind(), io::ErrorKind::Unsupported);
+            .expect("la puerta Bedrock arranca");
+        let same_port = ServerProperties {
+            enable_bedrock_compatibility: true,
+            bedrock_port: 25565,
+            ..ServerProperties::default()
+        };
+        assert!(same_port.validate_compatibility_options().is_err());
+    }
+
+    #[test]
+    fn parses_the_bedrock_port() {
+        let properties = ServerProperties::parse("bedrock-port=19133\n").unwrap();
+        assert_eq!(properties.bedrock_port, 19133);
+        assert!(ServerProperties::parse("bedrock-port=0").is_err());
     }
 
     #[test]

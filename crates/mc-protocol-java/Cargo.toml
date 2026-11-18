@@ -1,0 +1,11 @@
+[package]
+name = "mc-protocol-java"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Traductor de protocolo Java: deja entrar clientes de versiones anteriores a la
+# del servidor (hoy 26.2 y 26.1 hacia 26.3) traduciendo los paquetes en el transporte.
+[dependencies]
+mc-network = { path = "../mc-network" }
+flate2 = "1"

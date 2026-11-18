@@ -1,0 +1,10 @@
+[package]
+name = "mc-bedrock"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+# Puerta Bedrock: RakNet sobre UDP, el inicio de sesión sin cuenta de Microsoft y un
+# rechazo claro mientras falte la traducción del mundo (fase 10 del ROADMAP).
+[dependencies]
+flate2 = "1"
