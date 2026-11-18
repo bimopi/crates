@@ -32,6 +32,7 @@ En la consola del servidor: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, 
 Lo que no está en las notas de cada rama porque salió al juntarlas.
 
 - **Generación**: se quedó el programa compilado de `perf/worldgen-rapida`. Los acuíferos de la fase 4 evalúan sus seis funciones con ese mismo programa (`AquiferEval`, `CompiledAquifer` en `vanilla_chunk.rs`) y la densidad de cada bloque se guarda al rellenar la piedra; el intérprete de árbol (`VanillaWorldgen::eval`) no es seguro entre hilos y solo lo usan las pruebas y el generador del Nether/End (cada uno con su copia). El grupo de hilos es uno por datos, semilla y dimensión (`worldgen_pool::pool_for`), con `DimensionGen` por hilo. `Session::generators` y `return_generators` se borraron.
+- **Hilos**: generación y decoración usan un hilo por núcleo menos uno (`worldgen_pool::server_threads`), para dejarle un núcleo al tic.
 - **Decoración en paralelo** (`world_state/decoration.rs`): los centros se reparten en nueve clases por `(x mod 3, z mod 3)`; dentro de una clase las regiones de 3×3 no se tocan y se decoran a la vez. Mismo resultado que decorarlos de uno en uno en ese orden, con cualquier número de hilos. Sigue con el mundo bloqueado.
 - **Difusión entre dimensiones**: los ids de conexión de `LocalChat` son únicos en el proceso, así que un `send_to` se puede repartir entre los tres difusores. `AllDimensions` es un difusor que llega a todos (consola y RCON); `commands::world_scoped` decide qué va solo a la dimensión del mundo (bloques, luz, entidades) y qué a todos (chat, lista, marcadores, títulos, hora). Al viajar, la sesión apunta su id nuevo en el hub (`ServerHub::set_subscription`).
 - **Un solo `ItemStack`**: el de la fase 6 (parche de componentes internado, `Copy`). Para la fase 3: `damage()`/`with_damage()`/`damaged_by()`/`max_damage()`, `potion()`/`with_potion()` (id de registro de `Potions.java`) y los alias `stacks_with`/`max_stack`. Un literal `ItemStack { count, item_id }` ya no compila: usa `ItemStack::new(id, cantidad)` o `ItemStack { count, ..pila }`.
@@ -50,7 +51,7 @@ cargo clippy --workspace --all-targets      # sin avisos
 cargo test -p mc-network --lib decoration_tests -- --ignored   # decoración real y determinista
 ```
 
-Pruebas ignoradas contra un servidor en marcha (`MC_TEST_PORT`): `join_e2e`, `egg_e2e` (su jugador tiene que ser operador) y `containers_e2e`.
+Pruebas ignoradas contra un servidor en marcha: `join_e2e` y `egg_e2e` (puerto 25565; el jugador de `egg_e2e` tiene que ser operador) y `containers_e2e` (`MC_TEST_PORT`). Hoy el modo por defecto es supervivencia: pon `gamemode=creative` y borra `players.txt` antes de lanzarlas. Comprobado en esta integración contra el binario en `127.0.0.1`: arranque, consola (`op`, `list`, `time`, `effect`, `save-all`, `stop`), entrada completa, paquetes de la fase 6 al entrar y fabricar en la rejilla 2×2; la parte del cofre de `containers_e2e` falla porque el origen cae encima de un árbol (ver el ROADMAP).
 
 Rendimiento (en `--release`; el perfil tiene `lto = "fat"`):
 
