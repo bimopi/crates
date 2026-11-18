@@ -51,7 +51,6 @@ struct CombatState {
     absorption: f32,
     hurt: HurtCooldown,
     hurt_clock: Instant,
-    experience: Experience,
     using: Option<ItemUse>,
     /// El escudo no sirve hasta entonces (lo desactivó un hacha).
     shield_ready_at: Option<Instant>,
@@ -73,7 +72,6 @@ impl CombatState {
             absorption: 0.0,
             hurt: HurtCooldown::default(),
             hurt_clock: now,
-            experience: Experience::default(),
             using: None,
             shield_ready_at: None,
             last_feet: None,
@@ -859,7 +857,7 @@ where
             }
             "bucket"
         } else {
-            if let Some(potion) = stack.potion {
+            if let Some(potion) = stack.potion() {
                 for effect in effects::potion_effects(potion) {
                     self.give_effect(effect)?;
                 }
@@ -989,20 +987,13 @@ where
 
     // ---------- Experiencia ----------
 
-    fn send_experience(&mut self) -> Result<(), SessionError> {
-        let experience = self.combat.experience;
-        self.send(&ClientboundPacket::Combat(CombatPacket::Experience {
-            progress: experience.progress,
-            level: experience.level,
-            total: experience.total,
-        }))
-    }
-
     /// Suma puntos (de un orbe) con su sonido y el de subir de nivel cada cinco.
     fn add_experience(&mut self, points: i32) -> Result<(), SessionError> {
-        let before = self.combat.experience.level;
-        self.combat.experience.add_points(points);
-        let after = self.combat.experience.level;
+        // Una sola experiencia: la del progreso de la fase 6, que se guarda con el jugador.
+        let before = self.phase6.extras.experience.level;
+        self.phase6.extras.experience.add_points(points);
+        self.phase6.dirty = true;
+        let after = self.phase6.extras.experience.level;
         self.send_experience()?;
         if after > before && after % 5 == 0 {
             self.sound_here("minecraft:entity.player.levelup", SoundSource::Players, 1.0)?;
@@ -1063,8 +1054,9 @@ where
                 effect: effect.0,
             }))?;
         }
-        let drop = self.combat.experience.death_drop();
-        self.combat.experience = Experience::default();
+        let drop = self.phase6.extras.experience.death_drop();
+        self.phase6.extras.experience = Experience::default();
+        self.phase6.dirty = true;
         self.send_experience()?;
         if drop > 0 {
             if let Some(feet) = self.feet() {

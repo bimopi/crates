@@ -102,6 +102,26 @@ impl<'a> Reader<'a> {
         rest
     }
 
+    pub fn read_i32(&mut self) -> Result<i32, CodecError> {
+        let mut array = [0u8; 4];
+        array.copy_from_slice(self.take(4)?);
+        Ok(i32::from_be_bytes(array))
+    }
+
+    pub fn read_bool(&mut self) -> Result<bool, CodecError> {
+        Ok(self.read_u8()? != 0)
+    }
+
+    /// Bytes que quedan por leer.
+    pub fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    /// Lo que queda por leer, sin consumirlo.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.bytes[self.pos..]
+    }
+
     fn take(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
         let bytes = self.bytes;
         let end = self

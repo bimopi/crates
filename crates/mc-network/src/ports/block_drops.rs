@@ -26,4 +26,11 @@ pub trait BlockDrops: Send + Sync {
     fn experience(&self, _state: i32, _held_item: Option<i32>) -> i32 {
         0
     }
+
+    /// Como `drops`, con la pila entera de la mano: sus encantamientos activan el
+    /// toque de seda y la fortuna. Por defecto ignora los componentes.
+    fn drops_with_tool(&self, event: &BlockBreak, tool: ItemStack) -> Option<Vec<ItemStack>> {
+        let _ = tool;
+        self.drops(event)
+    }
 }

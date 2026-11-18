@@ -195,6 +195,17 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
                 None => return Ok(Decoded::Unknown { id }),
             }
         }
+        (
+            ProtocolState::Play,
+            super::progression::SERVERBOUND_PLACE_RECIPE
+            | super::progression::SERVERBOUND_RECIPE_BOOK_CHANGE_SETTINGS
+            | super::progression::SERVERBOUND_RECIPE_BOOK_SEEN_RECIPE
+            | super::progression::SERVERBOUND_RENAME_ITEM
+            | super::progression::SERVERBOUND_SEEN_ADVANCEMENTS,
+        ) => match super::progression::decode(id, &mut reader)? {
+            Some(packet) => ServerboundPacket::Progression(packet),
+            None => return Ok(Decoded::Unknown { id }),
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
             return Ok(match super::server::decode(state, id, &mut reader)? {
                 Some(packet) => Decoded::Packet(ServerboundPacket::Server(packet)),

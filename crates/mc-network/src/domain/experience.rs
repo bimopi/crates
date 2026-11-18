@@ -51,6 +51,21 @@ impl Experience {
         }
     }
 
+    /// `giveExperienceLevels`.
+    pub fn add_levels(&mut self, levels: i32) {
+        self.level = self.level.saturating_add(levels);
+        if self.level < 0 {
+            self.level = 0;
+            self.progress = 0.0;
+            self.total = 0;
+        }
+    }
+
+    /// `onEnchantmentPerformed` y el yunque: se gastan niveles enteros.
+    pub fn spend_levels(&mut self, levels: i32) {
+        self.add_levels(-levels);
+    }
+
     /// Lo que suelta el jugador al morir (`getBaseExperienceReward`): 7 por nivel, hasta 100.
     pub fn death_drop(&self) -> i32 {
         (self.level * 7).min(100)

@@ -105,25 +105,15 @@ pub struct Wear {
 }
 
 /// Gasta `amount` de la pila (`ItemStack.hurtAndBreak`). Lo que no se gasta no cambia.
+/// El desgaste es el componente `minecraft:damage` del modelo de componentes de la
+/// fase 6 (`ItemStack::damaged_by`): respeta `max_damage` del parche, el prototipo
+/// del objeto e `unbreakable`.
 pub fn wear(stack: ItemStack, amount: i32) -> Wear {
-    let unchanged = Wear { stack, broke: false };
-    if stack.is_empty() || amount <= 0 {
-        return unchanged;
+    if stack.is_empty() || amount <= 0 || !stack.is_damageable() {
+        return Wear { stack, broke: false };
     }
-    let Some(max) = max_damage(stack.item_id) else {
-        return unchanged;
-    };
-    let damage = stack.damage + amount;
-    if damage >= max {
-        return Wear {
-            stack: ItemStack::empty(),
-            broke: true,
-        };
-    }
-    Wear {
-        stack: ItemStack { damage, ..stack },
-        broke: false,
-    }
+    let after = stack.damaged_by(amount);
+    Wear { stack: after, broke: after.is_empty() }
 }
 
 #[cfg(test)]
@@ -154,9 +144,9 @@ mod tests {
     fn a_tool_breaks_on_its_last_use() {
         let pick = ItemStack::one(item("golden_pickaxe"));
         let used = wear(pick, 1);
-        assert_eq!(used.stack.damage, 1);
+        assert_eq!(used.stack.damage(), 1);
         assert!(!used.broke);
-        let almost = ItemStack { damage: 31, ..pick };
+        let almost = pick.with_damage(31);
         let broken = wear(almost, 1);
         assert!(broken.broke);
         assert!(broken.stack.is_empty());

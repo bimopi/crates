@@ -1,3 +1,1 @@
-pub mod progress_store;
-
-pub use progress_store::ProgressStore;
+//! Puertos del progreso: hoy el guardado lo hace quien lo usa (texto en `PlayerProgress`).

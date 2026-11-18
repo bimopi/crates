@@ -388,6 +388,11 @@ where
             self.change_block(partner_position, toggle.partner_state)?;
             return Ok(());
         }
+        // Cofres, hornos, mesas de trabajo y compostadores (fase 6).
+        if self.use_container_block(position, clicked_state)? {
+            return Ok(());
+        }
+        // Palancas, botones, repetidores... (fase 2).
         if self.use_component(position, clicked_state)? {
             return Ok(());
         }
@@ -463,7 +468,9 @@ where
         if self.placement_blocked(target) || !has_support {
             return self.resend_block(target);
         }
+        let state = self.adjust_placement(target, state)?;
         if self.change_block(target, state)? {
+            self.on_block_placed(target, state, held)?;
             if !self.creative {
                 self.consume_held()?;
             }
@@ -481,14 +488,18 @@ where
         if self.change_block(position, BLOCK_STATE_AIR)? {
             // Como `ServerPlayerGameMode.destroyBlock`: sin la herramienta correcta no
             // hay botín ni cansancio; con ella decide la tabla de botín del bloque.
-            let harvested = !self.creative && survival::can_harvest(state, held_item);
-            if harvested {
-                for stack in self.harvest_drops(position, state, held_item) {
-                    self.spawn_drop(position, stack)?;
-                }
+            let can_harvest = !self.creative && survival::can_harvest(state, held_item);
+            let harvested = if can_harvest {
                 self.note_exhaustion(0.005)?;
+                self.harvest_drops(position, state, held_item)
+            } else {
+                Vec::new()
+            };
+            // El contenido de los contenedores cae siempre (también en creativo).
+            for stack in self.on_block_broken(position, state, harvested) {
+                self.spawn_drop(position, stack)?;
             }
-            self.after_block_broken(position, state, held_item, harvested)?;
+            self.after_block_broken(position, state, held_item, can_harvest)?;
         }
         Ok(())
     }
@@ -502,13 +513,16 @@ where
     ) -> Vec<ItemStack> {
         let from_table = self.block_drops.and_then(|tables| {
             let neighbour = |dx: i32, dy: i32, dz: i32| self.block_state(position.offset((dx, dy, dz)));
-            tables.drops(&BlockBreak {
-                state,
-                held_item,
-                explosion_radius: None,
-                by_entity: true,
-                neighbour: &neighbour,
-            })
+            tables.drops_with_tool(
+                &BlockBreak {
+                    state,
+                    held_item,
+                    explosion_radius: None,
+                    by_entity: true,
+                    neighbour: &neighbour,
+                },
+                self.inventory.held(),
+            )
         });
         from_table.unwrap_or_else(|| {
             survival::dropped_item(state, held_item)

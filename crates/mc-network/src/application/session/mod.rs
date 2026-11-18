@@ -181,6 +181,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     server: crate::application::multiplayer::SessionExtras,
     /// Golpes, efectos, experiencia y objetos de uso (`combat.rs`).
     combat: CombatState,
+    /// Recetas, encantamientos, logros y entidades de bloque compartidos (fase 6).
+    gameplay: Option<&'a crate::application::gameplay::Gameplay>,
+    /// Menú abierto, experiencia y progreso de este jugador (fase 6).
+    phase6: Phase6,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -273,6 +277,8 @@ where
             hub: None,
             server: crate::application::multiplayer::SessionExtras::default(),
             combat: CombatState::new(),
+            gameplay: None,
+            phase6: Phase6::new(),
         }
     }
 
@@ -304,6 +310,7 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.tick_phase6()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
@@ -325,6 +332,7 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.tick_phase6()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
@@ -574,6 +582,8 @@ where
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
                     self.respawn_after_death()?;
+                } else if action == 1 {
+                    self.send_stats()?;
                 }
                 Ok(true)
             }
@@ -600,11 +610,24 @@ where
                 button,
                 click_type,
             } => {
-                self.handle_container_click(container_id, state_id, slot, button, click_type)?;
+                self.click_container(container_id, state_id, slot, button, click_type)?;
                 Ok(true)
             }
-            ServerboundPacket::ContainerButtonClick { .. } => Ok(true),
-            ServerboundPacket::ContainerClose { .. } => Ok(true),
+            ServerboundPacket::ContainerButtonClick {
+                container_id,
+                button_id,
+            } => {
+                self.click_container_button(container_id, button_id)?;
+                Ok(true)
+            }
+            ServerboundPacket::ContainerClose { container_id } => {
+                self.close_container(container_id)?;
+                Ok(true)
+            }
+            ServerboundPacket::Progression(packet) => {
+                self.handle_progression(packet)?;
+                Ok(true)
+            }
             ServerboundPacket::KeepAlive { id } => {
                 if id == self.keep_alive_id {
                     self.keep_alive_pending = None;
@@ -697,3 +720,5 @@ include!("net.rs");
 include!("travel.rs");
 include!("decoration.rs");
 include!("world_reactions.rs");
+include!("containers.rs");
+include!("progression.rs");

@@ -26,6 +26,9 @@ pub struct StoredPlayer {
     pub dimension: Dimension,
     /// Cama o ancla donde reaparece, si fijó una.
     pub respawn: Option<RespawnPoint>,
+    /// Componentes de las casillas que los tienen (nombre, encantamientos, daño...),
+    /// en el formato de texto de `domain::components::text_format`.
+    pub item_components: Vec<(usize, String)>,
 }
 
 pub trait PlayerStore {

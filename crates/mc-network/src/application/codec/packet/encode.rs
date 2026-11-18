@@ -501,6 +501,7 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x62);
             item::write(&mut out, *item);
         }
+        ClientboundPacket::Progression(packet) => super::progression::encode(&mut out, packet),
         ClientboundPacket::SetPlayerInventory { slot, item } => {
             varint::write(&mut out, 0x6e);
             varint::write(&mut out, *slot);

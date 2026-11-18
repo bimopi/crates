@@ -24,6 +24,8 @@ use mc_network::application::dimensions::{AllDimensions, Dimensions};
 use mc_network::application::hub::{PlayerOrder, ServerConfig, ServerHub, SAVE_NONE};
 use mc_network::application::{block_tick, world_tick};
 use mc_network::domain::dimensions::Dimension;
+use mc_network::application::gameplay::Gameplay;
+use mc_network::application::block_entity_tick;
 use mc_network::application::Session;
 use mc_network::domain::block_registry::BlockRegistry;
 use mc_network::domain::game_version::GameVersion;
@@ -221,17 +223,44 @@ fn main() -> std::io::Result<()> {
             for error in &summary.errors {
                 server_log::warn(&format!("tabla de botín ignorada: {error}"));
             }
-            Some(drops)
+            Some(std::sync::Arc::new(drops))
         }
         Err(error) => {
             server_log::warn(&format!("sin tablas de botín ({error}); cada bloque suelta su propio objeto"));
             None
         }
     };
+    // Fase 6: recetas, encantamientos, logros y entidades de bloque (cofres, hornos...).
+    let block_entities_path = PathBuf::from(
+        std::env::var("MC_BLOCK_ENTITIES_FILE").unwrap_or_else(|_| "block-entities.txt".to_owned()),
+    );
+    let progress_dir = PathBuf::from(
+        std::env::var("MC_PROGRESS_DIR").unwrap_or_else(|_| "player-progress".to_owned()),
+    );
+    let mut gameplay = Gameplay::load(&data_root, &catalog, Some(block_entities_path), Some(progress_dir));
+    if let Some(drops) = &block_drops {
+        gameplay = gameplay.with_chest_loot(Box::new(loot_drops::ChestLoot(drops.clone())));
+    }
+    server_log::info(&format!(
+        "recetas: {}, encantamientos: {}, logros: {}, entidades de bloque: {}",
+        gameplay.recipes.len(),
+        gameplay.enchantments.defs.len(),
+        gameplay.advancements.len(),
+        gameplay
+            .block_entities
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .len()
+    ));
+    for error in &gameplay.errors {
+        server_log::warn(&format!("dato ignorado: {error}"));
+    }
+    // Vive lo que el proceso: el guardado de `/save-all` también escribe sus entidades.
+    let gameplay: &'static Gameplay = Box::leak(Box::new(gameplay));
     let entity_drops: Option<&dyn mc_network::ports::EntityDrops> =
-        block_drops.as_ref().map(|drops| drops as _);
+        block_drops.as_deref().map(|drops| drops as _);
     let block_drops: Option<&dyn mc_network::ports::BlockDrops> =
-        block_drops.as_ref().map(|drops| drops as _);
+        block_drops.as_deref().map(|drops| drops as _);
     let blocks = match BlockRegistry::load(&data_root.join("blocks.json")) {
         Ok(blocks) => Some(Arc::new(blocks)),
         Err(error) => {
@@ -290,7 +319,11 @@ fn main() -> std::io::Result<()> {
     {
         let world_path = world_path.clone();
         let rules_path = rules_path.clone();
-        hub.set_saver(Box::new(move |_flush| save_world(dimensions, &world_path, &rules_path, false)));
+        hub.set_saver(Box::new(move |_flush| {
+            let saved = save_world(dimensions, &world_path, &rules_path, false);
+            gameplay.save_block_entities();
+            saved
+        }));
     }
     let listener = TcpListener::bind((address.0.as_str(), address.1))?;
     let status = StaticStatus::new(ServerStatus {
@@ -403,6 +436,9 @@ fn main() -> std::io::Result<()> {
                     if dimension == Dimension::Overworld {
                         world_tick::tick_clock(world, chat, encoder);
                         world_tick::tick_weather(world, chat, encoder);
+                        // Hornos, tolvas y compostadores: sus entidades de bloque son
+                        // del overworld (ver `use_container_block`).
+                        block_entity_tick::tick(world, gameplay, players, chat, encoder);
                     }
                 }
             }
@@ -435,6 +471,7 @@ fn main() -> std::io::Result<()> {
                     continue;
                 }
                 save_world(dimensions, world_path, rules_path, request == SAVE_NONE);
+                gameplay.save_block_entities();
             }
         });
         scope.spawn(move || {
@@ -551,6 +588,7 @@ fn main() -> std::io::Result<()> {
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }
+                        session = session.with_gameplay(gameplay);
                         if let Err(error) = session.run() {
                             server_log::warn(&format!("conexión {peer:?} terminada: {error:?}"));
                         }
@@ -578,6 +616,7 @@ fn main() -> std::io::Result<()> {
         while players.count() > 0 && started.elapsed() < SHUTDOWN_GRACE {
             thread::sleep(ACCEPT_POLL_INTERVAL);
         }
+        gameplay.save_block_entities();
     });
 
     // Salida limpia: el mundo queda escrito antes de terminar (también con `/save-off`).

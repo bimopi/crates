@@ -6,6 +6,8 @@ pub mod console;
 pub mod hub;
 pub mod multiplayer;
 pub mod combat_tick;
+pub mod block_entity_tick;
+pub mod gameplay;
 pub mod session;
 pub mod world_tick;
 pub mod worldgen_pool;

@@ -105,6 +105,8 @@ pub enum ServerboundPacket {
     },
     /// Paquetes del servidor multijugador: autocompletado, canales de plugin, ritmo de chunks...
     Server(ServerboundServerPacket),
+    /// Contenedores, libro de recetas y logros (fase 6).
+    Progression(super::progression_packets::ProgressionServerbound),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -356,4 +358,6 @@ pub enum ClientboundPacket {
     },
     /// Paquetes del servidor multijugador: comandos, chat, lista, marcadores, títulos...
     Server(ServerPacket),
+    /// Contenedores, experiencia, estadísticas, logros y libro de recetas (fase 6).
+    Progression(super::progression_packets::ProgressionPacket),
 }
