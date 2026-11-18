@@ -127,6 +127,7 @@ where
             } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
                 self.send_health()?;
             }
+            self.burn_in_fire(ticks)?;
             self.apply_hazards(ticks)?;
         }
         if ticks > 0 && !self.dead {

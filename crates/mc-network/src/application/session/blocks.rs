@@ -96,7 +96,11 @@ where
 
     /// Recalcula la energía de la redstone alrededor de `position` y avisa de los cambios.
     fn refresh_redstone(&mut self, position: BlockCoord) -> Result<(), SessionError> {
-        let changes = redstone::refresh(position, |near| self.block_state(near));
+        let changes = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wire_changes(position);
         let mut written = Vec::new();
         for change in changes {
             let changed = self
@@ -373,6 +377,9 @@ where
             self.change_block(partner_position, toggle.partner_state)?;
             return Ok(());
         }
+        if self.use_component(position, clicked_state)? {
+            return Ok(());
+        }
         // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
         match block_interaction::interaction(clicked_state) {
             Interaction::Toggle(state) => {
@@ -385,6 +392,9 @@ where
         // Los cubos no colocan bloques: se usan con `use_item`, con la mirada del cliente.
         let held = self.inventory.held();
         if !held.is_empty() && is_bucket(held.item_id) {
+            return Ok(());
+        }
+        if self.use_igniter(position, offset)? {
             return Ok(());
         }
         if !held.is_empty() {
@@ -429,6 +439,7 @@ where
         if !self.creative && self.inventory.held().is_empty() {
             return Ok(());
         }
+        let state = placement_rules::adjust(state, direction, hit_y, self.sent_yaw, self.sent_pitch);
         let target = position.offset(offset);
         let has_support = !matches!(
             neighbor_updates::drop_item_if_unsupported(target, state, |near| self.block_state(near)),

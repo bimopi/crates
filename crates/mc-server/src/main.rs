@@ -13,7 +13,7 @@ use mc_network::adapters::static_status::StaticStatus;
 use mc_network::adapters::tcp::TcpTransport;
 use mc_network::adapters::{dimension_worlds, world_file};
 use mc_network::application::dimensions::Dimensions;
-use mc_network::application::world_tick;
+use mc_network::application::{block_tick, world_tick};
 use mc_network::domain::dimensions::Dimension;
 use mc_network::application::Session;
 use mc_network::domain::game_version::GameVersion;
@@ -221,6 +221,14 @@ fn main() -> std::io::Result<()> {
                     world_tick::tick_falling(world, players, chat, &encoder);
                     world_tick::tick_fluids(world, chat, &encoder);
                     world_tick::tick_neighbor_updates_with_drops(world, players, chat, &encoder, block_drops);
+                    block_tick::tick_blocks_for(
+                        world,
+                        players,
+                        &|entity_id| dimensions.player_dimension(entity_id) == dimension,
+                        chat,
+                        &encoder,
+                        block_drops,
+                    );
                     if dimension == Dimension::Overworld {
                         world_tick::tick_clock(world, chat, &encoder);
                         world_tick::tick_weather(world, chat, &encoder);

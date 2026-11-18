@@ -1,5 +1,6 @@
 use super::block_breaking;
-use super::redstone_states::{is_lever_powered, wire_power};
+use super::redstone::signal::Signals;
+use super::scheduled_ticks::TickRandom;
 use super::survival;
 use super::{BlockCoord, ClientboundPacket, Uuid};
 
@@ -39,12 +40,10 @@ pub fn neighbours(position: BlockCoord) -> [BlockCoord; 6] {
     NEIGHBOURS.map(|delta| position.offset(delta))
 }
 
-/// Hay una palanca encendida o polvo con energía junto a `position`.
+/// ¿Le llega señal de redstone a `position`? (`hasNeighborSignal` de `TntBlock`:
+/// palancas, antorchas, polvo que apunta hacia él, bloques alimentados...)
 pub fn powered(state_at: impl Fn(BlockCoord) -> i32, position: BlockCoord) -> bool {
-    neighbours(position).into_iter().any(|near| {
-        let state = state_at(near);
-        is_lever_powered(state) || wire_power(state).is_some_and(|power| power > 0)
-    })
+    Signals::new(&state_at).has_neighbor_signal(position)
 }
 
 /// Todas las casillas de la esfera de radio `RADIUS` alrededor de `center`, incluida la central.
@@ -94,9 +93,10 @@ pub struct PrimedBody {
     pub on_ground: bool,
 }
 
-/// Mecha de un TNT que otra explosión enciende: 10 a 29 tics según su id.
-pub fn chain_fuse(entity_id: i32) -> i32 {
-    CHAIN_FUSE_MIN + entity_id.rem_euclid(CHAIN_FUSE_RANGE)
+/// Mecha de un TNT que otra explosión enciende, al azar como `TntBlock.wasExploded`:
+/// `nextInt(80 / 4) + 80 / 8`, de 10 a 29 tics. Antes dependía del id de la entidad.
+pub fn chain_fuse(random: &mut TickRandom) -> i32 {
+    random.next_int(CHAIN_FUSE_RANGE) + CHAIN_FUSE_MIN
 }
 
 /// Velocidad que una explosión en `center` añade a un TNT en `at`. `None` si está
@@ -253,7 +253,8 @@ mod tests {
             tnt
         ));
         let wire = tnt.offset((1, 0, 0));
-        let charged = wire_state(5, [false; 4]).expect("estado de polvo");
+        // Como vanilla, el polvo solo alimenta hacia donde apunta: aquí, al oeste (el TNT).
+        let charged = wire_state(5, [false, false, false, true]).expect("estado de polvo");
         assert!(powered(|near| if near == wire { charged } else { 0 }, tnt));
         let empty = wire_state(0, [false; 4]).expect("estado de polvo");
         assert!(!powered(|near| if near == wire { empty } else { 0 }, tnt));
@@ -261,11 +262,11 @@ mod tests {
     }
 
     #[test]
-    fn chain_fuse_is_between_10_and_29_ticks() {
-        for entity_id in -50..500 {
-            assert!((10..=29).contains(&chain_fuse(entity_id)));
-        }
-        assert_eq!(chain_fuse(7), 17);
+    fn chain_fuse_is_random_between_10_and_29_ticks() {
+        let mut random = TickRandom::new(9);
+        let fuses: Vec<i32> = (0..500).map(|_| chain_fuse(&mut random)).collect();
+        assert!(fuses.iter().all(|fuse| (10..=29).contains(fuse)));
+        assert!(fuses.contains(&10) && fuses.contains(&29), "cubre todo el rango");
     }
 
     #[test]

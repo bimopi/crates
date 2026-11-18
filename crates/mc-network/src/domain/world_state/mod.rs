@@ -190,6 +190,8 @@ pub struct WorldState {
     simulation: Option<(Vec<(i32, i32)>, i32)>,
     /// La dimensión de este mundo: decide qué ve el cliente de cada chunk.
     dimension: super::dimensions::Dimension,
+    /// Ticks programados, cambios por avisar y azar de la simulación de bloques.
+    block_sim: super::scheduled_ticks::BlockSimulation,
 }
 
 impl Default for WorldState {
@@ -221,6 +223,7 @@ impl Default for WorldState {
             edits_unsaved: HashSet::new(),
             simulation: None,
             dimension: super::dimensions::Dimension::Overworld,
+            block_sim: super::scheduled_ticks::BlockSimulation::default(),
         }
     }
 }
@@ -241,6 +244,7 @@ include!("storage.rs");
 include!("simulation.rs");
 include!("dimension.rs");
 include!("decoration.rs");
+include!("ticks.rs");
 
 #[cfg(test)]
 mod tests {
