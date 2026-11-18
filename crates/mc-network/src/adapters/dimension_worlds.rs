@@ -1,7 +1,7 @@
 //! Dónde se guarda cada dimensión y cómo se cargan las tres.
 //!
-//! Como vanilla: el overworld en la carpeta del mundo y el Nether y el End en
-//! `DIM-1` y `DIM1`. El overworld sigue usando el `world-overrides.txt` de siempre;
+//! Como en Java 26.3, las regiones están bajo `dimensions/minecraft/<dimensión>`.
+//! El overworld sigue usando el `world-overrides.txt` de siempre;
 //! las otras dos tienen el suyo dentro de su carpeta. Es el único punto donde se
 //! construyen los mundos, para que el guardado por regiones pueda colgar de aquí
 //! (`region_dir`).
@@ -23,17 +23,13 @@ pub fn world_path(overworld_file: &Path, dimension: Dimension) -> PathBuf {
     let name = overworld_file
         .file_name()
         .map_or_else(|| "world-overrides.txt".into(), |name| name.to_owned());
-    root.join(dimension.folder()).join(name)
+    root.join("dimensions").join("minecraft").join(dimension.key().trim_start_matches("minecraft:")).join(name)
 }
 
 /// Carpeta de regiones de una dimensión dentro de la carpeta del mundo
-/// (`region/`, `DIM-1/region/`, `DIM1/region/`).
+/// (`dimensions/minecraft/<dimensión>/region/`).
 pub fn region_dir(world_root: &Path, dimension: Dimension) -> PathBuf {
-    if dimension == Dimension::Overworld {
-        world_root.join("region")
-    } else {
-        world_root.join(dimension.folder()).join("region")
-    }
+    world_root.join("dimensions").join("minecraft").join(dimension.key().trim_start_matches("minecraft:")).join("region")
 }
 
 /// Carga los tres mundos, cada uno con su dimensión (sin regiones: solo el texto).
@@ -50,8 +46,7 @@ pub fn load_all(overworld_file: &Path) -> io::Result<[WorldState; 3]> {
     ])
 }
 
-/// Carga los tres mundos y les cuelga su almacén de regiones (`region/`, `DIM-1/region`,
-/// `DIM1/region` junto al archivo del overworld). Las ediciones que aún traiga el texto
+/// Carga los tres mundos y les cuelga su almacén de regiones. Las ediciones que aún traiga el texto
 /// de una dimensión se migran a sus regiones y el texto queda con la cabecera.
 pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3]> {
     let root = overworld_file
@@ -95,10 +90,10 @@ mod tests {
     fn cada_dimensión_tiene_su_carpeta() {
         let base = Path::new("mundo/world-overrides.txt");
         assert_eq!(world_path(base, Dimension::Overworld), base);
-        assert_eq!(world_path(base, Dimension::Nether), Path::new("mundo/DIM-1/world-overrides.txt"));
-        assert_eq!(world_path(base, Dimension::End), Path::new("mundo/DIM1/world-overrides.txt"));
-        assert_eq!(region_dir(Path::new("mundo"), Dimension::End), Path::new("mundo/DIM1/region"));
-        assert_eq!(world_path(Path::new("w.txt"), Dimension::Nether), Path::new("DIM-1/w.txt"));
+        assert_eq!(world_path(base, Dimension::Nether), Path::new("mundo/dimensions/minecraft/the_nether/world-overrides.txt"));
+        assert_eq!(world_path(base, Dimension::End), Path::new("mundo/dimensions/minecraft/the_end/world-overrides.txt"));
+        assert_eq!(region_dir(Path::new("mundo"), Dimension::End), Path::new("mundo/dimensions/minecraft/the_end/region"));
+        assert_eq!(world_path(Path::new("w.txt"), Dimension::Nether), Path::new("dimensions/minecraft/the_nether/w.txt"));
     }
 
     #[test]

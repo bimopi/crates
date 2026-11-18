@@ -7,6 +7,10 @@ use std::path::Path;
 /// a medias, el archivo bueno queda intacto; `fs::write` lo truncaría antes de
 /// escribir y un cierre a medias puede vaciarlo.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
+    write_bytes(path, text.as_bytes())
+}
+
+pub fn write_bytes(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let directory = match path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
@@ -20,7 +24,7 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
     let mut temp = directory.to_path_buf();
     temp.push(format!(".{}.tmp", name.to_string_lossy()));
 
-    if let Err(error) = write_temp(&temp, text) {
+    if let Err(error) = write_temp(&temp, bytes) {
         let _ = fs::remove_file(&temp);
         return Err(error);
     }
@@ -32,9 +36,9 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// Crea el temporal, escribe todo y lo baja a disco antes del renombrado.
-fn write_temp(temp: &Path, text: &str) -> io::Result<()> {
+fn write_temp(temp: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = File::create(temp)?;
-    file.write_all(text.as_bytes())?;
+    file.write_all(bytes)?;
     file.sync_all()
 }
 

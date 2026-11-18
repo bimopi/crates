@@ -16,6 +16,7 @@ pub struct ServerProperties {
     pub enable_java_compatibility: bool,
     pub enable_bedrock_compatibility: bool,
     pub motd: String,
+    pub level_name: String,
     /// Semilla del mundo; vacía usa la de siempre de este servidor.
     pub level_seed: String,
     /// `survival`, `creative`, `adventure` o `spectator`.
@@ -58,6 +59,7 @@ impl Default for ServerProperties {
             enable_java_compatibility: false,
             enable_bedrock_compatibility: false,
             motd: "A Minecraft Server".to_owned(),
+            level_name: "world".to_owned(),
             level_seed: String::new(),
             gamemode: "survival".to_owned(),
             difficulty: "easy".to_owned(),
@@ -169,6 +171,7 @@ impl ServerProperties {
                 defaults.enable_bedrock_compatibility,
             )?,
             motd: text_value("motd", &defaults.motd),
+            level_name: text_value("level-name", &defaults.level_name),
             level_seed: text_value("level-seed", &defaults.level_seed),
             gamemode,
             difficulty,
@@ -258,6 +261,7 @@ impl ServerProperties {
             ("enable-bedrock-compatibility", self.enable_bedrock_compatibility.to_string()),
             ("bedrock-port", self.bedrock_port.to_string()),
             ("motd", self.motd.clone()),
+            ("level-name", self.level_name.clone()),
             ("level-seed", self.level_seed.clone()),
             ("gamemode", self.gamemode.clone()),
             ("difficulty", self.difficulty.clone()),

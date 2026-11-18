@@ -1,4 +1,5 @@
 use std::io::BufRead;
+mod world_layout;
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -133,7 +134,7 @@ fn save_world(
             let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
             let dirty = guard.take_dirty();
             let text = (!only_if_dirty || dirty).then(|| world_file::render(&guard));
-            let rules = (dimension == Dimension::Overworld && text.is_some()).then(|| guard.game_rules().to_text());
+            let rules = (dimension == Dimension::Overworld && text.is_some()).then(|| guard.game_rules().clone());
             (text, guard.take_unsaved_chunks(), guard.chunk_store(), rules)
         };
         if let Some(store) = store {
@@ -156,7 +157,12 @@ fn save_world(
             }
         }
         if let Some(rules) = rules {
-            if let Err(error) = atomic_file::write(rules_path, &rules) {
+            let result = if rules_path.extension().is_some_and(|ext| ext == "dat") {
+                mc_network::adapters::game_rules_file::save(rules_path, &rules)
+            } else {
+                atomic_file::write(rules_path, &rules.to_text())
+            };
+            if let Err(error) = result {
                 server_log::error(&format!("no se pudieron guardar las reglas de juego: {error}"));
                 ok = false;
             }
@@ -209,11 +215,29 @@ fn main() -> std::io::Result<()> {
     };
     server_log::info(&format!("datos del juego en {}", data_root.display()));
     let seed = properties.seed(WORLD_SEED);
-    let world_path = PathBuf::from(
-        std::env::var("MC_WORLD_FILE").unwrap_or_else(|_| "world-overrides.txt".to_owned()),
-    );
-    let rules_path = PathBuf::from(
-        std::env::var("MC_GAMERULES_FILE").unwrap_or_else(|_| "world-gamerules.txt".to_owned()),
+    let explicit_world = std::env::var_os("MC_WORLD_FILE").map(PathBuf::from);
+    let world_root = if let Some(path) = &explicit_world {
+        path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf()
+    } else {
+        PathBuf::from(&properties.level_name)
+    };
+    if world_root.as_os_str().is_empty() {
+        return Err(std::io::Error::other("level-name no puede estar vacío").into());
+    }
+    if explicit_world.is_some()
+        && !world_root.join("dimensions/minecraft").try_exists()?
+        && ["region", "DIM-1", "DIM1"].iter().any(|name| world_root.join(name).exists())
+    {
+        return Err(std::io::Error::other("MC_WORLD_FILE apunta al diseño antiguo; desactívalo para migrar el guardado predeterminado").into());
+    }
+    if world_root.join("level.dat").try_exists()? {
+        return Err(std::io::Error::other("El mundo contiene level.dat de vanilla; la importación NBT todavía no está soportada").into());
+    }
+    world_layout::prepare(&world_root, explicit_world.is_none().then_some(Path::new(".")))?;
+    let _world_lock = world_layout::lock(&world_root)?;
+    let world_path = explicit_world.unwrap_or_else(|| world_root.join("world-overrides.txt"));
+    let rules_path = std::env::var_os("MC_GAMERULES_FILE").map_or_else(
+        || world_root.join("data/minecraft/game_rules.dat"), PathBuf::from,
     );
     // Vive lo que el proceso: lo comparten las sesiones Java y la puerta Bedrock.
     let catalog: &'static RegistryCatalog = Box::leak(Box::new(load_catalog(&data_root)?));
@@ -235,11 +259,11 @@ fn main() -> std::io::Result<()> {
         }
     };
     // Fase 6: recetas, encantamientos, logros y entidades de bloque (cofres, hornos...).
-    let block_entities_path = PathBuf::from(
-        std::env::var("MC_BLOCK_ENTITIES_FILE").unwrap_or_else(|_| "block-entities.txt".to_owned()),
+    let block_entities_path = std::env::var_os("MC_BLOCK_ENTITIES_FILE").map_or_else(
+        || world_root.join("data/crate/block-entities.txt"), PathBuf::from,
     );
-    let progress_dir = PathBuf::from(
-        std::env::var("MC_PROGRESS_DIR").unwrap_or_else(|_| "player-progress".to_owned()),
+    let progress_dir = std::env::var_os("MC_PROGRESS_DIR").map_or_else(
+        || world_root.join("players/data"), PathBuf::from,
     );
     let mut gameplay = Gameplay::load(&data_root, catalog, Some(block_entities_path), Some(progress_dir));
     if let Some(drops) = &block_drops {
@@ -278,10 +302,28 @@ fn main() -> std::io::Result<()> {
     };
     // Un mundo y un difusor por dimensión: overworld, Nether y End.
     let mut loaded = dimension_worlds::load_all_with_regions(&world_path)?;
-    let stored_rules = std::fs::read_to_string(&rules_path).ok();
+    let stored_rules = if rules_path.extension().is_some_and(|ext| ext == "dat") {
+        match mc_network::adapters::game_rules_file::load(&rules_path) {
+            Ok(rules) => Some(rules),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                match std::fs::read_to_string(world_root.join("data/crate/world-gamerules.txt")) {
+                    Ok(text) => Some(GameRules::from_text(&text)),
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(error) => return Err(error.into()),
+                }
+            }
+            Err(error) => return Err(error.into()),
+        }
+    } else {
+        match std::fs::read_to_string(&rules_path) {
+            Ok(text) => Some(GameRules::from_text(&text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        }
+    };
     for world in &mut loaded {
-        if let Some(text) = &stored_rules {
-            world.restore_game_rules(GameRules::from_text(text));
+        if let Some(rules) = &stored_rules {
+            world.restore_game_rules(rules.clone());
         }
         // Como `forceDifficulty`: manda la dificultad de server.properties.
         world.set_difficulty(properties.difficulty_id());
@@ -302,9 +344,12 @@ fn main() -> std::io::Result<()> {
         ..WorldRules::default()
     };
     let players: &'static InMemoryPlayers = Box::leak(Box::new(InMemoryPlayers::default()));
-    let positions_path = PathBuf::from(
-        std::env::var("MC_PLAYERS_FILE").unwrap_or_else(|_| "players.txt".to_owned()),
-    );
+    let positions_path = if let Some(path) = std::env::var_os("MC_PLAYERS_FILE") {
+        PathBuf::from(path)
+    } else {
+        world_layout::migrate_player_positions(&world_root, Path::new("players.txt"))?;
+        world_root.join("players/data/players.txt")
+    };
     let positions: &'static PlayerPositions = Box::leak(Box::new(PlayerPositions::new(positions_path)?));
     let mut hub = ServerHub::new(ServerConfig {
         motd: properties.motd.clone(),

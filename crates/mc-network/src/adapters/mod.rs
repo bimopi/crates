@@ -1,5 +1,6 @@
 pub mod access_json;
 pub mod atomic_file;
+pub mod game_rules_file;
 pub mod data_pack;
 pub mod dimension_worlds;
 pub mod gameplay_data;
