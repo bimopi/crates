@@ -2,7 +2,9 @@
 //! `/effect`, `/xp` (`/experience`), `/enchant` y `/summon`. Leen sus argumentos como
 //! vanilla y llaman a los `CommandHooks` del `ServerHub`; quien implemente efectos,
 //! experiencia o encantamientos solo tiene que registrar sus ganchos.
-//! `/summon` ya invoca las criaturas que existen (vaca, cerdo, oveja y gallina).
+//! `/summon` ya invoca las criaturas que existen: las pasivas (vaca, cerdo, oveja,
+//! gallina) y las hostiles de la fase 3 (zombi, esqueleto, araña, creeper, enderman).
+//! Los ganchos del servidor están en `application/game_hooks.rs`.
 
 use std::sync::PoisonError;
 
@@ -179,6 +181,9 @@ fn summon(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         );
         host.broadcast(&mobs::add_packet(&mob));
         host.broadcast(&mobs::sync_packet(&mob));
+        if let Some(data) = mobs::data_packet(&mob) {
+            host.broadcast(&data);
+        }
         let name = Text::key(format!("entity.minecraft.{bare}"));
         success(host, Text::translatable("commands.summon.success", vec![name]), true);
         return Ok(1);

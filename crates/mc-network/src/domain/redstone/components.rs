@@ -40,6 +40,8 @@ const STONE_BUTTON_TICKS: i32 = 20;
 const WOODEN_BUTTON_TICKS: i32 = 30;
 /// Placas: 20 tics; las de peso, 10.
 const PLATE_TICKS: i32 = 20;
+/// `DispenserBlock.TRIGGER_DURATION`: 4 tics entre la señal y el disparo.
+const DISPENSER_DELAY: i32 = 4;
 const WEIGHTED_PLATE_TICKS: i32 = 10;
 
 fn has_neighbor_signal<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> bool {
@@ -122,6 +124,18 @@ pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCo
                 level.prime_tnt(position, tnt::PRIMED_FUSE_TICKS);
             }
         }
+        // `DispenserBlock.neighborChanged`: con señal (también la del bloque de encima,
+        // la "cuasi-conexión") se arma y dispara a los 4 tics; sin ella se desarma.
+        "dispenser" | "dropper" => {
+            let powered = has_neighbor_signal(level, position) || has_neighbor_signal(level, position.offset((0, 1, 0)));
+            let triggered = block_state::get_bool(state, "triggered") == Some(true);
+            if powered && !triggered {
+                level.schedule(position, DISPENSER_DELAY, priority::NORMAL);
+                level.set(position, block_state::with_bool(state, "triggered", true));
+            } else if !powered && triggered {
+                level.set(position, block_state::with_bool(state, "triggered", false));
+            }
+        }
         _ if block_state::in_tag(state, tag::BUTTONS) => attached_support(level, position, state),
         _ if block_state::in_tag(state, tag::PRESSURE_PLATES) => {
             let below = level.state(position.offset((0, -1, 0)));
@@ -181,6 +195,9 @@ pub fn tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) -> bool
         "redstone_torch" | "redstone_wall_torch" => torch_tick(level, position, state),
         "repeater" => repeater_tick(level, position, state),
         "comparator" => comparator_refresh(level, position, state),
+        // El disparo lo hace quien tiene el inventario (las entidades de bloque de la
+        // fase 6): aquí solo se apunta.
+        "dispenser" | "dropper" => level.sim().dispensed.push(position),
         "observer" => {
             if block_state::get_bool(state, "powered") == Some(true) {
                 level.set(position, block_state::with_bool(state, "powered", false));
@@ -781,6 +798,21 @@ mod tests {
         assert!(lit(&level, lamp));
         run(&mut level, 2);
         assert!(!powered(&level, observer));
+    }
+
+    #[test]
+    fn a_powered_dispenser_fires_once_per_pulse() {
+        let mut level = TestLevel::default();
+        let dropper = at(0, 1, 0);
+        level.named(dropper, "dropper");
+        level.set(at(1, 1, 0), block_state::default_state("redstone_block"));
+        run(&mut level, 1);
+        assert_eq!(block_state::get_bool(level.state(dropper), "triggered"), Some(true));
+        assert!(level.sim.dispensed.is_empty(), "dispara a los 4 tics");
+        run(&mut level, 5);
+        assert_eq!(level.sim.dispensed, vec![dropper]);
+        run(&mut level, 10);
+        assert_eq!(level.sim.dispensed.len(), 1, "un pulso, un disparo");
     }
 
     #[test]

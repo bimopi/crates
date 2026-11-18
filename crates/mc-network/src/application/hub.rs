@@ -74,6 +74,14 @@ pub enum PlayerOrder {
     RefreshPermissions,
     /// Un mensaje de sistema solo para él.
     Message(Text),
+    /// `/effect give`: efecto por id de registro, tics (-1 infinito), nivel y partículas.
+    EffectGive { effect: i32, ticks: i32, amplifier: i32, particles: bool },
+    /// `/effect clear`: uno o todos.
+    EffectClear { effect: Option<i32> },
+    /// `/xp add|set`, en puntos o en niveles.
+    Experience { amount: i32, levels: bool, set: bool },
+    /// `/enchant` sobre la pila de la mano (nombre completo del encantamiento).
+    Enchant { enchantment: String, level: i32 },
 }
 
 /// Lo que se sabe de un jugador conectado, más allá de su posición.
@@ -88,6 +96,10 @@ pub struct PlayerInfo {
     pub address: Option<String>,
     /// Id de su cola de difusión, para mandarle paquetes solo a él.
     pub subscription: u64,
+    /// Nivel de experiencia y puntos dentro del nivel (`/xp query`), al día con lo que
+    /// la sesión le manda al cliente.
+    pub xp_level: i32,
+    pub xp_points: i32,
 }
 
 struct PlayerLink {
@@ -435,6 +447,8 @@ mod tests {
             latency: 0,
             address: None,
             subscription: entity_id as u64,
+            xp_level: 0,
+            xp_points: 0,
         }
     }
 

@@ -90,6 +90,8 @@ impl FakeHost {
             latency: 0,
             address: Some("127.0.0.1".to_owned()),
             subscription: player.entity_id as u64,
+            xp_level: 0,
+            xp_points: 0,
         });
         self.players.push(player);
         inbox

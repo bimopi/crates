@@ -45,7 +45,7 @@ fn block_reacts(block: &BlockDef) -> bool {
     matches!(
         block.name,
         "redstone_lamp" | "redstone_torch" | "redstone_wall_torch" | "repeater" | "comparator"
-            | "redstone_wire" | "observer" | "lever" | "tnt" | "piston" | "sticky_piston"
+            | "redstone_wire" | "observer" | "lever" | "tnt" | "dispenser" | "dropper" | "piston" | "sticky_piston"
             | "piston_head" | "fire" | "soul_fire" | "sugar_cane" | "cactus" | "bamboo"
             | "bamboo_sapling" | "attached_melon_stem" | "attached_pumpkin_stem"
     ) || block.name.ends_with("_sapling")

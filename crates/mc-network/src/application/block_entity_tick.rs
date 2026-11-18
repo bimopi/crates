@@ -184,4 +184,58 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     for (position, items) in orphans {
         drop_stacks(world, players, broadcaster, encoder, position, &items);
     }
+    dispense(world, gameplay, players, broadcaster, encoder);
+}
+
+/// Dispensadores y soltadores que la redstone hizo disparar (fase 2): sacan una
+/// unidad de una casilla al azar con objeto y la sueltan delante, como
+/// `DefaultDispenseItemBehavior`. Simplificación: el dispensador no usa los
+/// comportamientos especiales (flechas, cubos, fuegos...) y el soltador no mete el
+/// objeto en el contenedor de delante; los dos lo dejan en el suelo.
+fn dispense<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    gameplay: &Gameplay,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+) {
+    let fired = world.lock().unwrap_or_else(PoisonError::into_inner).take_dispensed();
+    for position in fired {
+        let state = world.lock().unwrap_or_else(PoisonError::into_inner).block_state(position);
+        let facing = gameplay.blocks.property(state, "facing").unwrap_or("north").to_owned();
+        let stack = {
+            let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(entity) = entities.get_mut(position) else {
+                continue;
+            };
+            if !matches!(entity.kind, ContainerBlock::Dispenser | ContainerBlock::Dropper) {
+                continue;
+            }
+            let full: Vec<usize> = (0..entity.items.len()).filter(|&slot| !entity.items[slot].is_empty()).collect();
+            if full.is_empty() {
+                continue;
+            }
+            let slot = full[dispense_roll(position, full.len())];
+            let one = entity.items[slot].with_count(1);
+            entity.items[slot] = entity.items[slot].shrink(1);
+            entities.mark_dirty();
+            one
+        };
+        let front = position.offset(block_entities::facing_offset(&facing));
+        drop_stacks(world, players, broadcaster, encoder, front, &[stack]);
+    }
+}
+
+/// `getRandomSlot`: una casilla al azar entre las que tienen objeto.
+fn dispense_roll(position: BlockCoord, count: usize) -> usize {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static STATE: AtomicU64 = AtomicU64::new(0x2545_F491_4F6C_DD1D);
+    let mut value = STATE.fetch_add(0x9E37_79B9_7F4A_7C15, Ordering::Relaxed)
+        ^ (position.x as u64).wrapping_mul(31)
+        ^ (position.z as u64).wrapping_mul(17)
+        ^ position.y as u64;
+    value ^= value >> 33;
+    value = value.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    value ^= value >> 33;
+    (value % count as u64) as usize
 }

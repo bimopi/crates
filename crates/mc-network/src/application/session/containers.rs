@@ -999,6 +999,14 @@ where
 
     fn send_experience(&mut self) -> Result<(), SessionError> {
         let xp = self.phase6.extras.experience;
+        // Para `/xp query`, que no puede preguntarle a la sesión.
+        let points = experience_points(&xp);
+        if let Some(hub) = self.hub {
+            hub.update_player(self.entity_id, |info| {
+                info.xp_level = xp.level;
+                info.xp_points = points;
+            });
+        }
         self.send_progression(crate::domain::progression_packets::ProgressionPacket::SetExperience {
             progress: xp.progress.clamp(0.0, 1.0),
             level: xp.level,

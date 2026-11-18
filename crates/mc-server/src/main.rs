@@ -24,6 +24,7 @@ use mc_network::application::dimensions::{AllDimensions, Dimensions};
 use mc_network::application::hub::{PlayerOrder, ServerConfig, ServerHub, SAVE_NONE};
 use mc_network::application::{block_tick, world_tick};
 use mc_network::domain::dimensions::Dimension;
+use mc_network::application::game_hooks::GameHooks;
 use mc_network::application::gameplay::Gameplay;
 use mc_network::application::block_entity_tick;
 use mc_network::application::Session;
@@ -403,7 +404,10 @@ fn main() -> std::io::Result<()> {
         None
     };
 
-    let hub = &hub;
+    // El hub vive lo que el proceso: los ganchos de comandos le mandan órdenes a las
+    // sesiones desde cualquier hilo.
+    let hub: &'static ServerHub = Box::leak(Box::new(hub));
+    hub.set_hooks(std::sync::Arc::new(GameHooks::new(hub, &gameplay.enchantments)));
     let stopping = || shutdown::requested() || hub.stop_requested();
     thread::scope(|scope| {
         if let Some(mut gateway) = bedrock {
@@ -484,6 +488,10 @@ fn main() -> std::io::Result<()> {
                         // Hornos, tolvas y compostadores: sus entidades de bloque son
                         // del overworld (ver `use_container_block`).
                         block_entity_tick::tick(world, gameplay, players, chat, encoder);
+                    } else {
+                        // Sin entidades de bloque fuera del overworld: los disparos de
+                        // dispensadores no tienen inventario que vaciar.
+                        world.lock().unwrap_or_else(PoisonError::into_inner).take_dispensed();
                     }
                 }
             }

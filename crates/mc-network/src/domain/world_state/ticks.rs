@@ -243,6 +243,11 @@ impl WorldState {
         }
     }
 
+    /// Dispensadores y soltadores que dispararon con la redstone desde la última vez.
+    pub fn take_dispensed(&mut self) -> Vec<BlockCoord> {
+        std::mem::take(&mut self.block_sim.dispensed)
+    }
+
     /// Las celdas que eligen los ticks aleatorios este tic: `RANDOM_TICK_SPEED` por
     /// sección de cada chunk cercano, quedándose solo con las que tienen tick.
     fn random_tick_candidates(&mut self, players: &[(f64, f64)]) -> Vec<(BlockCoord, i32)> {

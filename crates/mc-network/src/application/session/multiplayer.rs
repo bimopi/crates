@@ -128,6 +128,8 @@ where
             latency: self.server.latency,
             address,
             subscription,
+            xp_level: self.phase6.extras.experience.level,
+            xp_points: experience_points(&self.phase6.extras.experience),
         }));
         self.refresh_source();
         self.send(&ClientboundPacket::GameEvent {
@@ -430,7 +432,96 @@ where
             }
             PlayerOrder::RefreshPermissions => self.send_permissions(),
             PlayerOrder::Message(text) => self.system_text(text),
+            PlayerOrder::EffectGive { effect, ticks, amplifier, particles } => {
+                let mut instance = crate::domain::effects::EffectInstance::new(
+                    crate::domain::effects::Effect(effect),
+                    ticks,
+                    amplifier,
+                );
+                instance.visible = particles;
+                self.give_effect(instance)
+            }
+            PlayerOrder::EffectClear { effect } => self.clear_effects(effect),
+            PlayerOrder::Experience { amount, levels, set } => self.command_experience(amount, levels, set),
+            PlayerOrder::Enchant { enchantment, level } => self.enchant_held(&enchantment, level),
         }
+    }
+
+    /// `/effect clear`: quita uno o todos los efectos y se lo dice al cliente.
+    fn clear_effects(&mut self, effect: Option<i32>) -> Result<(), SessionError> {
+        let removed: Vec<crate::domain::effects::Effect> = match effect {
+            Some(id) => {
+                let effect = crate::domain::effects::Effect(id);
+                if self.combat.effects.remove(effect) {
+                    vec![effect]
+                } else {
+                    Vec::new()
+                }
+            }
+            None => self.combat.effects.clear(),
+        };
+        for effect in removed {
+            self.send(&ClientboundPacket::Combat(crate::domain::combat::packets::CombatPacket::RemoveEffect {
+                entity_id: self.entity_id,
+                effect: effect.0,
+            }))?;
+        }
+        Ok(())
+    }
+
+    /// `/xp add|set` (`ExperienceCommand`): puntos o niveles. Fijar puntos por encima
+    /// de lo que cabe en el nivel no hace nada, como vanilla.
+    fn command_experience(&mut self, amount: i32, levels: bool, set: bool) -> Result<(), SessionError> {
+        let experience = &mut self.phase6.extras.experience;
+        match (levels, set) {
+            (true, false) => experience.add_levels(amount),
+            (false, false) => experience.add_points(amount),
+            (true, true) => {
+                let current = experience.level;
+                experience.add_levels(amount - current);
+            }
+            (false, true) => {
+                let needed = crate::domain::experience::needed_for_next(experience.level);
+                if amount > needed {
+                    return Ok(());
+                }
+                experience.progress = amount as f32 / needed as f32;
+            }
+        }
+        self.phase6.dirty = true;
+        self.send_experience()
+    }
+
+    /// `/enchant` sobre la pila de la mano: tiene que admitir el encantamiento y no
+    /// chocar con los que ya lleva (`EnchantCommand`). Si no, se le avisa al jugador.
+    fn enchant_held(&mut self, enchantment: &str, level: i32) -> Result<(), SessionError> {
+        let held = self.inventory.held();
+        let name = McText::literal(self.player_name.clone());
+        if held.is_empty() {
+            return self.system_text(McText::translatable("commands.enchant.failed.itemless", vec![name]).color("red"));
+        }
+        let Some(gameplay) = self.gameplay else {
+            return Ok(());
+        };
+        let registry = &gameplay.enchantments;
+        let Some(def) = registry.get(enchantment) else {
+            return Ok(());
+        };
+        let current = held.enchantments();
+        let clashes = current
+            .0
+            .iter()
+            .any(|(other, _)| *other != def.name && !registry.compatible(other, &def.name));
+        if !def.can_enchant(held) || clashes {
+            return self.system_text(McText::translatable("commands.enchant.failed.incompatible", vec![name]).color("red"));
+        }
+        let mut enchantments = current;
+        // `ItemEnchantments.Mutable.upgrade`: se queda el nivel más alto.
+        let level = level.max(enchantments.level(&def.name));
+        enchantments.set(&def.name, level);
+        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        self.inventory.set_slot(menu_slot, held.with_enchantments(enchantments));
+        self.resync_held()
     }
 
     /// Cambia el modo de juego (`ServerPlayer.setGameMode`): habilidades, salud, la
@@ -786,4 +877,10 @@ where
             Err(_) => Ok(0),
         }
     }
+}
+
+/// Puntos dentro del nivel actual, como `/xp query points` (`experienceProgress ·
+/// getXpNeededForNextLevel`, redondeado).
+fn experience_points(experience: &crate::domain::experience::Experience) -> i32 {
+    (experience.progress * crate::domain::experience::needed_for_next(experience.level) as f32).round() as i32
 }

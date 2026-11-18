@@ -143,6 +143,8 @@ pub struct BlockSimulation {
     pub broken: Vec<(BlockCoord, i32)>,
     /// TNT que hay que encender: casilla y mecha en tics.
     pub primed: Vec<(BlockCoord, i32)>,
+    /// Dispensadores y soltadores que dispararon; los vacía el tic de entidades de bloque.
+    pub dispensed: Vec<BlockCoord>,
 }
 
 impl Default for BlockSimulation {
@@ -157,6 +159,7 @@ impl Default for BlockSimulation {
             torch_toggles: Vec::new(),
             broken: Vec::new(),
             primed: Vec::new(),
+            dispensed: Vec::new(),
         }
     }
 }

@@ -7,6 +7,7 @@ pub mod hub;
 pub mod multiplayer;
 pub mod combat_tick;
 pub mod block_entity_tick;
+pub mod game_hooks;
 pub mod gameplay;
 pub mod session;
 pub mod world_tick;
