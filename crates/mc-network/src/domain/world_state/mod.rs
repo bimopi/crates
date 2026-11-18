@@ -56,6 +56,11 @@ pub struct GroundDrop {
 }
 
 impl GroundDrop {
+    pub(crate) fn with_pickup_delay(mut self, ticks: u32) -> Self {
+        self.pickup_delay = ticks;
+        self
+    }
+
     pub fn new(entity_id: i32, uuid: Uuid, x: f64, y: f64, z: f64, stack: ItemStack) -> Self {
         Self {
             entity_id,

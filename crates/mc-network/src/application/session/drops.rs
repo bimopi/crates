@@ -9,6 +9,10 @@ where
     S: PlayerStore,
 {
     fn spawn_drop(&mut self, position: BlockCoord, stack: ItemStack) -> Result<(), SessionError> {
+        self.spawn_drop_with_delay(position, stack, None)
+    }
+
+    fn spawn_drop_with_delay(&mut self, position: BlockCoord, stack: ItemStack, delay: Option<u32>) -> Result<(), SessionError> {
         let entity_id = self.entities.allocate_entity_id();
         let drop = GroundDrop::new(
             entity_id,
@@ -18,6 +22,10 @@ where
             f64::from(position.z) + 0.5,
             stack,
         );
+        let drop = match delay {
+            Some(ticks) => drop.with_pickup_delay(ticks),
+            None => drop,
+        };
         self.world
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

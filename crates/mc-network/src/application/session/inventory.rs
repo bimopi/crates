@@ -223,7 +223,8 @@ where
             return Ok(());
         };
         let amount = if whole { stack.count } else { 1 };
-        self.spawn_drop(position, stack.with_count(amount))?;
+        // Al arrojar desde la mano, deja tiempo para alejarse antes de recogerlo.
+        self.spawn_drop_with_delay(position, stack.with_count(amount), Some(40))?;
         let item = stack.shrink(amount);
         if item.is_empty() {
             // Como vanilla: si la pila usada se vacía, se deja de comer.

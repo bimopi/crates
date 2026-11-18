@@ -216,6 +216,22 @@ pub fn to_bedrock(
             Ok(Vec::new())
         }
         Phase::Play => {
+            // SystemChat de nuestra sesión Java: componente NBT de texto plano.
+            if java_id == 0x7c {
+                let mut reader = Reader::new(body);
+                let malformed = |_| TranslateError::Malformed;
+                if reader.read_bytes(8).map_err(malformed)? != b"\x0a\x08\x00\x04text" {
+                    return Err(TranslateError::Malformed);
+                }
+                let len = usize::from(reader.read_u16().map_err(malformed)?);
+                let text = std::str::from_utf8(reader.read_bytes(len).map_err(malformed)?)
+                    .map_err(|_| TranslateError::Malformed)?;
+                return Ok(if state.started && !text.is_empty() {
+                    vec![play::raw_text(text)]
+                } else {
+                    Vec::new()
+                });
+            }
             let packet = decode_clientbound_id(java_id, &mut Reader::new(body))
                 .map_err(|_| TranslateError::Malformed)?;
             let Some(packet) = packet else {
@@ -686,6 +702,16 @@ fn read_zigzag(reader: &mut Reader<'_>) -> Result<i32, TranslateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn el_chat_java_se_reenvia_a_bedrock() {
+        let mut state = state();
+        state.phase = Phase::Play;
+        state.started = true;
+        let packets = to_bedrock(0x7c, b"\x0a\x08\x00\x04text\x00\x04hola\x00\x00", &mut state).unwrap();
+        assert_eq!(packets[0].id, play::ids::TEXT);
+        assert_eq!(packets[0].body, b"\x00\x00\x00\x04hola\x00\x00\x00");
+    }
     use mc_protocol_java::application::wire::{write_string, write_varint};
     use mc_network::application::codec::packet::{decode_serverbound, Decoded};
     use mc_network::domain::{ProtocolState, ServerboundPacket};

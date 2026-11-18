@@ -296,7 +296,11 @@ pub fn move_player(
     body.push(mode as u8); // posición: modo (U8)
     body.push(1); // on ground
     put_var_u64(&mut body, 0); // sin montura
-    body.push(0); // sin datos de teletransporte
+    body.push(u8::from(mode == 2));
+    if mode == 2 {
+        body.extend_from_slice(&0i32.to_le_bytes()); // causa desconocida
+        body.extend_from_slice(&0i32.to_le_bytes()); // sin actor de origen
+    }
     put_var_u64(&mut body, 0); // tick
     GamePacket {
         id: ids::MOVE_PLAYER,
@@ -319,6 +323,14 @@ pub fn inventory_content(window: u32, slots: &[(u32, u32, u8)]) -> GamePacket {
         id: ids::INVENTORY_CONTENT,
         body,
     }
+}
+
+/// Mensaje de chat plano mostrado por Bedrock.
+pub fn raw_text(text: &str) -> GamePacket {
+    let mut body = vec![0, 0, 0]; // sin traducción, categoría mensaje solo, tipo Raw
+    put_string(&mut body, text);
+    body.extend_from_slice(&[0, 0, 0]); // XUID, plataforma y texto filtrado ausentes
+    GamePacket { id: ids::TEXT, body }
 }
 
 /// `SetTime` con el total de ticks.
@@ -417,6 +429,14 @@ fn put_var_u64(out: &mut Vec<u8>, mut value: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_player_incluye_datos_solo_en_modo_teletransporte() {
+        let teleport = move_player(1, 0.0, 0.0, 0.0, 0.0, 0.0, 2);
+        let rotation = move_player(1, 0.0, 0.0, 0.0, 0.0, 0.0, 3);
+        assert_eq!(&teleport.body[28..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(&rotation.body[28..], &[0, 0]);
+    }
 
     #[test]
     fn level_chunk_2225_lleva_el_booleano_despues_del_payload() {
