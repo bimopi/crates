@@ -133,6 +133,25 @@ impl WorldState {
 
     /// El destino y el tramo hasta él caben fuera de los bloques sólidos.
     pub fn passage_clear(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
+        if self.segment_clear(from, to) {
+            return true;
+        }
+        // El cliente resuelve los ejes por separado: al subir, primero se eleva;
+        // al bajar, puede salir del borde antes de perder altura.
+        if !self.blocks_body(to.0, to.1, to.2) {
+            let y = from.1.max(to.1);
+            let start = (from.0, y, from.2);
+            let end = (to.0, y, to.2);
+            if self.segment_clear(from, start) && self.segment_clear(end, to) {
+                return [(to.0, y, from.2), (from.0, y, to.2)].into_iter().any(|corner| {
+                    self.segment_clear(start, corner) && self.segment_clear(corner, end)
+                });
+            }
+        }
+        false
+    }
+
+    fn segment_clear(&self, from: (f64, f64, f64), to: (f64, f64, f64)) -> bool {
         let dx = to.0 - from.0;
         let dy = to.1 - from.1;
         let dz = to.2 - from.2;

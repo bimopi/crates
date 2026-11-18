@@ -478,6 +478,8 @@ mod tests {
         assert!(world.blocks_body(0.5, 64.25, 0.5));
         assert!(!world.blocks_body(0.5, 64.5, 0.5));
         assert!(world.supports_body(0.5, 64.5, 0.5));
+        assert!(world.passage_clear((-0.5, 64.0, 0.5), (0.5, 64.5, 0.5)));
+        assert!(world.passage_clear((0.5, 64.5, 0.5), (-0.5, 64.0, 0.5)));
     }
 
     #[test]
