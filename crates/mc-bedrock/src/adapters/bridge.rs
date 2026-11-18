@@ -198,6 +198,28 @@ impl Transport for BedrockBridge {
                 break;
             };
             rest = &rest[consumed..];
+            if state.phase == translate::Phase::Play && payload.first() == Some(&0x49) {
+                use mc_network::application::codec::{packet::decode_clientbound_id, reader::Reader, varint};
+                use mc_network::domain::ClientboundPacket;
+
+                if let Ok(Some(ClientboundPacket::PlayerPosition { teleport_id, .. })) =
+                    decode_clientbound_id(0x49, &mut Reader::new(&payload[1..]))
+                {
+                    // El cliente Java local confirma incluso si la posición no cambió.
+                    let mut reply = vec![0x00];
+                    varint::write(&mut reply, teleport_id);
+                    self.inner.java_in.lock().unwrap().pending.push_back(reply);
+                    self.inner.ready.notify_all();
+                }
+            }
+            // El puente es el cliente Java local: Bedrock no recibe este keepalive.
+            if state.phase == translate::Phase::Play && payload.len() == 9 && payload[0] == 0x2d {
+                let mut reply = payload;
+                reply[0] = 0x1c;
+                self.inner.java_in.lock().unwrap().pending.push_back(reply);
+                self.inner.ready.notify_all();
+                continue;
+            }
             for message in java_frame_to_bedrock(&payload, &mut state) {
                 // Si el otro lado ya cerró, el `send` falla y se ignora.
                 let _ = self.inner.bedrock_out.send(message);

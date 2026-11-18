@@ -172,7 +172,7 @@ async fn session(
                     }
                 };
                 for packet in packets {
-                    if sent < 64 {
+                    if sent < 64 && packet.id != crate::application::play::ids::PLAYER_AUTH_INPUT {
                         log(&format!("NetherNet RX: id {}, cuerpo {} bytes", packet.id, packet.body.len()));
                     }
                     match packet.id {
@@ -203,10 +203,11 @@ async fn session(
                                 seed: config.seed,
                                 level_name: config.level_name.clone(),
                                 difficulty: config.difficulty,
-                                view_distance: 8,
+                                view_distance: 4,
                             };
+                            let distance = play_config.view_distance;
                             let new_bridge = BedrockBridge::new(None, out_tx.clone(), play_config);
-                            new_bridge.begin_login(&name, 8);
+                            new_bridge.begin_login(&name, distance);
                             // PlayStatus de éxito: el cliente sale de la pantalla de conexión.
                             let _ = out_tx.send(encode_packets(&[play_status(0)], true, false));
                             let factory = Arc::clone(&factory);

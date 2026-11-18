@@ -581,14 +581,15 @@ fn packet_violation(body: &[u8]) -> String {
 fn request_chunk_radius(body: &[u8], state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
     let mut reader = Reader::new(body);
     let radius = read_zigzag(&mut reader)?;
+    let radius = radius.clamp(2, state.config.view_distance.clamp(2, 32));
     state
         .outbound
-        .push(play::chunk_radius_updated(radius.clamp(2, 32)));
+        .push(play::chunk_radius_updated(radius));
     if state.client_info_sent {
         return Ok(Vec::new());
     }
     state.client_info_sent = true;
-    let distance = radius.clamp(2, 32) as u8;
+    let distance = radius as u8;
     let mut payload = Vec::new();
     put_var_u32(&mut payload, 0x0e); // ServerboundClientInformationPacket (Play)
     put_string(&mut payload, "en_us");
