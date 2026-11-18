@@ -3,6 +3,7 @@ use super::{
     ServerStatus, Uuid,
 };
 use super::light::ChunkLight;
+use super::server_packets::{ServerPacket, ServerboundServerPacket};
 
 /// La luz de un chunk se compara por sus bytes: lo necesitan los paquetes para
 /// poder compararse entre sí.
@@ -50,6 +51,8 @@ pub enum ServerboundPacket {
     ClientInformation {
         view_distance: i32,
     },
+    /// Golpes, interacción con entidades, balanceo del brazo y correr (`domain::combat`).
+    Combat(super::combat::packets::CombatAction),
     /// Usar el objeto de una mano. `yaw` y `pitch` son la mirada del cliente, en grados.
     UseItem {
         hand: i32,
@@ -100,6 +103,10 @@ pub enum ServerboundPacket {
     ClientCommand {
         action: i32,
     },
+    /// Paquetes del servidor multijugador: autocompletado, canales de plugin, ritmo de chunks...
+    Server(ServerboundServerPacket),
+    /// Contenedores, libro de recetas y logros (fase 6).
+    Progression(super::progression_packets::ProgressionServerbound),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,8 +116,13 @@ pub struct PlayerInfoEntry {
     pub game_mode: i32,
 }
 
+// `Server` lleva textos con estilo: es la variante grande, pero los paquetes se
+// codifican al momento y no se guardan en masa, así que no compensa meterla en una caja.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClientboundPacket {
+    /// Golpes, criaturas, experiencia, efectos, sonidos y partículas (`domain::combat`).
+    Combat(super::combat::packets::CombatPacket),
     StatusResponse(ServerStatus),
     PongResponse {
         time: i64,
@@ -149,6 +161,16 @@ pub enum ClientboundPacket {
         entity_id: i32,
         dimension_type_id: i32,
         view_radius: i32,
+        /// El nivel en el que entra el jugador.
+        dimension: super::dimensions::Dimension,
+    },
+    /// Cambio de dimensión o reaparición (`ClientboundRespawnPacket`).
+    Respawn {
+        dimension_type_id: i32,
+        dimension: super::dimensions::Dimension,
+        game_mode: i32,
+        /// Qué conserva el cliente: 1 atributos, 2 datos de entidad, 3 todo.
+        data_to_keep: u8,
     },
     GameEvent {
         event: u8,
@@ -289,6 +311,20 @@ pub enum ClientboundPacket {
     SetChunkCacheRadius {
         radius: i32,
     },
+    /// `ClientboundSetSimulationDistancePacket`: radio de chunks que el servidor simula.
+    SetSimulationDistance {
+        distance: i32,
+    },
+    /// `ClientboundInitializeBorderPacket`: el borde del mundo, quieto (sin cambio de
+    /// tamaño en curso: el tamaño viejo y el nuevo son el mismo).
+    InitializeBorder {
+        center_x: f64,
+        center_z: f64,
+        size: f64,
+        absolute_max_size: i32,
+        warning_blocks: i32,
+        warning_time: i32,
+    },
     SetCursorItem {
         item: ItemStack,
     },
@@ -320,4 +356,8 @@ pub enum ClientboundPacket {
         player_id: i32,
         amount: i32,
     },
+    /// Paquetes del servidor multijugador: comandos, chat, lista, marcadores, títulos...
+    Server(ServerPacket),
+    /// Contenedores, experiencia, estadísticas, logros y libro de recetas (fase 6).
+    Progression(super::progression_packets::ProgressionPacket),
 }

@@ -15,20 +15,28 @@ pub(crate) struct ChunkTerrain {
     sky_tops: [i32; 256],
     /// `y` del bloque sólido (sin fluidos) más alto de cada columna, o `MIN_Y` si no hay.
     heights: [i32; 256],
+    /// La decoración (árboles, menas...) ya pasó por este chunk. Viaja con él al
+    /// almacén de regiones.
+    pub(crate) decorated: bool,
 }
 
 impl ChunkTerrain {
-    /// Terreno a partir del chunk que da el generador de vanilla. Las dos alturas se
-    /// calculan de una pasada por columna.
+    /// Terreno a partir del chunk que da el generador de vanilla.
     fn from_generated(chunk: GeneratedChunk) -> Self {
-        let block_states = chunk.block_states;
+        let block_states = chunk.block_states.iter().map(|&state| state as u16).collect();
+        Self::from_states(block_states, chunk.biomes, false)
+    }
+
+    /// Terreno a partir de sus bloques (generados o leídos del almacén). Las dos
+    /// alturas se calculan de una pasada por columna.
+    fn from_states(block_states: Vec<u16>, biomes: [String; 16], decorated: bool) -> Self {
         let mut sky_tops = [MIN_Y; 256];
         let mut heights = [MIN_Y; 256];
         for local_z in 0..16i32 {
             for local_x in 0..16i32 {
                 let column = (local_z * 16 + local_x) as usize;
                 for y in (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).rev() {
-                    let state = block_states[chunk_local_index(BlockCoord::new(local_x, y, local_z))];
+                    let state = i32::from(block_states[chunk_local_index(BlockCoord::new(local_x, y, local_z))]);
                     if state != BLOCK_STATE_AIR {
                         if sky_tops[column] == MIN_Y {
                             sky_tops[column] = y;
@@ -44,10 +52,11 @@ impl ChunkTerrain {
             }
         }
         Self {
-            block_states: block_states.iter().map(|&state| state as u16).collect(),
-            biomes: chunk.biomes,
+            block_states,
+            biomes,
             sky_tops,
             heights,
+            decorated,
         }
     }
 
@@ -68,6 +77,7 @@ impl ChunkTerrain {
             biomes: std::array::from_fn(|_| super::flat_world::PLAINS_BIOME.to_owned()),
             sky_tops: [super::flat_world::FLOOR_TOP_Y; 256],
             heights: [super::flat_world::FLOOR_TOP_Y; 256],
+            decorated: false,
         }
     }
 
@@ -206,11 +216,17 @@ impl WorldState {
         candidates.sort_by_key(|chunk| std::cmp::Reverse(distance(chunk)));
         let excess = self.terrain.len() - max_chunks;
         candidates.truncate(excess);
-        let doomed = candidates;
+        // Lo que cambió desde el último guardado se escribe antes de soltarlo; si el
+        // disco falla, el chunk se queda en memoria.
+        let doomed: Vec<(i32, i32)> = candidates
+            .into_iter()
+            .filter(|&chunk| self.persist_before_evict(chunk))
+            .collect();
         for chunk in &doomed {
             self.terrain.remove(chunk);
             self.terrain_born.remove(chunk);
             self.light_cache.remove(chunk);
+            self.terrain_unsaved.remove(chunk);
         }
         // La luz guardada de chunks lejanos que ya no tienen terreno tampoco sirve.
         let terrain = &self.terrain;

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Mutex, PoisonError};
 
@@ -8,6 +8,8 @@ use crate::ports::{PlayerDamage, PlayerRegistry};
 pub struct InMemoryPlayers {
     players: Mutex<HashMap<i32, PlayerSnapshot>>,
     pending_damage: Mutex<HashMap<i32, Vec<PlayerDamage>>>,
+    /// Jugadores a los que no se puede atacar (creativo o muertos).
+    invulnerable: Mutex<HashSet<i32>>,
     next_entity_id: AtomicI32,
 }
 
@@ -16,6 +18,7 @@ impl Default for InMemoryPlayers {
         Self {
             players: Mutex::new(HashMap::new()),
             pending_damage: Mutex::new(HashMap::new()),
+            invulnerable: Mutex::new(HashSet::new()),
             next_entity_id: AtomicI32::new(2),
         }
     }
@@ -119,6 +122,23 @@ impl PlayerRegistry for InMemoryPlayers {
             .len()
     }
 
+    fn set_vulnerable(&self, entity_id: i32, vulnerable: bool) {
+        let mut invulnerable = self.invulnerable.lock().unwrap_or_else(PoisonError::into_inner);
+        if vulnerable {
+            invulnerable.remove(&entity_id);
+        } else {
+            invulnerable.insert(entity_id);
+        }
+    }
+
+    fn is_vulnerable(&self, entity_id: i32) -> bool {
+        !self
+            .invulnerable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .contains(&entity_id)
+    }
+
     fn snapshot(&self) -> Vec<PlayerSnapshot> {
         self.players
             .lock()
@@ -136,6 +156,10 @@ impl PlayerRegistry for InMemoryPlayers {
             .remove(&entity_id);
         if removed.is_some() {
             self.pending_damage
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&entity_id);
+            self.invulnerable
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .remove(&entity_id);

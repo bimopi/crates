@@ -100,10 +100,9 @@ where
         if !self.joined {
             return Ok(());
         }
+        self.tick_combat()?;
         for damage in self.entities.take_damage(self.entity_id) {
-            if !self.creative && !self.dead {
-                self.apply_damage(damage.amount, damage.message)?;
-            }
+            self.receive_damage(damage)?;
         }
         self.autosave_player();
         let elapsed = self.vitals_at.elapsed();
@@ -127,6 +126,7 @@ where
             } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
                 self.send_health()?;
             }
+            self.burn_in_fire(ticks)?;
             self.apply_hazards(ticks)?;
         }
         if ticks > 0 && !self.dead {
@@ -149,7 +149,16 @@ where
         if self.dead {
             return Ok(());
         }
-        self.drop_inventory()?;
+        let keep_inventory = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_rules()
+            .bool("keep_inventory");
+        self.on_combat_death(&text)?;
+        if !keep_inventory {
+            self.drop_inventory()?;
+        }
         self.dead = true;
         self.using_item = None;
         self.vitals.health = 0.0;
@@ -225,6 +234,9 @@ where
             else {
                 continue;
             };
+            if self.hazard_immune(hazard) {
+                continue;
+            }
             let message = match hazard {
                 Hazard::Drown => format!("{} se ahogó", self.player_name),
                 Hazard::Lava => format!("{} intentó nadar en lava", self.player_name),

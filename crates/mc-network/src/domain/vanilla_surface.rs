@@ -149,6 +149,9 @@ pub enum Condition {
     Steep,
     NoiseThreshold {
         noise: String,
+        /// El ruido ya creado: buscarlo por nombre en cada bloque era una comparación
+        /// de cadenas por ruido del mundo.
+        sampler: Arc<NormalNoise>,
         min: f64,
         max: f64,
         is_3d: bool,
@@ -524,6 +527,7 @@ impl Resolver<'_> {
                 is_3d,
             } => Condition::NoiseThreshold {
                 noise: noise.clone(),
+                sampler: self.worldgen.noise(noise),
                 min: *min,
                 max: *max,
                 is_3d: *is_3d,
@@ -643,6 +647,8 @@ pub trait SurfaceWorld {
     fn has_biome(&self, x: i32, y: i32, z: i32, name: &str) -> bool;
     /// Nivel de superficie preliminar (`find_top_surface` en y=0) ya redondeado hacia abajo.
     fn preliminary_surface_level(&self, x: i32, z: i32) -> i32;
+    /// Valor de una función de densidad de las reglas (las vetas de mineral) en un bloque.
+    fn density(&self, density: &Density, x: i32, y: i32, z: i32) -> f32;
 }
 
 impl SurfaceContext {
@@ -656,12 +662,13 @@ impl SurfaceContext {
                 names.iter().any(|name| world.has_biome(self.block_x, self.block_y, self.block_z, name))
             }
             Condition::NoiseThreshold {
-                noise,
+                sampler,
                 min,
                 max,
                 is_3d,
+                ..
             } => {
-                let value = system.noise(noise, self, *is_3d);
+                let value = SurfaceSystem::noise(sampler, self, *is_3d);
                 value >= *min && value <= *max
             }
             Condition::StoneDepth {
@@ -761,7 +768,7 @@ impl Rule {
                 richness,
                 filler_gap,
             } => {
-                let density_value = system.worldgen.eval(density, x, y, z);
+                let density_value = world.density(density, x, y, z);
                 if density_value <= 0.0 {
                     return None;
                 }
@@ -769,8 +776,8 @@ impl Rule {
                 if random.next_float() > density_value {
                     return None;
                 }
-                let richness_value = system.worldgen.eval(richness, x, y, z);
-                if random.next_float() < richness_value && system.worldgen.eval(filler_gap, x, y, z) < 0.0 {
+                let richness_value = world.density(richness, x, y, z);
+                if random.next_float() < richness_value && world.density(filler_gap, x, y, z) < 0.0 {
                     Some(if random.next_float() < *raw_ore_chance {
                         *raw_ore_block
                     } else {
@@ -801,7 +808,6 @@ impl PositionalRandom {
 
 /// El sistema de superficie: sus ruidos, las bandas de arcilla y el recorrido de columnas.
 pub struct SurfaceSystem {
-    worldgen: Arc<VanillaWorldgen>,
     min_y: i32,
     max_y: i32,
     sea_level: i32,
@@ -816,7 +822,7 @@ pub struct SurfaceSystem {
 impl SurfaceSystem {
     /// Crea el sistema con la semilla del mundo y el registro de bloques.
     pub fn new(
-        worldgen: Arc<VanillaWorldgen>,
+        worldgen: &VanillaWorldgen,
         blocks: &BlockStates,
         min_y: i32,
         max_y: i32,
@@ -830,7 +836,6 @@ impl SurfaceSystem {
         let clay_bands = generate_bands(&mut band_random, blocks)?;
         let ore_random = worldgen.positional_state().from_hash_of("minecraft:ore").fork_positional();
         Ok(Self {
-            worldgen,
             min_y,
             max_y,
             sea_level,
@@ -843,8 +848,7 @@ impl SurfaceSystem {
         })
     }
 
-    fn noise(&self, name: &str, context: &SurfaceContext, is_3d: bool) -> f64 {
-        let noise = self.worldgen.noise(name);
+    fn noise(noise: &NormalNoise, context: &SurfaceContext, is_3d: bool) -> f64 {
         let y = if is_3d { f64::from(context.block_y) } else { 0.0 };
         f64::from(noise.get(f64::from(context.block_x), y, f64::from(context.block_z)))
     }

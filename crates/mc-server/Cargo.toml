@@ -6,10 +6,11 @@ license.workspace = true
 
 [dependencies]
 mc-shared = { path = "../mc-shared" }
-mc-world = { path = "../mc-world" }
 mc-network = { path = "../mc-network" }
 mc-commands = { path = "../mc-commands" }
 mc-registry = { path = "../mc-registry" }
 mc-progress = { path = "../mc-progress" }
 mc-loot = { path = "../mc-loot" }
+mc-protocol-java = { path = "../mc-protocol-java" }
+mc-bedrock = { path = "../mc-bedrock" }
 serde_json = "1.0.154"

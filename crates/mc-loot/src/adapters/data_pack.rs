@@ -17,6 +17,7 @@ use crate::domain::{
     BlockPredicate, BonusFormula, Condition, EnchantmentPredicate, Entry, EntryKind, IntBound,
     LootPool, LootTable, Modifier, ModifierKind, NumberProvider, StateMatch, ToolPredicate,
 };
+use crate::domain::{EntityPredicate, EntityTarget, LinearLevel, SmeltingTable};
 
 const NAMESPACE: &str = "minecraft:";
 const MAX_DEPTH: usize = 32;
@@ -50,6 +51,7 @@ pub fn load(data_root: &Path) -> io::Result<LoadReport> {
         item_tags,
         block_tags,
         predicates,
+        smelting: load_smelting(&data_root.join("recipe"))?,
         unsupported: BTreeMap::new(),
         inline: Vec::new(),
     };
@@ -79,6 +81,7 @@ pub fn parse_table(value: &Value) -> Result<LootTable, String> {
         item_tags: HashMap::new(),
         block_tags: HashMap::new(),
         predicates: HashMap::new(),
+        smelting: SmeltingTable::default(),
         unsupported: BTreeMap::new(),
         inline: Vec::new(),
     };
@@ -126,6 +129,31 @@ fn read_tree(root: &Path) -> io::Result<Vec<(String, Value)>> {
     }
     out.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(out)
+}
+
+/// Recetas `minecraft:smelting` del data pack: ingrediente (un objeto) → resultado.
+fn load_smelting(root: &Path) -> io::Result<SmeltingTable> {
+    let mut table = HashMap::new();
+    for (_, value) in read_tree(root)? {
+        if value.get("type").and_then(Value::as_str) != Some("minecraft:smelting") {
+            continue;
+        }
+        let result = value
+            .get("result")
+            .and_then(|result| result.get("id").or(Some(result)))
+            .and_then(Value::as_str);
+        let ingredients: Vec<&str> = match value.get("ingredient") {
+            Some(Value::String(id)) => vec![id.as_str()],
+            Some(Value::Array(ids)) => ids.iter().filter_map(Value::as_str).collect(),
+            _ => Vec::new(),
+        };
+        if let Some(result) = result {
+            for ingredient in ingredients.into_iter().filter(|id| !id.starts_with('#')) {
+                table.insert(qualify(ingredient), qualify(result));
+            }
+        }
+    }
+    Ok(std::sync::Arc::new(table))
 }
 
 /// Tags ya resueltos (los `#tag` dentro de otros tags se expanden).
@@ -198,6 +226,8 @@ struct Parser {
     item_tags: HashMap<String, HashSet<String>>,
     block_tags: HashMap<String, HashSet<String>>,
     predicates: HashMap<String, Value>,
+    /// Recetas de horno, para `furnace_smelt`.
+    smelting: SmeltingTable,
     unsupported: BTreeMap<String, usize>,
     /// Tablas escritas dentro de una entrada `loot_table`; se registran con un id propio.
     inline: Vec<(String, LootTable)>,
@@ -429,20 +459,115 @@ impl Parser {
                 Condition::MatchBlock(self.block_predicate(map.get("block"), map.get("properties")))
             }
             "location_check" => self.location_check(map),
-            "entity_properties" => {
-                let this = map.get("entity").and_then(Value::as_str) == Some("this");
-                let empty = map
-                    .get("predicate")
-                    .and_then(Value::as_object)
-                    .is_none_or(Map::is_empty);
-                if this && empty {
-                    Condition::EntityPresent
-                } else {
-                    self.unsupported_condition("entity_properties:predicado")
+            "entity_properties" => self.entity_properties(map),
+            "killed_by_player" => Condition::KilledByPlayer,
+            "random_chance_with_enchanted_bonus" => {
+                let linear = match map.get("enchanted_chance") {
+                    Some(Value::Number(number)) => LinearLevel {
+                        base: number.as_f64().unwrap_or(0.0) as f32,
+                        per_level_above_first: 0.0,
+                    },
+                    Some(Value::Object(level)) => LinearLevel {
+                        base: level.get("base").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                        per_level_above_first: level
+                            .get("per_level_above_first")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.0) as f32,
+                    },
+                    _ => LinearLevel {
+                        base: 0.0,
+                        per_level_above_first: 0.0,
+                    },
+                };
+                Condition::RandomChanceWithEnchantedBonus {
+                    enchantment: map
+                        .get("enchantment")
+                        .and_then(Value::as_str)
+                        .map(qualify)
+                        .unwrap_or_default(),
+                    unenchanted: map
+                        .get("unenchanted_chance")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.0) as f32,
+                    enchanted: linear,
                 }
             }
             other => self.unsupported_condition(other),
         })
+    }
+
+    /// `entity_properties`: el predicado de entidad que usan las tablas de vanilla.
+    fn entity_properties(&mut self, map: &Map<String, Value>) -> Condition {
+        let Some(target) = map
+            .get("entity")
+            .and_then(Value::as_str)
+            .and_then(EntityTarget::parse)
+        else {
+            return self.unsupported_condition("entity_properties:entidad");
+        };
+        let predicate = map.get("predicate").and_then(Value::as_object);
+        if target == EntityTarget::This && predicate.is_none_or(Map::is_empty) {
+            return Condition::EntityPresent;
+        }
+        let mut out = EntityPredicate::default();
+        for (key, value) in predicate.into_iter().flatten() {
+            let key = key.strip_prefix(NAMESPACE).unwrap_or(key);
+            match key {
+                "flags" => {
+                    for (flag, wanted) in value.as_object().into_iter().flatten() {
+                        match (flag.as_str(), wanted.as_bool()) {
+                            ("is_on_fire", Some(wanted)) => out.on_fire = Some(wanted),
+                            ("is_baby", Some(wanted)) => out.baby = Some(wanted),
+                            _ => out.unsupported = true,
+                        }
+                    }
+                }
+                "entity_type" => {
+                    let mut types = HashSet::new();
+                    match value {
+                        Value::String(id) if !id.starts_with('#') => {
+                            types.insert(qualify(id));
+                        }
+                        Value::Array(ids) => {
+                            types.extend(ids.iter().filter_map(Value::as_str).map(qualify))
+                        }
+                        _ => out.unsupported = true,
+                    }
+                    out.entity_types = Some(types);
+                }
+                "components" => {
+                    for (component, wanted) in value.as_object().into_iter().flatten() {
+                        match wanted.as_str() {
+                            Some(wanted) => {
+                                out.components.push((component.clone(), wanted.to_owned()))
+                            }
+                            None => out.unsupported = true,
+                        }
+                    }
+                }
+                "type_specific/sheep" => match value.get("sheared").and_then(Value::as_bool) {
+                    Some(sheared) => out.sheared = Some(sheared),
+                    None => out.unsupported = true,
+                },
+                "equipment" => {
+                    let only_mainhand = value
+                        .as_object()
+                        .is_some_and(|slots| slots.keys().all(|slot| slot == "mainhand"));
+                    match (only_mainhand, self.tool_predicate(value.get("mainhand"))) {
+                        (true, Some(tool)) => out.mainhand = Some(tool),
+                        _ => out.unsupported = true,
+                    }
+                }
+                _ => out.unsupported = true,
+            }
+        }
+        if out.unsupported {
+            self.note("condition:entity_properties:predicado");
+        }
+        Condition::EntityProperties {
+            target,
+            predicate: out,
+        }
     }
 
     fn unsupported_condition(&mut self, what: &str) -> Condition {
@@ -611,6 +736,19 @@ impl Parser {
                 }
             }
             "explosion_decay" => ModifierKind::ExplosionDecay,
+            "enchanted_count_increase" => ModifierKind::EnchantedCountIncrease {
+                enchantment: map
+                    .get("enchantment")
+                    .and_then(Value::as_str)
+                    .map(qualify)
+                    .ok_or("`enchanted_count_increase` sin `enchantment`")?,
+                count: self.number(
+                    map.get("count")
+                        .ok_or("`enchanted_count_increase` sin `count`")?,
+                )?,
+                limit: map.get("limit").and_then(Value::as_i64).unwrap_or(0) as i32,
+            },
+            "furnace_smelt" => ModifierKind::FurnaceSmelt(self.smelting.clone()),
             "limit_count" => {
                 ModifierKind::LimitCount(map.get("limit").map(bound).unwrap_or_default())
             }

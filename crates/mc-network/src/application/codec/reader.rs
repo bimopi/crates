@@ -62,6 +62,11 @@ impl<'a> Reader<'a> {
         self.take(count).map(|_| ())
     }
 
+    /// Los siguientes `count` bytes tal cual (p. ej. el valor de un componente con longitud).
+    pub fn read_bytes(&mut self, count: usize) -> Result<&'a [u8], CodecError> {
+        self.take(count)
+    }
+
     pub fn read_uuid(&mut self) -> Result<Uuid, CodecError> {
         let mut array = [0u8; 16];
         array.copy_from_slice(self.take(16)?);
@@ -88,6 +93,33 @@ impl<'a> Reader<'a> {
             });
         }
         Ok(text.to_owned())
+    }
+
+    /// Lo que queda del paquete (la carga de un canal de plugin).
+    pub fn read_rest(&mut self) -> &'a [u8] {
+        let rest = &self.bytes[self.pos..];
+        self.pos = self.bytes.len();
+        rest
+    }
+
+    pub fn read_i32(&mut self) -> Result<i32, CodecError> {
+        let mut array = [0u8; 4];
+        array.copy_from_slice(self.take(4)?);
+        Ok(i32::from_be_bytes(array))
+    }
+
+    pub fn read_bool(&mut self) -> Result<bool, CodecError> {
+        Ok(self.read_u8()? != 0)
+    }
+
+    /// Bytes que quedan por leer.
+    pub fn remaining(&self) -> usize {
+        self.bytes.len() - self.pos
+    }
+
+    /// Lo que queda por leer, sin consumirlo.
+    pub fn rest(&self) -> &'a [u8] {
+        &self.bytes[self.pos..]
     }
 
     fn take(&mut self, count: usize) -> Result<&'a [u8], CodecError> {

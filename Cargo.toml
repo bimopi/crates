@@ -8,6 +8,8 @@ members = [
     "crates/mc-registry",
     "crates/mc-progress",
     "crates/mc-loot",
+    "crates/mc-protocol-java",
+    "crates/mc-bedrock",
     "crates/mc-server",
 ]
 
@@ -27,3 +29,10 @@ opt-level = 3
 
 [profile.dev.package.flate2]
 opt-level = 3
+
+# El generador de terreno es CPU pura: con LTO completo y una sola unidad de código
+# el compilador puede alinear el evaluador de densidad y los ruidos entre crates.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1

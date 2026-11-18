@@ -119,6 +119,12 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x07) => ServerboundPacket::ChatCommand {
             command: reader.read_string(MAX_CHAT_LENGTH)?,
         },
+        // `ServerboundChatCommandSignedPacket`: el cliente lo usa si el comando lleva
+        // argumentos firmables (`/msg`, `/say`). Sin claves en modo offline, solo
+        // cuenta la línea; la marca de tiempo, la sal y las firmas se ignoran.
+        (ProtocolState::Play, 0x08) => ServerboundPacket::ChatCommand {
+            command: reader.read_string(MAX_CHAT_LENGTH)?,
+        },
         (ProtocolState::Play, 0x28) => ServerboundPacket::PlayerAbilities {
             flying: reader.read_u8()? & 0x02 != 0,
         },
@@ -183,8 +189,28 @@ pub fn decode_serverbound(state: ProtocolState, payload: &[u8]) -> Result<Decode
         (ProtocolState::Play, 0x1C) => ServerboundPacket::KeepAlive {
             id: reader.read_i64()?,
         },
+        (ProtocolState::Play, combat_id) if super::combat::is_combat(combat_id) => {
+            match super::combat::decode(combat_id, &mut reader) {
+                Some(action) => ServerboundPacket::Combat(action?),
+                None => return Ok(Decoded::Unknown { id }),
+            }
+        }
+        (
+            ProtocolState::Play,
+            super::progression::SERVERBOUND_PLACE_RECIPE
+            | super::progression::SERVERBOUND_RECIPE_BOOK_CHANGE_SETTINGS
+            | super::progression::SERVERBOUND_RECIPE_BOOK_SEEN_RECIPE
+            | super::progression::SERVERBOUND_RENAME_ITEM
+            | super::progression::SERVERBOUND_SEEN_ADVANCEMENTS,
+        ) => match super::progression::decode(id, &mut reader)? {
+            Some(packet) => ServerboundPacket::Progression(packet),
+            None => return Ok(Decoded::Unknown { id }),
+        },
         (ProtocolState::Configuration | ProtocolState::Play, _) => {
-            return Ok(Decoded::Unknown { id })
+            return Ok(match super::server::decode(state, id, &mut reader)? {
+                Some(packet) => Decoded::Packet(ServerboundPacket::Server(packet)),
+                None => Decoded::Unknown { id },
+            })
         }
         _ => return Err(CodecError::UnknownPacket { state, id }),
     };

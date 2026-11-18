@@ -5,7 +5,8 @@ use std::time::Instant;
 
 use mc_network::adapters::json::StdJsonEncoder;
 use mc_network::application::codec::{frame, packet};
-use mc_network::domain::vanilla_chunk::{VanillaChunkGen, WORLD_SEED};
+use mc_network::application::worldgen_pool::WorldgenPool;
+use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::{ClientboundPacket, WorldState};
 
 fn main() {
@@ -16,32 +17,12 @@ fn main() {
         .collect();
 
     let started = Instant::now();
-    let workers = std::thread::available_parallelism().map_or(1, |n| n.get()).min(8);
-    let mut generators: Vec<VanillaChunkGen> = (0..workers)
-        .map(|_| VanillaChunkGen::new(&root, WORLD_SEED).unwrap())
-        .collect();
-    println!("generadores ({workers}): {:?}", started.elapsed());
+    let pool = WorldgenPool::start(&root, WORLD_SEED, mc_network::application::worldgen_pool::server_threads())
+        .unwrap();
+    println!("grupo de generación ({} hilos): {:?}", pool.threads(), started.elapsed());
 
     let started = Instant::now();
-    let per = chunks.len().div_ceil(workers);
-    let generated: Vec<_> = std::thread::scope(|scope| {
-        let handles: Vec<_> = generators
-            .iter_mut()
-            .zip(chunks.chunks(per))
-            .map(|(generator, part)| {
-                scope.spawn(move || {
-                    part.iter()
-                        .map(|&(x, z)| {
-                            let chunk = generator.generate(x, z).unwrap();
-                            generator.clear_caches();
-                            ((x, z), chunk)
-                        })
-                        .collect::<Vec<_>>()
-                })
-            })
-            .collect();
-        handles.into_iter().flat_map(|h| h.join().unwrap()).collect()
-    });
+    let generated = pool.generate(&chunks).unwrap();
     println!("generar {} chunks: {:?}", chunks.len(), started.elapsed());
 
     let mut world = WorldState::default();
@@ -51,10 +32,44 @@ fn main() {
     }
     println!("insertar terreno: {:?}", started.elapsed());
 
+    // Decoración (árboles, menas...): cada chunk con sus ocho vecinos generados.
+    let started = Instant::now();
+    let decorator = mc_network::domain::world_state::decorator_for(
+        &root,
+        WORLD_SEED,
+        mc_network::domain::dimensions::Dimension::Overworld,
+    )
+    .unwrap();
+    println!("cargar decoración: {:?}", started.elapsed());
+    let started = Instant::now();
+    let decorated = world.decorate_chunks(&decorator, &chunks);
+    println!("decorar {decorated} chunks: {:?}", started.elapsed());
+
     let started = Instant::now();
     world.prefill_light(&chunks);
     let payloads = world.chunk_payloads(&chunks);
     println!("luz + cargas: {:?}", started.elapsed());
+
+    // Hash FNV-1a de los bloques decorados: la decoración debe ser determinista (mismo
+    // hash en cada ejecución, con cualquier número de hilos).
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for payload in &payloads {
+        for state in &payload.block_states {
+            for byte in state.to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0100_0000_01b3);
+            }
+        }
+    }
+    println!("hash de los bloques decorados {hash:016x}");
+
+    // Un tic de la simulación de bloques (ticks aleatorios de la fase 2) con un
+    // jugador en el origen: tiene que caber de sobra en los 50 ms del tic.
+    let started = Instant::now();
+    for _ in 0..20 {
+        world.step_blocks(&[(0.5, 0.5)], &[]);
+    }
+    println!("tic de bloques (media de 20): {:?}", started.elapsed() / 20);
 
     let started = Instant::now();
     let mut bytes = 0usize;

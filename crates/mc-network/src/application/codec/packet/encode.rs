@@ -1,4 +1,4 @@
-use crate::domain::flat_world::DIMENSION_KEY;
+use crate::domain::dimensions::Dimension;
 use crate::domain::ClientboundPacket;
 use crate::ports::JsonEncoder;
 
@@ -7,7 +7,6 @@ use super::super::{chunk, entity, error::CodecError, item, nbt, position, varint
 const OVERWORLD_CLOCK_ID: i32 = 0;
 const MAX_PLAYERS: i32 = 20;
 const GAME_TYPE_CREATIVE: i32 = 1;
-const SEA_LEVEL: i32 = 63;
 
 fn write_linear_delta(out: &mut Vec<u8>, delta: (i16, i16, i16), on_ground: bool) {
     varint::write(out, i32::from(on_ground));
@@ -22,6 +21,7 @@ pub fn encode_clientbound<E: JsonEncoder>(
 ) -> Result<Vec<u8>, CodecError> {
     let mut out = Vec::new();
     match packet {
+        ClientboundPacket::Combat(combat) => super::combat::encode(combat, &mut out)?,
         ClientboundPacket::StatusResponse(status) => {
             varint::write(&mut out, 0x00);
             writer::write_string(&mut out, &encoder.status(status));
@@ -106,30 +106,36 @@ pub fn encode_clientbound<E: JsonEncoder>(
             entity_id,
             dimension_type_id,
             view_radius,
+            dimension,
         } => {
             varint::write(&mut out, 0x32);
             out.extend_from_slice(&entity_id.to_be_bytes());
             out.push(0);
-            varint::write(&mut out, 1);
-            writer::write_string(&mut out, DIMENSION_KEY);
+            // Todos los niveles del servidor, como `ClientboundLoginPacket.levels`.
+            varint::write(&mut out, Dimension::ALL.len() as i32);
+            for level in Dimension::ALL {
+                writer::write_string(&mut out, level.key());
+            }
             varint::write(&mut out, MAX_PLAYERS);
             varint::write(&mut out, *view_radius);
             varint::write(&mut out, *view_radius);
             out.push(0);
             out.push(1);
             out.push(0);
-            varint::write(&mut out, *dimension_type_id);
-            writer::write_string(&mut out, DIMENSION_KEY);
-            out.extend_from_slice(&0i64.to_be_bytes());
-            varint::write(&mut out, GAME_TYPE_CREATIVE);
-            varint::write(&mut out, 0);
+            write_spawn_info(&mut out, *dimension_type_id, *dimension, GAME_TYPE_CREATIVE);
+            // `onlineMode` y `enforcesSecureChat`.
             out.push(0);
             out.push(0);
-            out.push(0);
-            varint::write(&mut out, 0);
-            varint::write(&mut out, SEA_LEVEL);
-            out.push(0);
-            out.push(0);
+        }
+        ClientboundPacket::Respawn {
+            dimension_type_id,
+            dimension,
+            game_mode,
+            data_to_keep,
+        } => {
+            varint::write(&mut out, 0x54);
+            write_spawn_info(&mut out, *dimension_type_id, *dimension, *game_mode);
+            out.push(*data_to_keep);
         }
         ClientboundPacket::GameEvent { event, param } => {
             varint::write(&mut out, 0x27);
@@ -464,6 +470,29 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x61);
             varint::write(&mut out, *radius);
         }
+        ClientboundPacket::SetSimulationDistance { distance } => {
+            varint::write(&mut out, 0x71);
+            varint::write(&mut out, *distance);
+        }
+        ClientboundPacket::InitializeBorder {
+            center_x,
+            center_z,
+            size,
+            absolute_max_size,
+            warning_blocks,
+            warning_time,
+        } => {
+            varint::write(&mut out, 0x2c);
+            out.extend_from_slice(&center_x.to_be_bytes());
+            out.extend_from_slice(&center_z.to_be_bytes());
+            // Tamaño viejo y nuevo iguales, sin interpolación (`lerpTime` 0).
+            out.extend_from_slice(&size.to_be_bytes());
+            out.extend_from_slice(&size.to_be_bytes());
+            varint::write_long(&mut out, 0);
+            varint::write(&mut out, *absolute_max_size);
+            varint::write(&mut out, *warning_blocks);
+            varint::write(&mut out, *warning_time);
+        }
         ClientboundPacket::SetHeldSlot { slot } => {
             varint::write(&mut out, 0x6b);
             varint::write(&mut out, *slot);
@@ -472,11 +501,29 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x62);
             item::write(&mut out, *item);
         }
+        ClientboundPacket::Progression(packet) => super::progression::encode(&mut out, packet),
         ClientboundPacket::SetPlayerInventory { slot, item } => {
             varint::write(&mut out, 0x6e);
             varint::write(&mut out, *slot);
             item::write(&mut out, *item);
         }
+        ClientboundPacket::Server(packet) => super::server::encode(packet, &mut out),
     }
     Ok(out)
+}
+
+/// `CommonPlayerSpawnInfo`: tipo de dimensión, nivel, semilla en hash, modo, modo
+/// anterior (ninguno), depuración, plano, sin lugar de muerte, enfriamiento de portal
+/// y nivel del mar.
+fn write_spawn_info(out: &mut Vec<u8>, dimension_type_id: i32, dimension: Dimension, game_mode: i32) {
+    varint::write(out, dimension_type_id);
+    writer::write_string(out, dimension.key());
+    out.extend_from_slice(&0i64.to_be_bytes());
+    varint::write(out, game_mode);
+    varint::write(out, 0);
+    out.push(0);
+    out.push(0);
+    out.push(0);
+    varint::write(out, 0);
+    varint::write(out, dimension.sea_level());
 }

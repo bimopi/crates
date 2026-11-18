@@ -116,6 +116,11 @@ pub fn render(world: &WorldState) -> String {
     let _ = writeln!(text, "@time {}", world.time());
     let _ = writeln!(text, "@difficulty {}", world.difficulty());
     let _ = writeln!(text, "@weather {}", world.weather());
+    // Con regiones, las ediciones viajan en el registro de su chunk y el archivo de
+    // texto se queda con la cabecera (así se migran los mundos antiguos).
+    if world.has_chunk_store() {
+        return text;
+    }
     for (position, state) in world.overrides() {
         let _ = writeln!(text, "{} {} {} {}", position.x, position.y, position.z, state);
     }
@@ -162,6 +167,42 @@ mod tests {
         assert!(!loaded.take_dirty());
 
         std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn las_ediciones_del_texto_se_migran_a_las_regiones() {
+        use crate::adapters::region_file::RegionStore;
+        use std::sync::Arc;
+
+        let path = temp_path("migracion");
+        let mut regions = std::env::temp_dir();
+        regions.push(format!("mc-world-file-regiones-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&regions);
+        std::fs::write(&path, "@time 5\n1 2 3 4\n-20 64 40 9\n").expect("escribir");
+
+        // Primer arranque con regiones: lee el texto, guarda las ediciones en su chunk
+        // y el texto se queda con la cabecera.
+        let mut world = load(&path).expect("cargar");
+        world.set_chunk_store(Arc::new(RegionStore::open(&regions).expect("regiones")));
+        world.load_stored_edits().expect("ediciones");
+        assert_eq!(world.save_unsaved_chunks().expect("guardar"), 2);
+        save(&path, &world).expect("guardar texto");
+        let text = std::fs::read_to_string(&path).expect("leer");
+        assert!(text.starts_with("@time 5\n"));
+        assert_eq!(text.lines().count(), 3, "solo la cabecera: {text}");
+
+        // Segundo arranque: las ediciones salen de las regiones.
+        let mut world = load(&path).expect("cargar");
+        assert_eq!(world.override_count(), 0);
+        world.set_chunk_store(Arc::new(RegionStore::open(&regions).expect("regiones")));
+        assert_eq!(world.load_stored_edits().expect("ediciones"), 2);
+        assert_eq!(world.block_state(BlockCoord::new(1, 2, 3)), 4);
+        assert_eq!(world.block_state(BlockCoord::new(-20, 64, 40)), 9);
+        // Nada pendiente: lo cargado ya está guardado.
+        assert!(world.take_unsaved_chunks().is_empty());
+
+        std::fs::remove_file(&path).ok();
+        let _ = std::fs::remove_dir_all(&regions);
     }
 
     #[test]

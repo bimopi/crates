@@ -9,11 +9,10 @@ use crate::domain::block_interaction::{self, Interaction};
 use crate::domain::block_items;
 use crate::domain::block_ray::{self, RayHit};
 use crate::domain::block_palette;
-use crate::domain::command::{self, Command};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
-    MAX_VIEW_DISTANCE, OVERWORLD_DIMENSION_TYPE,
+    MAX_VIEW_DISTANCE,
 };
 use crate::domain::mobs::{self, MobKind};
 use crate::domain::fluid;
@@ -23,12 +22,17 @@ use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::java_client_protocol::{route_for_server, JavaClientRoute};
 use crate::domain::neighbor_updates;
 use crate::domain::redstone;
+use crate::domain::{fire, placement_rules};
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
-use crate::domain::vanilla_chunk::VanillaChunkGen;
+use crate::domain::world_rules::WorldRules;
+use crate::application::dimensions::Dimensions;
+use crate::domain::dimensions::respawn::{self, RespawnPoint};
+use crate::domain::dimensions::{self, end_portal, nether_portal, Dimension};
+use crate::domain::{heightmap, item_ids};
 use crate::domain::{
     falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent, ClientboundPacket,
-    ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage, PlayerInfoEntry,
+    ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage,
     PlayerSnapshot, ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState,
     FALLING_ENTITY_TYPE,
 };
@@ -72,15 +76,6 @@ const PLAYER_ACTION_DROP_ITEM: i32 = 5;
 const PLAYER_ACTION_RELEASE_USE_ITEM: i32 = 6;
 const PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND: i32 = 7;
 
-fn difficulty_name(level: i32) -> &'static str {
-    match level {
-        0 => "pacífico",
-        1 => "fácil",
-        2 => "normal",
-        _ => "difícil",
-    }
-}
-
 #[derive(Debug)]
 pub enum SessionError {
     Io(io::Error),
@@ -118,10 +113,19 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     /// Dónde está el data pack del juego y con qué semilla se genera el terreno.
     data_root: PathBuf,
     seed: i64,
-    /// Generadores de vanilla de esta conexión, uno por núcleo: así el reparto de
-    /// chunks no depende del candado del mundo y todos los núcleos trabajan. Se cargan
-    /// al primer chunk que hace falta; el mundo recuerda los chunks ya hechos.
-    generators: Vec<VanillaChunkGen>,
+    /// Las tres dimensiones, si el servidor las tiene. Sin ellas (pruebas), solo hay
+    /// el mundo de `world`.
+    dimensions: Option<&'a Dimensions<B>>,
+    /// La dimensión en la que está el jugador; `world` y `broadcaster` son los suyos.
+    dimension: Dimension,
+    /// Cama o ancla donde reaparece.
+    respawn_point: Option<RespawnPoint>,
+    /// Desde cuándo está dentro de un portal del Nether.
+    portal_entered: Option<Instant>,
+    /// Hasta cuándo no puede volver a cruzar.
+    portal_cooldown_until: Option<Instant>,
+    /// Ha salido del portal desde el último viaje (al llegar se aparece dentro de uno).
+    left_portal: bool,
     entity_id: i32,
     uuid: Uuid,
     joined: bool,
@@ -143,7 +147,7 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     inventory: Inventory,
     inventory_state: i32,
     player_name: String,
-    chat_rx: Option<Receiver<Vec<u8>>>,
+    chat_rx: Option<Receiver<crate::ports::Outgoing>>,
     subscription: Option<u64>,
     loaded_chunks: HashSet<(i32, i32)>,
     /// Chunks de la ventana que aún no se han mandado, de dentro afuera.
@@ -169,6 +173,18 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     using_item: Option<(Instant, i16)>,
     /// Compresión de paquetes activa: se activa al enviar set_compression en el login.
     compression: bool,
+    /// Borde, protección del spawn y distancia de simulación (de `server.properties`).
+    rules: WorldRules,
+    /// Estado compartido del servidor multijugador (permisos, órdenes, marcadores...).
+    hub: Option<&'a crate::application::hub::ServerHub>,
+    /// Lo propio de esta conexión en el servidor multijugador.
+    server: crate::application::multiplayer::SessionExtras,
+    /// Golpes, efectos, experiencia y objetos de uso (`combat.rs`).
+    combat: CombatState,
+    /// Recetas, encantamientos, logros y entidades de bloque compartidos (fase 6).
+    gameplay: Option<&'a crate::application::gameplay::Gameplay>,
+    /// Menú abierto, experiencia y progreso de este jugador (fase 6).
+    phase6: Phase6,
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -210,7 +226,12 @@ where
             block_drops: None,
             data_root,
             seed,
-            generators: Vec::new(),
+            dimensions: None,
+            dimension: Dimension::Overworld,
+            respawn_point: None,
+            portal_entered: None,
+            portal_cooldown_until: None,
+            left_portal: true,
             entity_id: 0,
             uuid: Uuid::from_be_bytes([0; 16]),
             joined: false,
@@ -252,7 +273,19 @@ where
             breaking: None,
             using_item: None,
             compression: false,
+            rules: WorldRules::default(),
+            hub: None,
+            server: crate::application::multiplayer::SessionExtras::default(),
+            combat: CombatState::new(),
+            gameplay: None,
+            phase6: Phase6::new(),
         }
+    }
+
+    /// Usa estas reglas del mundo (borde, protección del spawn, simulación).
+    pub fn with_world_rules(mut self, rules: WorldRules) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Usa estas tablas de botín al romper bloques en supervivencia.
@@ -277,9 +310,11 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.tick_phase6()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
+                    self.tick_portal()?;
                 }
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
@@ -297,15 +332,18 @@ where
                     self.flush_outgoing()?;
                     self.tick_survival()?;
                     self.tick_eating()?;
+                    self.tick_phase6()?;
                     self.resend_pending_teleport()?;
                     self.keep_alive_if_due()?;
                     self.stream_chunks()?;
+                    self.tick_portal()?;
                 }
             }
         }
     }
 
     fn flush_outgoing(&mut self) -> Result<(), SessionError> {
+        self.poll_orders()?;
         let mut pending = Vec::new();
         let mut dropped = false;
         if let Some(receiver) = &self.chat_rx {
@@ -320,14 +358,27 @@ where
                 }
             }
         }
-        for bytes in pending {
+        for outgoing in pending {
+            // Cambios de bloque o de luz de un chunk que este cliente no tiene: no le
+            // sirven (si lo carga después, le llega ya al día con el propio chunk).
+            if outgoing
+                .chunk
+                .is_some_and(|chunk| !self.loaded_chunks.contains(&chunk))
+            {
+                continue;
+            }
             if self.compression {
-                // Las difusiones llegan como marcos sin comprimir: se reenmarcan para esta conexión.
-                if let Some((payload, _)) = frame::decode(&bytes)? {
-                    self.transport.write_all(&frame::encode_compressed(&payload))?;
-                }
+                // La versión comprimida se calcula una vez y la comparten todas las sesiones.
+                let compressed = outgoing.compressed_with(|framed| {
+                    frame::decode(framed)
+                        .ok()
+                        .flatten()
+                        .map(|(payload, _)| frame::encode_compressed(&payload))
+                        .unwrap_or_default()
+                });
+                self.transport.write_all(&compressed)?;
             } else {
-                self.transport.write_all(&bytes)?;
+                self.transport.write_all(outgoing.frame())?;
             }
         }
         if dropped {
@@ -385,6 +436,7 @@ where
                 if let Some(players) = status.players.as_mut() {
                     players.online = i32::try_from(self.entities.count()).unwrap_or(i32::MAX);
                 }
+                self.fill_status(&mut status);
                 self.send(&ClientboundPacket::StatusResponse(status))?;
                 Ok(true)
             }
@@ -401,16 +453,11 @@ where
                     self.send(&ClientboundPacket::LoginDisconnect { reason })?;
                     return Ok(false);
                 }
-                // `max-players` de server.properties: lleno es lleno, como vanilla.
-                if let Some(players) = self.status_source.current_status().players {
-                    let online = i32::try_from(self.entities.count()).unwrap_or(i32::MAX);
-                    if online >= players.max {
-                        let reason = "El servidor está lleno".to_owned();
-                        self.send(&ClientboundPacket::LoginDisconnect { reason })?;
-                        return Ok(false);
-                    }
-                }
                 let profile = self.profiles.offline_profile(&name);
+                // Bloqueos, lista blanca y `max-players`, como `PlayerList.canPlayerLogin`.
+                if !self.check_login_allowed(profile.id, &name)? {
+                    return Ok(false);
+                }
                 let session_id = self.profiles.new_session_id();
                 self.uuid = profile.id;
                 self.player_name = name;
@@ -432,6 +479,7 @@ where
                 }
                 self.state = ProtocolState::Configuration;
                 self.configuration_stage = ConfigurationStage::AwaitingKnownPacks;
+                self.send_brand()?;
                 self.send(&ClientboundPacket::EnabledFeatures {
                     features: vec![VANILLA_FEATURE.to_owned()],
                 })?;
@@ -527,15 +575,15 @@ where
                 self.send(&ClientboundPacket::BlockChangedAck { sequence })?;
                 Ok(true)
             }
+            ServerboundPacket::Combat(action) => {
+                self.handle_combat(action)?;
+                Ok(true)
+            }
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
-                    self.dead = false;
-                    self.vitals = Vitals::FULL;
-                    self.breath = Breath::FRESH;
-                    self.fall_distance = 0.0;
-                    self.send_health()?;
-                    let y = self.spawn_surface()?;
-                    self.teleport(0.5, y, 0.5)?;
+                    self.respawn_after_death()?;
+                } else if action == 1 {
+                    self.send_stats()?;
                 }
                 Ok(true)
             }
@@ -543,6 +591,7 @@ where
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
                         self.using_item = None;
+                        self.combat.attack_reset = Instant::now();
                         self.sync_equipment()?;
                     }
                 }
@@ -561,23 +610,36 @@ where
                 button,
                 click_type,
             } => {
-                self.handle_container_click(container_id, state_id, slot, button, click_type)?;
+                self.click_container(container_id, state_id, slot, button, click_type)?;
                 Ok(true)
             }
-            ServerboundPacket::ContainerButtonClick { .. } => Ok(true),
-            ServerboundPacket::ContainerClose { .. } => Ok(true),
+            ServerboundPacket::ContainerButtonClick {
+                container_id,
+                button_id,
+            } => {
+                self.click_container_button(container_id, button_id)?;
+                Ok(true)
+            }
+            ServerboundPacket::ContainerClose { container_id } => {
+                self.close_container(container_id)?;
+                Ok(true)
+            }
+            ServerboundPacket::Progression(packet) => {
+                self.handle_progression(packet)?;
+                Ok(true)
+            }
             ServerboundPacket::KeepAlive { id } => {
                 if id == self.keep_alive_id {
                     self.keep_alive_pending = None;
+                    self.note_keep_alive_reply(self.last_keep_alive.elapsed())?;
                 }
                 Ok(true)
             }
             ServerboundPacket::Chat { message } => {
-                let text = format!("<{}> {}", self.player_name, message);
-                println!("[chat] {text}");
-                self.broadcast_system(text)?;
+                self.handle_chat(&message)?;
                 Ok(true)
             }
+            ServerboundPacket::Server(packet) => self.handle_server_packet(packet),
             ServerboundPacket::ChatCommand { command } => {
                 println!("[comando] {}: /{}", self.player_name, command);
                 self.run_command(&command)?;
@@ -610,7 +672,9 @@ where
                 let previous = self.feet();
                 if let Some((x, y, z)) = position {
                     if let Some(previous) = previous {
-                        if !self.accept_position(previous, (x, y, z)) {
+                        if !self.accept_position(previous, (x, y, z))
+                            || !self.passes_speed_check(previous, (x, y, z))
+                        {
                             if let Some((yaw, pitch)) = rotation {
                                 self.entities.update_rotation(self.entity_id, yaw, pitch);
                             }
@@ -645,10 +709,16 @@ where
 include!("join.rs");
 include!("chunks.rs");
 include!("inventory.rs");
-include!("commands.rs");
+include!("multiplayer.rs");
 include!("motion.rs");
 include!("blocks.rs");
 include!("drops.rs");
 include!("creatures.rs");
 include!("survival.rs");
+include!("combat.rs");
 include!("net.rs");
+include!("travel.rs");
+include!("decoration.rs");
+include!("world_reactions.rs");
+include!("containers.rs");
+include!("progression.rs");

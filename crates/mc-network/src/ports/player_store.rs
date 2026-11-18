@@ -1,3 +1,6 @@
+use crate::domain::dimensions::respawn::RespawnPoint;
+use crate::domain::dimensions::Dimension;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StoredPosition {
     pub x: f64,
@@ -19,6 +22,13 @@ pub struct StoredPlayer {
     pub exhaustion: f32,
     /// Casillas del menú con objeto: (casilla, id de objeto, cantidad).
     pub items: Vec<(usize, i32, i32)>,
+    /// Dimensión en la que está el jugador.
+    pub dimension: Dimension,
+    /// Cama o ancla donde reaparece, si fijó una.
+    pub respawn: Option<RespawnPoint>,
+    /// Componentes de las casillas que los tienen (nombre, encantamientos, daño...),
+    /// en el formato de texto de `domain::components::text_format`.
+    pub item_components: Vec<(usize, String)>,
 }
 
 pub trait PlayerStore {

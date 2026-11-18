@@ -49,7 +49,8 @@ impl WorldState {
         if !is_in_world(position.y) {
             return false;
         }
-        if self.block_state(position) == state {
+        let old = self.block_state(position);
+        if old == state {
             return false;
         }
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
@@ -63,9 +64,15 @@ impl WorldState {
             self.overrides.insert(position, state);
             self.index_override(position, state);
         }
+        // La luz solo cambia si cambia la emisión o la opacidad: la hierba que se
+        // extiende o el trigo que crece no obligan a recalcular el chunk.
+        if light::state_light(old) != light::state_light(state) {
+            self.invalidate_light_at(position);
+        }
         self.dirty = true;
         self.wake_fluid(position);
         self.enqueue_neighbor_checks(position);
+        self.block_sim.note_change(position);
         true
     }
 
@@ -75,12 +82,14 @@ impl WorldState {
         }
         self.overrides.insert(position, state);
         self.index_override(position, state);
+        self.invalidate_light_at(position);
         self.wake_fluid(position);
         true
     }
 
     fn index_override(&mut self, position: BlockCoord, state: i32) {
-        self.invalidate_light_at(position);
+        self.edits_unsaved
+            .insert((position.x.div_euclid(16), position.z.div_euclid(16)));
         self.chunk_overrides
             .entry((position.x.div_euclid(16), position.z.div_euclid(16)))
             .or_default()
@@ -89,8 +98,8 @@ impl WorldState {
 
     /// Quita una celda del índice por chunk; un chunk sin ediciones deja de contar como editado.
     fn forget_override(&mut self, position: BlockCoord) {
-        self.invalidate_light_at(position);
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
+        self.edits_unsaved.insert(chunk);
         if let Some(cells) = self.chunk_overrides.get_mut(&chunk) {
             cells.remove(&override_index(position));
             if cells.is_empty() {
@@ -130,11 +139,11 @@ impl WorldState {
     /// Luz de un chunk, de la caché o calculada (y guardada).
     pub fn light_for_chunk(&mut self, chunk_x: i32, chunk_z: i32) -> ChunkLight {
         if let Some(cached) = self.light_cache.get(&(chunk_x, chunk_z)) {
-            return cached.clone();
+            return self.client_light(cached.clone());
         }
         let computed = self.compute_light(chunk_x, chunk_z);
         self.light_cache.insert((chunk_x, chunk_z), computed.clone());
-        computed
+        self.client_light(computed)
     }
 
     /// Luz de un chunk sin cambiar la caché.
@@ -204,8 +213,8 @@ impl WorldState {
                         part.iter()
                             .map(|&(chunk_x, chunk_z)| {
                                 // Los bloques se calculan una vez: el paquete y la luz los usan.
-                                let block_states = self.chunk_block_states(chunk_x, chunk_z);
-                                let light = self.light_readonly(chunk_x, chunk_z);
+                                let block_states = self.client_states(self.chunk_block_states(chunk_x, chunk_z));
+                                let light = self.client_light(self.light_readonly(chunk_x, chunk_z));
                                 ChunkPayload {
                                     biomes: self.chunk_biomes(chunk_x, chunk_z),
                                     block_states,

@@ -47,6 +47,7 @@ where
             self.ignite_nearby_tnt(&[position])?;
             self.update_light(position)?;
             self.settle_gravity(position)?;
+            self.check_portals_near(position)?;
         }
         Ok(changed)
     }
@@ -95,7 +96,11 @@ where
 
     /// Recalcula la energía de la redstone alrededor de `position` y avisa de los cambios.
     fn refresh_redstone(&mut self, position: BlockCoord) -> Result<(), SessionError> {
-        let changes = redstone::refresh(position, |near| self.block_state(near));
+        let changes = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .wire_changes(position);
         let mut written = Vec::new();
         for change in changes {
             let changed = self
@@ -168,6 +173,19 @@ where
         self.settle_gravity(position)
     }
 
+    /// `ServerLevel.mayInteract`: dentro del borde y fuera del spawn protegido. El
+    /// creativo hace de operador mientras no haya lista de operadores.
+    fn may_interact(&self, position: BlockCoord) -> bool {
+        // La protección del spawn solo cubre la dimensión de reaparición (el overworld),
+        // como `MinecraftServer.isUnderSpawnProtection`; el borde vale en todas.
+        // Como vanilla, la protección no vale mientras no haya operadores, y un operador
+        // no la tiene.
+        let exempt = self.dimension != Dimension::Overworld
+            || self.permission() > 0
+            || self.server_hub().access().ops.is_empty();
+        self.rules.may_interact(position, exempt)
+    }
+
     fn block_state(&self, position: BlockCoord) -> i32 {
         self.world
             .lock()
@@ -192,10 +210,18 @@ where
             PLAYER_ACTION_DROP_ITEM => return self.drop_held(false),
             PLAYER_ACTION_RELEASE_USE_ITEM => {
                 self.using_item = None;
+                self.release_combat_item()?;
                 return Ok(());
             }
             PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND => return self.swap_offhand(),
             _ => {}
+        }
+        // Como `ServerPlayerGameMode.handleBlockBreakAction`: fuera del borde o en el
+        // spawn protegido no se pica, y el cliente recibe el bloque de vuelta. Tampoco en
+        // aventura o espectador, ni fuera del alcance.
+        if !self.may_interact(position) || !self.may_edit(position) || !self.within_reach(position) {
+            self.breaking = None;
+            return self.resend_block(position);
         }
         if self.creative {
             if action == 0 || action == BLOCK_ACTION_STOP_DESTROY {
@@ -271,7 +297,8 @@ where
                 return self.resync_held();
             };
             let state = self.block_state(hit.hit);
-            if !fluid::is_source(state) {
+            if !fluid::is_source(state) || !self.may_interact(hit.hit) {
+                self.resend_block(hit.hit)?;
                 return self.resync_held();
             }
             let full = if fluid::is_water(state) {
@@ -301,7 +328,8 @@ where
         // Antes solo se aceptaba aire: el cliente ya había dibujado la lava en el agua
         // y se quedaba con un bloque fantasma.
         let current = self.block_state(target);
-        if current != BLOCK_STATE_AIR && !fluid::is_fluid(current) {
+        if (current != BLOCK_STATE_AIR && !fluid::is_fluid(current)) || !self.may_interact(target) {
+            self.resend_block(target)?;
             return self.resync_held();
         }
         if self.change_block(target, source)? {
@@ -323,6 +351,23 @@ where
         let Some(offset) = offset_for(direction) else {
             return Ok(());
         };
+        // Espectador no interactúa; nadie toca bloques fuera de su alcance.
+        if self.server.game_mode == 3 || !self.within_reach(position) {
+            self.resend_block(position)?;
+            return self.resend_block(position.offset(offset));
+        }
+        // `ServerLevel.mayInteract` en la casilla pulsada y en la de al lado (la que
+        // ocuparía el bloque): si no, se devuelven las dos como hace vanilla.
+        let beside = position.offset(offset);
+        if !self.may_interact(position) || !self.may_interact(beside) {
+            self.resend_block(position)?;
+            self.resend_block(beside)?;
+            return self.resync_held();
+        }
+        // Cama, ancla, mechero y ojo de ender: lo propio de las dimensiones va primero.
+        if self.use_dimension_block(position, offset)? {
+            return Ok(());
+        }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {
             let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {
@@ -343,6 +388,14 @@ where
             self.change_block(partner_position, toggle.partner_state)?;
             return Ok(());
         }
+        // Cofres, hornos, mesas de trabajo y compostadores (fase 6).
+        if self.use_container_block(position, clicked_state)? {
+            return Ok(());
+        }
+        // Palancas, botones, repetidores... (fase 2).
+        if self.use_component(position, clicked_state)? {
+            return Ok(());
+        }
         // Como vanilla: un bloque interactivo se usa en vez de colocar el de la mano.
         match block_interaction::interaction(clicked_state) {
             Interaction::Toggle(state) => {
@@ -352,9 +405,16 @@ where
             Interaction::Blocked => return self.resend_block(position),
             Interaction::Place => {}
         }
+        // Aventura y la zona protegida: se puede usar lo interactivo, no colocar.
+        if !self.may_edit(position.offset(offset)) {
+            return self.resend_block(position.offset(offset));
+        }
         // Los cubos no colocan bloques: se usan con `use_item`, con la mirada del cliente.
         let held = self.inventory.held();
         if !held.is_empty() && is_bucket(held.item_id) {
+            return Ok(());
+        }
+        if self.use_igniter(position, offset)? {
             return Ok(());
         }
         if !held.is_empty() {
@@ -399,6 +459,7 @@ where
         if !self.creative && self.inventory.held().is_empty() {
             return Ok(());
         }
+        let state = placement_rules::adjust(state, direction, hit_y, self.sent_yaw, self.sent_pitch);
         let target = position.offset(offset);
         let has_support = !matches!(
             neighbor_updates::drop_item_if_unsupported(target, state, |near| self.block_state(near)),
@@ -407,8 +468,13 @@ where
         if self.placement_blocked(target) || !has_support {
             return self.resend_block(target);
         }
-        if self.change_block(target, state)? && !self.creative {
-            self.consume_held()?;
+        let state = self.adjust_placement(target, state)?;
+        if self.change_block(target, state)? {
+            self.on_block_placed(target, state, held)?;
+            if !self.creative {
+                self.consume_held()?;
+            }
+            self.after_block_placed(target, held.item_id)?;
         }
         Ok(())
     }
@@ -419,15 +485,21 @@ where
         if !self.creative && survival::break_time(state, held_item).is_none() {
             return self.resend_block(position);
         }
-        if self.change_block(position, BLOCK_STATE_AIR)? && !self.creative {
+        if self.change_block(position, BLOCK_STATE_AIR)? {
             // Como `ServerPlayerGameMode.destroyBlock`: sin la herramienta correcta no
             // hay botín ni cansancio; con ella decide la tabla de botín del bloque.
-            if survival::can_harvest(state, held_item) {
-                for stack in self.harvest_drops(position, state, held_item) {
-                    self.spawn_drop(position, stack)?;
-                }
+            let can_harvest = !self.creative && survival::can_harvest(state, held_item);
+            let harvested = if can_harvest {
                 self.note_exhaustion(0.005)?;
+                self.harvest_drops(position, state, held_item)
+            } else {
+                Vec::new()
+            };
+            // El contenido de los contenedores cae siempre (también en creativo).
+            for stack in self.on_block_broken(position, state, harvested) {
+                self.spawn_drop(position, stack)?;
             }
+            self.after_block_broken(position, state, held_item, can_harvest)?;
         }
         Ok(())
     }
@@ -441,13 +513,16 @@ where
     ) -> Vec<ItemStack> {
         let from_table = self.block_drops.and_then(|tables| {
             let neighbour = |dx: i32, dy: i32, dz: i32| self.block_state(position.offset((dx, dy, dz)));
-            tables.drops(&BlockBreak {
-                state,
-                held_item,
-                explosion_radius: None,
-                by_entity: true,
-                neighbour: &neighbour,
-            })
+            tables.drops_with_tool(
+                &BlockBreak {
+                    state,
+                    held_item,
+                    explosion_radius: None,
+                    by_entity: true,
+                    neighbour: &neighbour,
+                },
+                self.inventory.held(),
+            )
         });
         from_table.unwrap_or_else(|| {
             survival::dropped_item(state, held_item)

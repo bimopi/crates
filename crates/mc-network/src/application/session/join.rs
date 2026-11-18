@@ -73,54 +73,66 @@ where
                 yaw: 0.0,
                 pitch: 0.0,
             });
-        let items = self
+        // La rejilla de fabricación y su resultado no se guardan: al salir vuelven al
+        // inventario (`leave`), como cuando vanilla cierra el menú.
+        let slots: Vec<(usize, ItemStack)> = self
             .inventory
             .menu_slots()
             .into_iter()
             .enumerate()
-            .filter(|(_, stack)| !stack.is_empty())
-            .map(|(slot, stack)| (slot, stack.item_id, stack.count))
+            .filter(|(slot, stack)| *slot >= 5 && !stack.is_empty())
+            .collect();
+        let items = slots
+            .iter()
+            .map(|(slot, stack)| (*slot, stack.item_id, stack.count))
+            .collect();
+        let item_components = slots
+            .iter()
+            .filter(|(_, stack)| !stack.components.is_empty())
+            .map(|(slot, stack)| {
+                (
+                    *slot,
+                    crate::domain::components::text_format::encode(&stack.patch()),
+                )
+            })
             .collect();
         StoredPlayer {
             position,
-            mode: if self.creative { 1 } else { 0 },
+            mode: i32::from(self.server.game_mode),
             health: self.vitals.health,
             food: self.vitals.food,
             saturation: self.vitals.saturation,
             exhaustion: self.vitals.exhaustion,
             items,
-        }
-    }
-
-    fn info_entry(&self) -> PlayerInfoEntry {
-        PlayerInfoEntry {
-            uuid: self.uuid,
-            name: self.player_name.clone(),
-            game_mode: if self.creative { 1 } else { 0 },
+            dimension: self.dimension,
+            respawn: self.respawn_point,
+            item_components,
         }
     }
 
     fn leave(&mut self) {
-        if !self.generators.is_empty() {
-            let generators = std::mem::take(&mut self.generators);
-            return_generators(&self.data_root, self.seed, generators);
-        }
+        self.leave_multiplayer();
         if let Some(id) = self.subscription.take() {
             self.broadcaster.unregister(id);
         }
         self.chat_rx = None;
         if self.joined {
             self.joined = false;
+            self.leave_phase6();
             self.player_store
                 .save(&self.player_name, self.stored_player());
             self.entities.remove(self.entity_id);
+            if let Some(dimensions) = self.dimensions {
+                dimensions.forget_player(self.entity_id);
+            }
             if let Ok(payload) = packet::encode_clientbound(
                 &ClientboundPacket::PlayerInfoRemove {
                     uuids: vec![self.uuid],
                 },
                 self.encoder,
             ) {
-                self.broadcaster.broadcast(frame::encode(&payload));
+                // La lista de jugadores es de todas las dimensiones.
+                self.broadcast_everywhere(frame::encode(&payload));
             }
             if let Ok(payload) = packet::encode_clientbound(
                 &ClientboundPacket::RemoveEntities {
@@ -132,24 +144,38 @@ where
             }
             // Solo quien llegó a entrar sale: una conexión cortada en el login o la
             // configuración no anuncia una salida que nadie vio empezar.
-            let text = format!("{} salió del juego", self.player_name);
-            let _ = self.broadcast_system(text);
+            let text = McText::translatable(
+                "multiplayer.player.left",
+                vec![McText::literal(self.player_name.clone())],
+            )
+            .color("yellow");
+            let _ = self.broadcast_text(text);
         }
     }
 
     fn send_join_world(&mut self) -> Result<(), SessionError> {
         println!("[jugador] {} entra al mundo", self.player_name);
+        // Se entra en la dimensión donde se guardó al jugador.
+        let stored = self.player_store.load(&self.player_name);
+        if let Some(player) = &stored {
+            self.respawn_point = player.respawn;
+            self.switch_world(player.dimension);
+        }
         let (id, receiver) = self.broadcaster.register();
         self.subscription = Some(id);
         self.chat_rx = Some(receiver);
         self.entity_id = self.entities.allocate_entity_id();
         self.joined = true;
+        if let Some(dimensions) = self.dimensions {
+            dimensions.set_player(self.entity_id, self.dimension);
+        }
         let dimension_type_id =
-            self.registry_index(DIMENSION_TYPE_REGISTRY, OVERWORLD_DIMENSION_TYPE)?;
+            self.registry_index(DIMENSION_TYPE_REGISTRY, self.dimension.dimension_type())?;
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
             view_radius: MAX_VIEW_DISTANCE,
+            dimension: self.dimension,
         })?;
         self.send(&ClientboundPacket::GameEvent {
             event: GAME_EVENT_LOAD_CHUNKS,
@@ -158,8 +184,8 @@ where
         // Restaura el estado guardado antes de anunciar habilidades, inventario y
         // salud. Sin jugador guardado se quedan los valores por defecto.
         let stored = self.player_store.load(&self.player_name);
+        self.restore_game_mode(stored.as_ref().map(|player| player.mode));
         if let Some(player) = &stored {
-            self.creative = player.mode == 1;
             self.vitals = Vitals {
                 health: player.health,
                 food: player.food,
@@ -168,11 +194,22 @@ where
                 timer: 0,
             };
             for (slot, item_id, count) in &player.items {
+                let components = player
+                    .item_components
+                    .iter()
+                    .find(|(at, _)| at == slot)
+                    .map(|(_, text)| {
+                        crate::domain::components::ComponentsRef::intern(
+                            crate::domain::components::text_format::decode(text),
+                        )
+                    })
+                    .unwrap_or_default();
                 self.inventory.set_slot(
                     *slot,
                     ItemStack {
                         count: *count,
                         item_id: *item_id,
+                        components,
                     },
                 );
             }
@@ -180,17 +217,17 @@ where
         self.send_abilities()?;
         self.send_inventory()?;
         self.send_health()?;
-        let time = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .time();
+        self.join_phase6()?;
+        let time = self.overworld_time();
         self.send(&ClientboundPacket::SetTime { total_ticks: time })?;
-        let weather = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .weather();
+        let weather = if self.dimension.has_weather() {
+            self.world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .weather()
+        } else {
+            0
+        };
         for packet in world_tick::weather_packets(weather) {
             self.send(&packet)?;
         }
@@ -199,6 +236,20 @@ where
         self.view_distance = self.wanted_view_distance();
         self.send(&ClientboundPacket::SetChunkCacheRadius {
             radius: self.view_distance,
+        })?;
+        // Como `PlayerList.sendLevelInfo` y `placeNewPlayer`: el borde y la distancia
+        // de simulación, aparte de la de vista.
+        let border = self.rules.border;
+        self.send(&ClientboundPacket::InitializeBorder {
+            center_x: border.center_x,
+            center_z: border.center_z,
+            size: border.size,
+            absolute_max_size: border.absolute_max_size,
+            warning_blocks: border.warning_blocks,
+            warning_time: border.warning_time,
+        })?;
+        self.send(&ClientboundPacket::SetSimulationDistance {
+            distance: self.rules.simulation_distance,
         })?;
         self.ensure_chunks(spawn_x, spawn_z)?;
         let spawn_y = self.unburied(spawn_x, spawn_y, spawn_z);
@@ -224,20 +275,13 @@ where
                 self.inventory.armor(3),
             ],
         });
-        self.send(&ClientboundPacket::PlayerInfoAdd {
-            entries: vec![self.info_entry()],
-        })?;
+        // Modo, permisos, comandos, datos del servidor, lista con modo y latencia,
+        // marcadores y barras de jefe.
+        self.send_multiplayer_join(&others)?;
         if !others.is_empty() {
-            let entries = others
-                .iter()
-                .map(|player| PlayerInfoEntry {
-                    uuid: player.uuid,
-                    name: player.name.clone(),
-                    game_mode: 1,
-                })
-                .collect();
-            self.send(&ClientboundPacket::PlayerInfoAdd { entries })?;
-            for player in &others {
+            // Solo se ven los jugadores de la misma dimensión.
+            let here: Vec<_> = others.iter().filter(|player| self.same_dimension(player.entity_id)).collect();
+            for player in here {
                 self.send(&ClientboundPacket::AddPlayerEntity {
                     entity_id: player.entity_id,
                     uuid: player.uuid,
@@ -261,14 +305,7 @@ where
             }
         }
         let subscription = self.subscription.unwrap_or(u64::MAX);
-        let info = packet::encode_clientbound(
-            &ClientboundPacket::PlayerInfoAdd {
-                entries: vec![self.info_entry()],
-            },
-            self.encoder,
-        )?;
-        self.broadcaster
-            .broadcast_except(subscription, frame::encode(&info));
+        self.announce_join_info()?;
         let entity = packet::encode_clientbound(
             &ClientboundPacket::AddPlayerEntity {
                 entity_id: self.entity_id,
@@ -291,8 +328,12 @@ where
         self.sent_on_ground = true;
         self.sent_ready = true;
         self.sync_equipment()?;
-        let text = format!("{} se unió al juego", self.player_name);
-        self.broadcast_system(text)?;
+        let text = McText::translatable(
+            "multiplayer.player.joined",
+            vec![McText::literal(self.player_name.clone())],
+        )
+        .color("yellow");
+        self.broadcast_text(text)?;
         Ok(())
     }
 }

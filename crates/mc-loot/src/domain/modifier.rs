@@ -1,5 +1,6 @@
 use super::condition::Condition;
 use super::context::LootContext;
+use super::entity::{self, SmeltingTable};
 use super::number::{IntBound, NumberProvider};
 use super::stack::LootStack;
 use crate::ports::LootRandom;
@@ -58,6 +59,15 @@ pub enum ModifierKind {
     /// Con explosión, cada objeto de la pila sobrevive con probabilidad `1 / radio`.
     ExplosionDecay,
     LimitCount(IntBound),
+    /// `enchanted_count_increase`: suma `nivel · count` (redondeado) con el encantamiento
+    /// del arma del atacante, hasta `limit` si es mayor que 0 (Saqueo).
+    EnchantedCountIncrease {
+        enchantment: String,
+        count: NumberProvider,
+        limit: i32,
+    },
+    /// `furnace_smelt`: el objeto sale como si pasara por el horno (carne cocinada).
+    FurnaceSmelt(SmeltingTable),
     /// Modificadores que tocan componentes (`copy_components`, `copy_state`...). El
     /// servidor aún no guarda componentes en la pila, así que no cambian nada.
     Passthrough(String),
@@ -114,6 +124,26 @@ impl Modifier {
                 }
             }
             ModifierKind::LimitCount(bound) => stack.count = bound.clamp(stack.count),
+            ModifierKind::EnchantedCountIncrease {
+                enchantment,
+                count,
+                limit,
+            } => {
+                // Vanilla solo actúa si hay un atacante con el encantamiento.
+                let level = entity::attacker_level(context, enchantment);
+                if level > 0 {
+                    let extra = (level as f32 * count.float(random)).round() as i32;
+                    stack.count += extra;
+                    if *limit > 0 {
+                        stack.count = stack.count.min(*limit);
+                    }
+                }
+            }
+            ModifierKind::FurnaceSmelt(table) => {
+                if let Some(result) = table.get(&stack.item) {
+                    stack.item = result.clone();
+                }
+            }
             ModifierKind::Passthrough(_) => {}
         }
         stack

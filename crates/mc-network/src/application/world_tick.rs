@@ -3,7 +3,6 @@ use std::sync::{Mutex, PoisonError};
 use crate::application::codec::{frame, packet};
 use crate::domain::flat_world::BLOCK_STATE_AIR;
 use crate::domain::light;
-use crate::domain::mobs;
 use crate::domain::redstone;
 use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
@@ -78,10 +77,8 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
             if amount > 0.0 {
                 player_damage.push((
                     player.entity_id,
-                    PlayerDamage {
-                        amount,
-                        message: format!("{} murió en una explosión", player.name),
-                    },
+                    PlayerDamage::new(amount, format!("{} murió en una explosión", player.name))
+                        .with_kind(crate::domain::combat::damage::DamageKind::Explosion),
                 ));
             }
         }
@@ -93,7 +90,8 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
             if tnt::is_tnt(state) {
                 if guard.set_block_state(cell, BLOCK_STATE_AIR) {
                     let entity_id = players.allocate_entity_id();
-                    guard.prime(entity_id, cell, tnt::chain_fuse(entity_id));
+                    let fuse = tnt::chain_fuse(guard.block_random());
+                    guard.prime(entity_id, cell, fuse);
                     if let Some(chained) = guard.primed_mut().last_mut() {
                         push_from(&mut chained.body, at);
                     }
@@ -122,7 +120,7 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
     let origins: Vec<BlockCoord> = updates.iter().map(|(position, _)| *position).collect();
     let changes: Vec<redstone::Change> = origins
         .iter()
-        .flat_map(|cell| redstone::refresh(*cell, |near| guard.block_state(near)))
+        .flat_map(|cell| guard.wire_changes(*cell))
         .collect();
     for change in changes {
         if guard.set_block_state(change.position, change.state) {
@@ -586,7 +584,10 @@ pub fn tick_clock<B: Broadcaster, E: JsonEncoder>(
 ) {
     let time = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.advance_time(1);
+        // Regla `advance_time`: con ella apagada la hora se queda quieta.
+        if guard.game_rules().bool("advance_time") {
+            guard.advance_time(1);
+        }
         guard.time()
     };
     if time % 20 == 0 {
@@ -627,6 +628,10 @@ pub fn tick_weather<B: Broadcaster, E: JsonEncoder>(
 ) {
     let changed = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+        // Regla `advance_weather`: el clima no cambia solo.
+        if !guard.game_rules().bool("advance_weather") {
+            return;
+        }
         guard.tick_weather()
     };
     if let Some(weather) = changed {
@@ -643,30 +648,8 @@ pub fn tick_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     broadcaster: &B,
     encoder: &E,
 ) {
-    let positions: Vec<(f64, f64)> = players
-        .snapshot()
-        .iter()
-        .map(|player| (player.x, player.z))
-        .collect();
-    let events = world
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .step_mobs(&positions, || players.allocate_entity_id());
-    for mob in &events.added {
-        send(broadcaster, encoder, &mobs::add_packet(mob));
-    }
-    for mob in &events.moved {
-        send(broadcaster, encoder, &mobs::sync_packet(mob));
-    }
-    if !events.removed.is_empty() {
-        send(
-            broadcaster,
-            encoder,
-            &ClientboundPacket::RemoveEntities {
-                ids: events.removed,
-            },
-        );
-    }
+    // Las criaturas ya pelean, disparan y mueren: el tic vive en `combat_tick`.
+    crate::application::combat_tick::tick(world, players, broadcaster, encoder, Default::default());
 }
 
 /// Tope de una pila al juntar el botín de una explosión (`ItemEntity.merge(..., 16)`).
@@ -680,7 +663,9 @@ fn merge_explosion_loot(
     mut stack: ItemStack,
 ) {
     for (_, existing) in loot.iter_mut() {
-        if existing.item_id == stack.item_id && existing.count < EXPLOSION_MERGE_LIMIT {
+        if existing.same_item_components(stack)
+            && existing.count < EXPLOSION_MERGE_LIMIT.min(existing.max_stack_size())
+        {
             let moved = (EXPLOSION_MERGE_LIMIT - existing.count).min(stack.count);
             existing.count += moved;
             stack.count -= moved;
@@ -731,7 +716,7 @@ mod tests {
     }
 
     impl Broadcaster for LockProbe<'_> {
-        fn register(&self) -> (u64, Receiver<Vec<u8>>) {
+        fn register(&self) -> (u64, Receiver<crate::ports::Outgoing>) {
             let (_sender, receiver) = std::sync::mpsc::channel();
             (0, receiver)
         }
