@@ -298,7 +298,11 @@ fn build_tree(mut children: Vec<Node>) -> Node {
 /// La lista de biomas con su árbol de búsqueda. Elige el bioma de un clima dado.
 #[derive(Clone)]
 pub struct ParameterList {
-    root: Node,
+    /// El árbol es inmutable: las copias (una por generador) lo comparten.
+    root: Arc<Node>,
+    /// Las hojas por su índice. Antes se buscaban recorriendo el árbol entero (miles de
+    /// hojas) dos veces por consulta, y eso era la mitad del tiempo de la superficie.
+    by_index: Arc<[Node]>,
     /// La última hoja encontrada, como candidato inicial de la siguiente búsqueda
     /// (en vanilla vive en un ThreadLocal del árbol).
     last_result: RefCell<Option<usize>>,
@@ -376,9 +380,12 @@ impl ParameterList {
         if leaves.is_empty() {
             return Err("la lista de biomas está vacía".to_owned());
         }
+        let mut by_index = leaves.clone();
+        by_index.sort_by_key(Node::index);
         let root = build_tree(leaves);
         Ok(Self {
-            root,
+            root: Arc::new(root),
+            by_index: by_index.into(),
             last_result: RefCell::new(None),
         })
     }
@@ -388,11 +395,11 @@ impl ParameterList {
         let target_array = target.to_array();
         let candidate = self.last_result.borrow().and_then(|index| {
             // La distancia de la hoja candidata es fija: se recalcula igual que vanilla.
-            find_leaf(&self.root, index).map(|leaf| (index, leaf.distance(&target_array)))
+            self.leaf(index).map(|leaf| (index, leaf.distance(&target_array)))
         });
         let (leaf_index, _) = self.root.search(&target_array, candidate);
         *self.last_result.borrow_mut() = Some(leaf_index);
-        find_leaf(&self.root, leaf_index)
+        self.leaf(leaf_index)
             .and_then(|leaf| match leaf {
                 Node::Leaf { biome, .. } => Some(biome.as_str()),
                 Node::SubTree { .. } => None,
@@ -401,14 +408,10 @@ impl ParameterList {
     }
 }
 
-/// Busca la hoja con el índice dado, para el candidato inicial de vanilla.
-fn find_leaf(node: &Node, index: usize) -> Option<&Node> {
-    match node {
-        Node::Leaf { index: found, .. } if *found == index => Some(node),
-        Node::Leaf { .. } => None,
-        Node::SubTree { children, .. } => children
-            .iter()
-            .find_map(|child| find_leaf(child, index)),
+impl ParameterList {
+    /// La hoja con el índice dado, para el candidato inicial de vanilla.
+    fn leaf(&self, index: usize) -> Option<&Node> {
+        self.by_index.get(index).filter(|leaf| leaf.index() == index)
     }
 }
 

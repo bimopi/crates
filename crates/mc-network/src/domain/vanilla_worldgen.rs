@@ -119,7 +119,7 @@ fn create_fbm(
 
 /// Los tres juegos de octavas del terreno antiguo: límite inferior, superior y principal.
 #[derive(Debug, Clone)]
-struct BlendedFbm {
+pub(crate) struct BlendedFbm {
     min_limit: SmearedStack,
     max_limit: SmearedStack,
     main: SmearedStack,
@@ -149,6 +149,32 @@ impl BlendedFbm {
             y_scale,
             xz_factor,
             y_factor,
+        }
+    }
+
+    /// Como `sample`, pero solo calcula el límite que el valor principal va a usar:
+    /// con `choice` 0 o 1 el otro no entra en el resultado (como el `BlendedNoise` de
+    /// vanilla, que se salta esas octavas). Da los mismos bits que `sample`.
+    pub(crate) fn sample_lazy(&self, x: i32, y: i32, z: i32) -> f32 {
+        let x = f64::from(x);
+        let y = f64::from(y);
+        let z = f64::from(z);
+        let xz_multiplier = BLEND_XZ_MULTIPLIER * self.xz_scale;
+        let y_multiplier = BLEND_XZ_MULTIPLIER * self.y_scale;
+        let main = self.main.sample(
+            x * xz_multiplier / self.xz_factor,
+            y * y_multiplier / self.y_factor,
+            z * xz_multiplier / self.xz_factor,
+        );
+        let choice = (main + 0.5).clamp(0.0, 1.0);
+        if choice == 0.0 {
+            self.min_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
+        } else if choice == 1.0 {
+            self.max_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
+        } else {
+            let min = self.min_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+            let max = self.max_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+            min + choice * (max - min)
         }
     }
 
@@ -402,6 +428,20 @@ impl VanillaWorldgen {
         );
         self.blended.borrow_mut().push((id, fbm.clone()));
         fbm
+    }
+
+    /// Un terreno antiguo nuevo para unos parámetros, sin pasar por la caché. Es el
+    /// mismo que crea `blended_for`: la fuente sale siempre de `minecraft:terrain`.
+    pub(crate) fn build_blended(
+        &self,
+        xz_scale: f64,
+        y_scale: f64,
+        xz_factor: f64,
+        y_factor: f64,
+        smear_scale_multiplier: f64,
+    ) -> BlendedFbm {
+        let mut source = self.state.from_hash_of(TERRAIN_SEED_NAME);
+        BlendedFbm::new(xz_scale, y_scale, xz_factor, y_factor, smear_scale_multiplier, &mut source)
     }
 
     /// Evalúa la función en un bloque, en `f32`, con el orden de operaciones de Java.

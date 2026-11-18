@@ -1,21 +1,16 @@
 /// Chunks que se generan, se calculan y se mandan de una vez. Con la generación
 /// repartida entre núcleos cada lote tarda poco, y así el cliente no corta.
 const CHUNK_BATCH: usize = 64;
-/// Núcleos que como mucho se usan para generar un lote de chunks.
-const MAX_CHUNK_WORKERS: usize = 8;
+/// Anillos de chunks más allá de la vista que se generan de fondo cuando la ventana ya
+/// está completa. La luz ya obliga a tener el anillo `vista + 1`; con dos más, un paso
+/// del jugador (o dos) encuentra el terreno nuevo hecho.
+const PREFETCH_RINGS: i32 = 2;
 
-/// Generadores que dejan las conexiones al salir, por datos y semilla. Crear uno lee el
-/// data pack entero (~0,25 s); antes cada entrada creaba 8 y los tiraba al salir, así
-/// que cada conexión pagaba unos 2 s antes de su primer chunk.
-static GENERATOR_POOL: std::sync::Mutex<Vec<(PathBuf, i64, VanillaChunkGen)>> =
-    std::sync::Mutex::new(Vec::new());
-
-/// Devuelve los generadores al grupo para la siguiente conexión.
-pub(crate) fn return_generators(data_root: &std::path::Path, seed: i64, generators: Vec<VanillaChunkGen>) {
-    let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
-    for generator in generators {
-        pool.push((data_root.to_path_buf(), seed, generator));
-    }
+/// Antes devolvía los generadores de la conexión a un grupo común. Ahora el grupo es
+/// del servidor (`worldgen_pool`) y la sesión no tiene generadores propios: se deja
+/// para no tocar la salida de la sesión.
+pub(crate) fn return_generators(_data_root: &std::path::Path, _seed: i64, generators: Vec<VanillaChunkGen>) {
+    drop(generators);
 }
 
 impl<'a, T, P, E, R, B, D, S> Session<'a, T, P, E, R, B, D, S>
@@ -52,38 +47,9 @@ where
         Ok(())
     }
 
-    /// Carga un generador de vanilla por núcleo la primera vez que hace falta. Cada
-    /// conexión tiene los suyos: así el candado del mundo no se queda cogido durante
-    /// la generación y todos los núcleos reparten el trabajo.
-    fn load_generator(&mut self) -> Result<(), SessionError> {
-        if self.generators.is_empty() {
-            let workers = std::thread::available_parallelism()
-                .map(|count| count.get())
-                .unwrap_or(1)
-                .min(MAX_CHUNK_WORKERS);
-            {
-                let mut pool = GENERATOR_POOL.lock().unwrap_or_else(PoisonError::into_inner);
-                let mut index = 0;
-                while index < pool.len() && self.generators.len() < workers {
-                    if pool[index].0 == self.data_root && pool[index].1 == self.seed {
-                        self.generators.push(pool.swap_remove(index).2);
-                    } else {
-                        index += 1;
-                    }
-                }
-            }
-            while self.generators.len() < workers {
-                let generator = VanillaChunkGen::new(&self.data_root, self.seed)
-                    .map_err(SessionError::Worldgen)?;
-                self.generators.push(generator);
-            }
-            println!("[mundo] generador de terreno listo con {workers} hilos");
-        }
-        Ok(())
-    }
-
-    /// Genera los chunks que falten repartidos entre los generadores (uno por núcleo)
-    /// y los guarda en el mundo, sin tener el mundo bloqueado mientras se genera.
+    /// Genera los chunks que falten con el grupo de hilos del servidor y los guarda en
+    /// el mundo, sin tener el mundo bloqueado mientras se genera. Si otra sesión ya pidió
+    /// alguno, se espera a ese mismo en vez de generarlo dos veces.
     fn generate_chunks(&mut self, chunks: &[(i32, i32)]) -> Result<(), SessionError> {
         let mut missing: Vec<(i32, i32)> = {
             let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
@@ -93,44 +59,46 @@ where
                 .filter(|&(chunk_x, chunk_z)| !world.has_terrain(chunk_x, chunk_z))
                 .collect()
         };
-        missing.sort_unstable();
         missing.dedup();
         if missing.is_empty() {
             return Ok(());
         }
-        self.load_generator()?;
-        let workers = self.generators.len().min(missing.len()).max(1);
-        let per_worker = missing.len().div_ceil(workers);
-        let generated = std::thread::scope(|scope| {
-            let mut handles = Vec::new();
-            for (generator, part) in self.generators.iter_mut().zip(missing.chunks(per_worker)) {
-                handles.push(scope.spawn(move || {
-                    let mut out = Vec::with_capacity(part.len());
-                    for &(chunk_x, chunk_z) in part {
-                        let chunk = generator.generate(chunk_x, chunk_z)?;
-                        // La memoria por bloque se vacía entre chunks: si no, crece con el mundo.
-                        generator.clear_caches();
-                        out.push(((chunk_x, chunk_z), chunk));
-                    }
-                    Ok::<_, String>(out)
-                }));
-            }
-            let mut all = Vec::with_capacity(missing.len());
-            for handle in handles {
-                match handle.join() {
-                    Ok(Ok(part)) => all.extend(part),
-                    Ok(Err(error)) => return Err(error),
-                    Err(_) => return Err("un hilo de generación se cayó".to_owned()),
-                }
-            }
-            Ok(all)
-        })
-        .map_err(SessionError::Worldgen)?;
+        let pool = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed).map_err(SessionError::Worldgen)?;
+        let generated = pool.generate(&missing).map_err(SessionError::Worldgen)?;
         let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         for ((chunk_x, chunk_z), chunk) in generated {
-            world.insert_terrain(chunk_x, chunk_z, chunk);
+            if !world.has_terrain(chunk_x, chunk_z) {
+                world.insert_terrain(chunk_x, chunk_z, chunk);
+            }
         }
         Ok(())
+    }
+
+    /// Pide de fondo los anillos que rodean la ventana actual, para que el siguiente
+    /// paso del jugador no espere a la generación.
+    fn prefetch_rings(&mut self) {
+        let Some(center) = self.chunk_center else {
+            return;
+        };
+        let inner = self.view_distance + 1;
+        let outer = inner + PREFETCH_RINGS;
+        let ring: Vec<(i32, i32)> = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut ring: Vec<(i32, i32)> = (-outer..=outer)
+                .flat_map(|dx| (-outer..=outer).map(move |dz| (dx, dz)))
+                .filter(|&(dx, dz)| dx.abs().max(dz.abs()) > inner)
+                .map(|(dx, dz)| (center.0 + dx, center.1 + dz))
+                .filter(|&(chunk_x, chunk_z)| !world.has_terrain(chunk_x, chunk_z))
+                .collect();
+            ring.sort_by_key(|&(chunk_x, chunk_z)| (chunk_x - center.0).abs().max((chunk_z - center.1).abs()));
+            ring
+        };
+        if ring.is_empty() {
+            return;
+        }
+        if let Ok(pool) = crate::application::worldgen_pool::pool_for(&self.data_root, self.seed) {
+            pool.prefetch(&ring);
+        }
     }
 
     /// Superficie del origen, ya generada. Es la `y` de aparición por defecto.
@@ -219,7 +187,11 @@ where
         }
         self.send(&ClientboundPacket::ChunkBatchFinished {
             batch_size: batch.len() as i32,
-        })
+        })?;
+        if self.pending_chunks.is_empty() {
+            self.prefetch_rings();
+        }
+        Ok(())
     }
 
     /// Id de registro de cada bioma de las 16 celdas de 4×4 de un chunk.
