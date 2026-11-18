@@ -69,6 +69,7 @@ pub enum Feature {
     Multiface(Box<super::features_extra::MultifaceConfig>),
     HugeFungus(Box<super::features_extra::FungusConfig>),
     EndSpikes,
+    FallenTree(Box<super::features_extra::FallenTreeConfig>),
     Template(Vec<(super::template::TemplateEntry, i32)>),
     Unsupported(String),
 }
@@ -328,6 +329,7 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
         Feature::Multiface(config) => super::features_extra::place_multiface(ctx, config, origin),
         Feature::HugeFungus(config) => super::features_extra::place_huge_fungus(ctx, config, origin),
         Feature::EndSpikes => super::features_extra::place_end_spikes(ctx, origin),
+        Feature::FallenTree(config) => super::features_extra::place_fallen_tree(ctx, config, origin),
         Feature::Template(entries) => super::template::place_template(ctx, entries, origin),
         Feature::Unsupported(_) => false,
     }

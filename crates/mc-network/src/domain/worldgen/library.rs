@@ -361,6 +361,46 @@ impl Loader<'_> {
             "monster_room" => Some(Feature::MonsterRoom),
             "geode" => self.geode(value).map(|config| Feature::Geode(Box::new(config))),
             "vines" => Some(Feature::Vines),
+            "fallen_tree" => {
+                let mut decorators = |key: &str| -> Vec<super::features_extra::LogDecorator> {
+                    let mut out = Vec::new();
+                    for decorator in value.get(key).and_then(Value::as_array).into_iter().flatten() {
+                        match decorator.get("type").and_then(Value::as_str).unwrap_or_default() {
+                            "minecraft:trunk_vine" => out.push(super::features_extra::LogDecorator::TrunkVine),
+                            "minecraft:attached_to_logs" => {
+                                let Some(provider) = decorator.get("block_provider").and_then(|p| self.provider(p)) else {
+                                    continue;
+                                };
+                                let directions = decorator
+                                    .get("directions")
+                                    .and_then(Value::as_array)
+                                    .into_iter()
+                                    .flatten()
+                                    .filter_map(Value::as_str)
+                                    .map(super::model::direction)
+                                    .collect();
+                                out.push(super::features_extra::LogDecorator::AttachedToLogs {
+                                    probability: decorator.get("probability").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                                    directions,
+                                    provider,
+                                });
+                            }
+                            _ => {}
+                        }
+                    }
+                    out
+                };
+                let stump_decorators = decorators("stump_decorators");
+                let log_decorators = decorators("log_decorators");
+                self.provider(value.get("trunk_provider").unwrap_or(&Value::Null)).map(|trunk| {
+                    Feature::FallenTree(Box::new(super::features_extra::FallenTreeConfig {
+                        trunk,
+                        log_length: IntProvider::parse(value.get("log_length").unwrap_or(&Value::Null)),
+                        stump_decorators,
+                        log_decorators,
+                    }))
+                })
+            }
             "template" => {
                 let mut entries = Vec::new();
                 for entry in value.get("templates").and_then(Value::as_array).into_iter().flatten() {

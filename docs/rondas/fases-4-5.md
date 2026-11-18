@@ -55,7 +55,7 @@ lo comprueba.
 | `model.rs` | `IntProvider`, `HeightProvider` y anclas, `BlockPredicate`, `RuleTest`, proveedores de estado y los 17 modificadores de colocación |
 | `features.rs` | `FeaturePlacer` y las características: menas (`ore`, `scattered_ore`), bloque simple con plantas dobles, columnas (caña, algas, cactus), los cuatro selectores, `sequence`/`overlay`, lagos, manantiales, discos, rocas del bosque, nieve y hielo, mazmorras y geodas |
 | `trees.rs` | Árboles: troncos recto, bifurcado, gigante, jungla gigante, roble oscuro, roble grande y curvado; copas de mancha, abeto, pino, pino gigante, acacia, roble grande, roble oscuro, jungla, arbusto, dispersa y cerezo (simplificada); decoradores de enredaderas, cacao, suelo, hojarasca; la distancia de las hojas al tronco |
-| `features_extra.rs` | Enredaderas, setas gigantes, hongos del Nether, liquen, piedra luminosa, pilares de basalto y los diez pilares de obsidiana del End |
+| `features_extra.rs` | Enredaderas, árboles caídos, setas gigantes, hongos del Nether, liquen, piedra luminosa, pilares de basalto y los diez pilares de obsidiana del End |
 | `template.rs` | Lector NBT mínimo y la característica `template` (el pozo del desierto) con sus giros |
 | `library.rs` | Carga de características, características colocadas, proveedores con nombre y clima de los biomas |
 | `decorator.rs` | `FeatureSorter.buildFeaturesPerStep` (orden topológico global por paso) y `applyBiomeDecoration` |
@@ -73,7 +73,7 @@ ediciones del jugador), rehace las alturas de las columnas, tira la luz guardada
 los chunks para guardarlos en su región.
 
 Qué queda sin portar (`cargo run -p mc-network --example decoration_report`): bambú,
-árboles caídos, parches de vegetación (musgo, arcilla), espeleotemas, corales, icebergs,
+parches de vegetación (musgo, arcilla), espeleotemas, corales, icebergs,
 hielo azul, magma submarino, fósiles, sculk, raíces de azalea; en el Nether los deltas de
 basalto, las columnas escalonadas y las manchas de roca; en el End las islas pequeñas, la
 fruta coral y las puertas. Una característica sin portar no coloca nada.
