@@ -130,17 +130,29 @@ async fn session(
 ) {
     let mut compression = false;
     let mut bridge: Option<BedrockBridge> = None;
+    let mut sent = 0u64;
+    let mut last_sent = None;
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     loop {
         tokio::select! {
             outgoing = out_rx.recv() => {
                 let Some(bytes) = outgoing else { break };
-                if stream
+                let len = bytes.len();
+                let trace = sent < 64;
+                let ids = trace.then(|| decode_packets(&bytes, true, false).ok().map(|packets| {
+                    packets.into_iter().map(|p| (p.id, p.body.len())).collect::<Vec<_>>()
+                }));
+                if let Err(error) = stream
                     .send(Message::reliable(bytes::Bytes::from(bytes)))
                     .await
-                    .is_err()
                 {
+                    log(&format!("NetherNet: fallo al enviar lote de {len} bytes: {error}"));
                     break;
+                }
+                sent += 1;
+                last_sent = Some(len);
+                if let Some(ids) = ids {
+                    log(&format!("NetherNet TX #{sent}: {len} bytes, (id, cuerpo) {ids:?}"));
                 }
             }
             incoming = stream.next() => {
@@ -148,7 +160,7 @@ async fn session(
                 let message = match incoming {
                     Ok(message) => message,
                     Err(error) => {
-                        log(&format!("NetherNet cerró la conexión: {error}"));
+                        log(&format!("NetherNet cerró la conexión: {error}; {sent} lotes enviados, último tamaño {last_sent:?}"));
                         break;
                     }
                 };
@@ -160,6 +172,9 @@ async fn session(
                     }
                 };
                 for packet in packets {
+                    if sent < 64 {
+                        log(&format!("NetherNet RX: id {}, cuerpo {} bytes", packet.id, packet.body.len()));
+                    }
                     match packet.id {
                         REQUEST_NETWORK_SETTINGS => {
                             let Some(reply) = reply(&packet, config, compression) else { continue };

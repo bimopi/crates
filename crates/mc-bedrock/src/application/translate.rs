@@ -231,10 +231,16 @@ pub fn to_bedrock(
                 ClientboundPacket::PlayerPosition {
                     x, y, z, yaw, pitch, ..
                 } => {
+                    let unchanged = state.position_known
+                        && state.position == (x, y, z)
+                        && state.rotation == (yaw, pitch);
                     state.position = (x, y, z);
                     state.rotation = (yaw, pitch);
                     state.position_known = true;
                     if state.started {
+                        if unchanged {
+                            return Ok(Vec::new());
+                        }
                         Ok(vec![play::move_player(
                             state.entity_id,
                             x,
@@ -276,7 +282,11 @@ pub fn to_bedrock(
                 }
                 ClientboundPacket::SetTime { total_ticks } => {
                     state.time = total_ticks;
-                    Ok(vec![play::set_time(total_ticks)])
+                    if state.started {
+                        Ok(vec![play::set_time(total_ticks)])
+                    } else {
+                        Ok(Vec::new())
+                    }
                 }
                 _ => Ok(Vec::new()),
             }

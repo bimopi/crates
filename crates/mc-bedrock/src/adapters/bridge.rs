@@ -102,11 +102,11 @@ impl BedrockBridge {
                 }
             }
             let outbound = std::mem::take(&mut state.outbound);
-            if !outbound.is_empty() {
+            for packet in outbound {
                 let _ = self
                     .inner
                     .bedrock_out
-                    .send(encode_packets(&outbound, true, false));
+                    .send(encode_packets(&[packet], true, false));
             }
         }
         if payloads.is_empty() {
@@ -221,7 +221,10 @@ fn java_frame_to_bedrock(payload: &[u8], state: &mut PlayState) -> Vec<Vec<u8>> 
     };
     let body = &payload[used..];
     match translate::to_bedrock(id, body, state) {
-        Ok(packets) if !packets.is_empty() => vec![encode_packets(&packets, true, false)],
+        Ok(packets) => packets
+            .into_iter()
+            .map(|packet| encode_packets(&[packet], true, false))
+            .collect(),
         _ => Vec::new(),
     }
 }
