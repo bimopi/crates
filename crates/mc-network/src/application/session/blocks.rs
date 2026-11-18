@@ -460,7 +460,24 @@ where
             return Ok(());
         }
         let state = placement_rules::adjust(state, direction, hit_y, self.sent_yaw, self.sent_pitch);
-        let target = position.offset(offset);
+        let adjacent = position.offset(offset);
+        let adjacent_state = self.block_state(adjacent);
+        let (target, state) = if let Some(double) =
+            placement_rules::face_direction(direction)
+                .and_then(|face| placement_rules::merge_slab(clicked_state, state, Some(face), hit_y))
+        {
+            (position, double)
+        } else if let Some(double) = placement_rules::merge_slab(adjacent_state, state, None, hit_y) {
+            (adjacent, double)
+        } else {
+            if crate::domain::block_state::name(adjacent_state).ends_with("_slab") {
+                return self.resend_block(adjacent);
+            }
+            (adjacent, state)
+        };
+        if !self.may_edit(target) {
+            return self.resend_block(target);
+        }
         let has_support = !matches!(
             neighbor_updates::drop_item_if_unsupported(target, state, |near| self.block_state(near)),
             Some(Some(_))

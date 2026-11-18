@@ -24,6 +24,48 @@ pub fn face_direction(face: i32) -> Option<Facing> {
     }
 }
 
+/// Combina dos losas del mismo material. Al pulsar la losa directamente,
+/// solo se puede rellenar su mitad libre, como en SlabBlock.canBeReplaced.
+pub fn merge_slab(existing: i32, placed: i32, face: Option<Facing>, hit_y: f32) -> Option<i32> {
+    let block = block_state::block(existing)?;
+    if !block.name.ends_with("_slab") || block_state::name(placed) != block.name {
+        return None;
+    }
+    let top = match block_state::get(existing, "type")? {
+        "top" => true,
+        "bottom" => false,
+        _ => return None,
+    };
+    if let Some(face) = face {
+        let fits = match face {
+            Facing::Up => !top,
+            Facing::Down => top,
+            _ => (hit_y > 0.5) != top,
+        };
+        if !fits {
+            return None;
+        }
+    }
+    let double = block_state::with(existing, "type", "double");
+    Some(block_state::with_bool(double, "waterlogged", false))
+}
+
+#[cfg(test)]
+#[test]
+fn slab_merge_respects_the_free_half_and_material() {
+    let bottom = block_state::default_state("stone_slab");
+    let top = block_state::with(bottom, "type", "top");
+    let wet = block_state::with_bool(bottom, "waterlogged", true);
+    let double = merge_slab(wet, bottom, Some(Facing::Up), 0.5).unwrap();
+    assert_eq!(block_state::get(double, "type"), Some("double"));
+    assert_eq!(block_state::get(double, "waterlogged"), Some("false"));
+    assert_eq!(merge_slab(top, bottom, Some(Facing::Down), 0.5), Some(double));
+    assert_eq!(merge_slab(bottom, bottom, Some(Facing::North), 0.25), None);
+    assert_eq!(merge_slab(bottom, bottom, Some(Facing::North), 0.75), Some(double));
+    assert_eq!(merge_slab(double, bottom, None, 0.5), None);
+    assert_eq!(merge_slab(bottom, block_state::default_state("oak_slab"), None, 0.5), None);
+}
+
 /// Hacia dónde mira el jugador en horizontal (`getHorizontalDirection`).
 pub fn horizontal_facing(yaw: f32) -> Facing {
     let index = ((yaw / 90.0 + 0.5).floor() as i32).rem_euclid(4);
