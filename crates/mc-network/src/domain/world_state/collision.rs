@@ -83,7 +83,16 @@ impl WorldState {
             return false;
         }
         let state = self.block_state(position);
-        state != BLOCK_STATE_AIR && !fluid::is_fluid(state) && !super::foliage::passes_through(state)
+        state != BLOCK_STATE_AIR
+            && !fluid::is_fluid(state)
+            && !super::foliage::passes_through(state)
+            && !super::block_state::block(state).is_some_and(|block| {
+                matches!(block.name, "leaf_litter" | "short_dry_grass" | "tall_dry_grass"
+                    | "short_grass" | "tall_grass" | "redstone_wire" | "lever"
+                    | "repeater" | "comparator" | "tripwire" | "tripwire_hook")
+                    || block.name.ends_with("_button")
+                    || block.name.ends_with("_pressure_plate")
+            })
     }
 
     /// Hay un bloque que se puede pisar justo bajo los pies. Pararse en y=64 cuenta;
