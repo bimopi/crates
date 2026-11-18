@@ -69,6 +69,7 @@ pub enum Feature {
     Multiface(Box<super::features_extra::MultifaceConfig>),
     HugeFungus(Box<super::features_extra::FungusConfig>),
     EndSpikes,
+    Template(Vec<(super::template::TemplateEntry, i32)>),
     Unsupported(String),
 }
 
@@ -218,6 +219,13 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
             let y = i64::from(y);
             keep(surface + i64::from(*min) <= y && y <= surface + i64::from(*max))
         }
+        Placement::RandomlySelected(options) => {
+            if options.is_empty() {
+                return Vec::new();
+            }
+            let index = ctx.random.next_int_bounded(options.len() as i32) as usize;
+            modify(ctx, &options[index], pos, placed, top_level)
+        }
         Placement::Fixed(positions) => positions
             .iter()
             .filter(|p| p.0.div_euclid(16) == x.div_euclid(16) && p.2.div_euclid(16) == z.div_euclid(16))
@@ -320,6 +328,7 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
         Feature::Multiface(config) => super::features_extra::place_multiface(ctx, config, origin),
         Feature::HugeFungus(config) => super::features_extra::place_huge_fungus(ctx, config, origin),
         Feature::EndSpikes => super::features_extra::place_end_spikes(ctx, origin),
+        Feature::Template(entries) => super::template::place_template(ctx, entries, origin),
         Feature::Unsupported(_) => false,
     }
 }

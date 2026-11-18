@@ -361,6 +361,27 @@ impl Loader<'_> {
             "monster_room" => Some(Feature::MonsterRoom),
             "geode" => self.geode(value).map(|config| Feature::Geode(Box::new(config))),
             "vines" => Some(Feature::Vines),
+            "template" => {
+                let mut entries = Vec::new();
+                for entry in value.get("templates").and_then(Value::as_array).into_iter().flatten() {
+                    let Some(data) = entry.get("data") else {
+                        continue;
+                    };
+                    let Some(id) = data.get("id").and_then(Value::as_str) else {
+                        continue;
+                    };
+                    let Ok(template) = super::template::Template::load(&self.root, id, blocks) else {
+                        continue;
+                    };
+                    let rotations = match data.get("rotations").and_then(Value::as_array) {
+                        Some(list) => list.iter().filter_map(Value::as_str).filter_map(super::template::Rotation::parse).collect(),
+                        None => super::template::Rotation::ALL.to_vec(),
+                    };
+                    let weight = entry.get("weight").and_then(Value::as_i64).unwrap_or(1) as i32;
+                    entries.push((super::template::TemplateEntry { template, rotations }, weight));
+                }
+                (!entries.is_empty()).then_some(Feature::Template(entries))
+            }
             // La lista de pilares del data pack viene vacía: se calculan con la semilla.
             "end_spike" => Some(Feature::EndSpikes),
             "no_op" => Some(Feature::NoOp),

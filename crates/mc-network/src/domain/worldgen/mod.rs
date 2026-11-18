@@ -26,6 +26,7 @@ pub mod model;
 pub mod noise;
 pub mod random;
 pub mod region;
+pub mod template;
 pub mod trees;
 
 pub use decorator::{shared_decorator, Decorator};

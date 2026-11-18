@@ -337,6 +337,7 @@ pub enum BlockPredicate {
     WouldSurvive(i32, (i32, i32, i32)),
     HasSturdyFace((i32, i32, i32), (i32, i32, i32)),
     InsideWorldBounds((i32, i32, i32)),
+    VolumeMatch(Box<BlockPredicate>, (i32, i32, i32), (i32, i32, i32)),
 }
 
 fn offset(value: &Value) -> (i32, i32, i32) {
@@ -407,6 +408,21 @@ impl BlockPredicate {
                 offset(value),
             ),
             "inside_world_bounds" => Self::InsideWorldBounds(offset(value)),
+            "volume_match" => {
+                let corner = |key: &str| match value.get(key).and_then(Value::as_array) {
+                    Some(items) if items.len() == 3 => (
+                        items[0].as_i64().unwrap_or(0) as i32,
+                        items[1].as_i64().unwrap_or(0) as i32,
+                        items[2].as_i64().unwrap_or(0) as i32,
+                    ),
+                    _ => (0, 0, 0),
+                };
+                Self::VolumeMatch(
+                    Box::new(Self::parse(value.get("match").unwrap_or(&Value::Null), blocks)),
+                    corner("min"),
+                    corner("max"),
+                )
+            }
             // `unobstructed` mira entidades: en la generación no hay ninguna.
             _ => Self::True,
         }
@@ -430,6 +446,9 @@ impl BlockPredicate {
             Self::WouldSurvive(state, offset) => ctx.can_survive(*state, x + offset.0, y + offset.1, z + offset.2),
             Self::HasSturdyFace(_, offset) => ctx.is_solid(at(offset)),
             Self::InsideWorldBounds(offset) => !ctx.region.outside_build_height(y + offset.1),
+            Self::VolumeMatch(inner, min, max) => (min.0..=max.0).all(|ox| {
+                (min.2..=max.2).all(|oz| (min.1..=max.1).all(|oy| inner.test(ctx, x + ox, y + oy, z + oz)))
+            }),
         }
     }
 }
@@ -591,6 +610,7 @@ pub enum Placement {
     NoiseBasedCount { ratio: i32, factor: f64, offset: f64 },
     SurfaceRelativeThreshold(HeightmapKind, i32, i32),
     Fixed(Vec<(i32, i32, i32)>),
+    RandomlySelected(Vec<Placement>),
 }
 
 impl Placement {
@@ -631,6 +651,15 @@ impl Placement {
                 HeightmapKind::parse(value.get("heightmap")?.as_str()?)?,
                 value.get("min_inclusive").and_then(Value::as_i64).unwrap_or(i64::from(i32::MIN)) as i32,
                 value.get("max_inclusive").and_then(Value::as_i64).unwrap_or(i64::from(i32::MAX)) as i32,
+            ),
+            "randomly_selected" => Self::RandomlySelected(
+                value
+                    .get("placements")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|modifier| Self::parse(modifier, blocks))
+                    .collect(),
             ),
             "fixed_placement" => Self::Fixed(
                 value
