@@ -17,7 +17,7 @@ fn main() {
         .collect();
 
     let started = Instant::now();
-    let pool = WorldgenPool::start(&root, WORLD_SEED, std::thread::available_parallelism().map_or(1, |n| n.get()))
+    let pool = WorldgenPool::start(&root, WORLD_SEED, mc_network::application::worldgen_pool::server_threads())
         .unwrap();
     println!("grupo de generación ({} hilos): {:?}", pool.threads(), started.elapsed());
 
@@ -62,6 +62,14 @@ fn main() {
         }
     }
     println!("hash de los bloques decorados {hash:016x}");
+
+    // Un tic de la simulación de bloques (ticks aleatorios de la fase 2) con un
+    // jugador en el origen: tiene que caber de sobra en los 50 ms del tic.
+    let started = Instant::now();
+    for _ in 0..20 {
+        world.step_blocks(&[(0.5, 0.5)], &[]);
+    }
+    println!("tic de bloques (media de 20): {:?}", started.elapsed() / 20);
 
     let started = Instant::now();
     let mut bytes = 0usize;

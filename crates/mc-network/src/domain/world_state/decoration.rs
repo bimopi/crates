@@ -8,9 +8,9 @@
 /// Un centro a decorar con el terreno de sus 3×3 chunks, sacado de la caché.
 type DecorationJob = ((i32, i32), Vec<((i32, i32), ChunkTerrain)>);
 
-/// Hilos que como mucho decoran a la vez (uno por núcleo).
+/// Hilos que como mucho decoran a la vez: uno por núcleo menos el del tic.
 fn decoration_threads() -> usize {
-    std::thread::available_parallelism().map_or(1, |count| count.get())
+    std::thread::available_parallelism().map_or(1, |count| count.get().saturating_sub(1).max(1))
 }
 
 impl WorldState {

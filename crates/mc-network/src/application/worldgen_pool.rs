@@ -63,7 +63,14 @@ type PoolKey = (PathBuf, i64, Dimension);
 
 static POOLS: Mutex<Vec<(PoolKey, Arc<WorldgenPool>)>> = Mutex::new(Vec::new());
 
-/// El grupo de la dimensión, creado la primera vez con un hilo por núcleo.
+/// Hilos de generación (y de decoración) del servidor: uno por núcleo menos uno, que
+/// queda para el tic. Con todos los núcleos generando, el tic de bloques llegaba a
+/// tardar 40–80 ms mientras un jugador entraba.
+pub fn server_threads() -> usize {
+    std::thread::available_parallelism().map_or(1, |count| count.get().saturating_sub(1).max(1))
+}
+
+/// El grupo de la dimensión, creado la primera vez con `server_threads` hilos.
 pub fn pool_for(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Arc<WorldgenPool>, String> {
     let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, pool)) = pools
@@ -72,7 +79,7 @@ pub fn pool_for(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Arc
     {
         return Ok(Arc::clone(pool));
     }
-    let threads = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let threads = server_threads();
     let pool = Arc::new(WorldgenPool::start_dimension(data_root, seed, dimension, threads)?);
     pools.push(((data_root.to_path_buf(), seed, dimension), Arc::clone(&pool)));
     Ok(pool)

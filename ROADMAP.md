@@ -18,7 +18,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 ### Mundo y generación (fases 4, 5 y rendimiento)
 
 - Generador de vanilla 26.3 para el overworld: densidad compilada (`vanilla_compiled.rs`, bit a bit igual al intérprete de árbol), biomas multi-ruido, reglas de superficie con pizarra profunda, roca madre y vetas, **acuíferos** de vanilla (cuevas secas, lagos subterráneos, barreras, lava bajo y = -54) y **decoración** del data pack (menas, árboles con sus troncos y copas, pasto, flores, lagos, manantiales, geodas, mazmorras, setas gigantes, enredaderas, árboles caídos, pozo del desierto...).
-- Un **grupo de hilos de generación** por dimensión para todo el servidor (`application/worldgen_pool.rs`): un hilo por núcleo, cola urgente delante de la de fondo, un chunk pedido por varias sesiones se genera una vez y los anillos de alrededor se adelantan de fondo. La decoración se reparte entre núcleos por clases de 3×3 sin solaparse y es determinista.
+- Un **grupo de hilos de generación** por dimensión para todo el servidor (`application/worldgen_pool.rs`): un hilo por núcleo menos uno (el del tic), cola urgente delante de la de fondo, un chunk pedido por varias sesiones se genera una vez y los anillos de alrededor se adelantan de fondo. La decoración se reparte entre núcleos por clases de 3×3 sin solaparse y es determinista.
 - Mapas de altura en el paquete de chunk; chunks por regiones (formato propio tipo Anvil que sobrevive a un corte); borde del mundo; protección del spawn; distancia de simulación independiente de la vista.
 - **Nether y End** a la vez que el overworld: generador de ruido con sus ajustes, islas del End, portales del Nether (marco, encendido, búsqueda y creación en el destino) y del End (marcos con ojo, plataforma), cama y ancla de reaparición. Cada dimensión tiene su mundo y su difusor.
 
@@ -72,6 +72,8 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2/26.1 ni Bedrock se ha conectado de verdad.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
 - `view-distance` se lee pero no se aplica (el cliente pide hasta 10). `online-mode=true` sigue en offline.
+- **El origen puede caer encima de un árbol**: la aparición usa la columna más alta (hojas incluidas) del chunk (0,0), que con la decoración es la copa de un roble (y = 83 con la semilla fija; el suelo está en y = 71). Por eso la parte del cofre de la prueba ignorada `containers_e2e` (que pone el cofre en el suelo de al lado) ya no pasa; la de la rejilla 2×2 sí (con `gamemode=creative`). Falta buscar el sitio de aparición como `PlayerSpawnFinder`.
+- **Tics de bloques lentos al entrar un jugador**: mientras se genera y decora la entrada, algunos tics de la simulación de bloques tardan 40–90 ms (la decoración tira la luz guardada y el tic aleatorio la recalcula; además la CPU está generando). En reposo, un tic de bloques con un jugador cuesta ~8 ms (`join_bench`).
 
 ## Rendimiento de la generación
 
@@ -85,6 +87,7 @@ Medido en este equipo (16 hilos lógicos, otros procesos en marcha: las cifras v
 | `join_bench`: generar 441 chunks | ~10 s | 0,81 s | 0,79–0,83 s |
 | `join_bench`: decorar 361 chunks | — | — | 0,55–0,61 s (16 hilos) |
 | `join_bench`: luz + cargas, codificar | 0,6 + 0,3 s | 0,61 + 0,28 s | 0,37 + 0,25 s |
+| `join_bench`: un tic de bloques (1 jugador) | — | — | ~7–8 ms |
 
 Hashes de referencia de `worldgen_bench -- 10 16` (no dependen del número de hilos): antes de los acuíferos `58af66742d57d5c5`; **ahora `7c41f7edf83eae47`** (spawn `5531b7d1730e9517`, lejos `44312b6a70efa10d`). `join_bench` imprime además el hash de los bloques decorados de los 441 chunks: **`db8eac2c37baf361`**. Si una optimización cambia alguno, cambió la salida.
 
