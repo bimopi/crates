@@ -1,6 +1,6 @@
 //! `BedrockBridge`: un `Transport` delante de la sesión Java.
 //!
-//! El hilo de Tokio sigue leyendo el `NetherNetStream` y lo alimenta con `push_bedrock`;
+//! El hilo de Tokio sigue leyendo el `NetherNetStream` y lo alimenta con `push_packets`;
 //! el hilo de la sesión bloquea en `Transport::read`, que le entrega marcos Java 26.3.
 //! `Transport::write_all` recibe lo que manda `Session::send`, lo traduce y lo saca por el
 //! canal hacia Tokio, que lo escribe en el stream. La sesión no se entera de nada.
@@ -77,16 +77,21 @@ impl BedrockBridge {
         self.inner.ready.notify_all();
     }
 
-    /// Lo llama el hilo de Tokio con cada mensaje de juego ya reensamblado.
+    /// Alimenta el puente con un lote codificado.
     pub fn push_bedrock(&self, message: &[u8]) {
         let packets = match decode_packets(message, true, false) {
             Ok(packets) => packets,
             Err(_) => return,
         };
+        self.push_packets(&packets);
+    }
+
+    /// El gateway ya descomprimió y separó estos paquetes; no volver a codificarlos.
+    pub(super) fn push_packets(&self, packets: &[GamePacket]) {
         let mut payloads = Vec::new();
         {
             let mut state = self.inner.state.lock().unwrap();
-            for packet in &packets {
+            for packet in packets {
                 match translate::to_java(packet, &mut state) {
                     Ok(frames) => {
                         for frame in frames {

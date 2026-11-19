@@ -1,10 +1,10 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufRead;
 mod world_layout;
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, RecvTimeoutError};
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -135,6 +135,10 @@ fn save_world(
     gameplay: &Gameplay,
     only_if_dirty: bool,
 ) -> bool {
+    // El guardado automático y `/save-all` pueden coincidir. No deben leer y
+    // reemplazar por separado el mismo .mca con dos lotes de cambios distintos.
+    static SAVING: Mutex<()> = Mutex::new(());
+    let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
     let mut ok = true;
     let mut overworld_clock = None;
     for (dimension, world, _) in dimensions.each() {
@@ -156,9 +160,9 @@ fn save_world(
                     failed.push(*chunk);
                 }
             }
-            if !failed.is_empty() {
-                ok = false;
-                world.lock().unwrap_or_else(PoisonError::into_inner).requeue_unsaved(&failed);
+            let mut changed: BTreeMap<_, BTreeSet<_>> = BTreeMap::new();
+            for &((x, z), _) in &chunks {
+                changed.entry((x.div_euclid(32), z.div_euclid(32))).or_default().insert((x, z));
             }
             // Las regiones tocadas se exportan también a Anvil para el servidor oficial.
             let root = match world_path.parent() {
@@ -167,10 +171,10 @@ fn save_world(
             };
             let region_dir = dimension_worlds::region_dir(root, dimension);
             // Las entidades de bloque son de la overworld; si cambiaron, se exportan sus regiones.
-            let (entities, entity_regions) = if dimension == Dimension::Overworld {
+            let (entities, mut full_regions) = if dimension == Dimension::Overworld {
                 let map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 let touched = !only_if_dirty || map.is_dirty();
-                let entities: Vec<(BlockCoord, BlockEntity)> = if touched {
+                let entities: Vec<(BlockCoord, BlockEntity)> = if touched || !changed.is_empty() {
                     map.positions()
                         .into_iter()
                         .filter_map(|position| map.get(position).map(|entity| (position, entity.clone())))
@@ -178,22 +182,42 @@ fn save_world(
                 } else {
                     Vec::new()
                 };
-                let regions = anvil::regions_of(
-                    entities.iter().map(|(p, _)| (p.x.div_euclid(16), p.z.div_euclid(16))),
-                );
+                let regions = if touched {
+                    anvil::regions_of(entities.iter().map(|(p, _)| (p.x.div_euclid(16), p.z.div_euclid(16))))
+                } else {
+                    BTreeSet::new()
+                };
                 (entities, regions)
             } else {
                 (Vec::new(), BTreeSet::new())
             };
-            let mut regions = anvil::regions_of(chunks.iter().map(|(chunk, _)| *chunk));
-            regions.extend(entity_regions);
+            if !only_if_dirty {
+                match anvil::missing_exports(&region_dir) {
+                    Ok(missing) => full_regions.extend(missing),
+                    Err(error) => {
+                        server_log::error(&format!("no se pudieron listar las regiones Anvil de {}: {error}", dimension.key()));
+                        ok = false;
+                    }
+                }
+            }
+            let regions: BTreeSet<_> = changed.keys().copied().chain(full_regions.iter().copied()).collect();
             for region in regions {
-                if let Err(error) =
+                let result = if full_regions.contains(&region) {
                     anvil::export_region_with(store.as_ref(), dimension, region, &region_dir, &entities)
-                {
-                    server_log::error(&format!("no se pudo exportar la región {region:?} a Anvil: {error}"));
+                } else {
+                    anvil::export_changed_chunks(store.as_ref(), dimension, region, &region_dir, &entities, &changed[&region])
+                };
+                if let Err(error) = result {
+                    server_log::error(&format!("no se pudo exportar la región {region:?} de {} a Anvil: {error}", dimension.key()));
+                    if let Some(chunks) = changed.get(&region) {
+                        failed.extend(chunks.iter().copied());
+                    }
                     ok = false;
                 }
+            }
+            if !failed.is_empty() {
+                ok = false;
+                world.lock().unwrap_or_else(PoisonError::into_inner).requeue_unsaved(&failed);
             }
         }
         if let Some(text) = text {

@@ -5,6 +5,9 @@
 /// Radio en chunks alrededor de cada jugador con ticks aleatorios, como
 /// `simulation-distance` (vanilla usa 10; el cliente de aquí pide como mucho 10).
 pub const SIMULATION_DISTANCE: i32 = 8;
+/// Los ticks aleatorios pueden calcular luz de chunks enteros. Se limita el trabajo
+/// discrecional por tic sin retrasar placas, avisos ni ticks programados.
+const RANDOM_TICK_BUDGET: Duration = Duration::from_millis(10);
 /// Biomas que queman antes el fuego (`increased_fire_burnout` en su JSON).
 const HUMID_BIOMES: [&str; 8] = [
     "minecraft:bamboo_jungle",
@@ -227,7 +230,11 @@ impl WorldState {
             super::redstone::components::entity_inside(&mut level, entity.cell());
         }
         super::block_update::run_tick(&mut level);
-        for (position, _) in candidates {
+        let random_started = Instant::now();
+        for position in candidates {
+            if random_started.elapsed() >= RANDOM_TICK_BUDGET {
+                break;
+            }
             // El estado puede haber cambiado por un tick anterior del mismo tic.
             let state = super::level::BlockLevel::state(&level, position);
             if super::random_tick::is_randomly_ticking(state) {
@@ -250,7 +257,7 @@ impl WorldState {
 
     /// Las celdas que eligen los ticks aleatorios este tic: `RANDOM_TICK_SPEED` por
     /// sección de cada chunk cercano, quedándose solo con las que tienen tick.
-    fn random_tick_candidates(&mut self, players: &[(f64, f64)]) -> Vec<(BlockCoord, i32)> {
+    fn random_tick_candidates(&mut self, players: &[(f64, f64)]) -> Vec<BlockCoord> {
         let mut chunks = HashSet::new();
         for &(x, z) in players {
             let (center_x, center_z) = (chunk_coord(x), chunk_coord(z));
@@ -265,6 +272,12 @@ impl WorldState {
         }
         let mut chunks: Vec<(i32, i32)> = chunks.into_iter().collect();
         chunks.sort_unstable();
+        // Cuando se agota el presupuesto, el mismo extremo del mapa no se queda
+        // con todos los ticks por ser el primero en orden de coordenadas.
+        if !chunks.is_empty() {
+            let offset = (self.block_sim.game_time as usize) % chunks.len();
+            chunks.rotate_left(offset);
+        }
         let mut candidates = Vec::new();
         let random = &mut self.block_sim.random;
         for chunk in chunks {
@@ -286,7 +299,7 @@ impl WorldState {
                             MIN_Y + (index / 256) as i32,
                             chunk.1 * 16 + ((pick >> 4) & 15) as i32,
                         );
-                        candidates.push((position, state));
+                        candidates.push(position);
                     }
                 }
             }

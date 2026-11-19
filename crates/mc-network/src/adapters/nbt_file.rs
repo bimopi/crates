@@ -1,6 +1,5 @@
 //! NBT de Java (big endian) comprimido con gzip: `level.dat`, `playerdata` y las
-//! reglas del mundo. Lectura estricta: un archivo truncado, con bytes sobrantes o con
-//! una lista de tipos mezclados se rechaza en vez de leerse a medias.
+//! reglas del mundo. Las listas mixtas usan los compuestos envoltorio de Java moderno.
 
 use std::io::{self, Read};
 use std::path::Path;
@@ -119,14 +118,24 @@ impl Tag {
             }
             Tag::String(value) => write_string(out, value)?,
             Tag::List(items) => {
-                let element = items.first().map_or(0, Tag::id);
+                let mut element = items.first().map_or(0, Tag::id);
                 if items.iter().any(|item| item.id() != element) {
-                    return Err(invalid("lista NBT con tipos mezclados"));
+                    element = 10;
                 }
                 out.push(element);
                 out.extend_from_slice(&length(items.len())?.to_be_bytes());
                 for item in items {
-                    item.write_payload(out)?;
+                    // ListTag de Java: una sola clave vacía distingue el envoltorio.
+                    // Si un compuesto real ya tiene esa forma, se envuelve también.
+                    let plain_compound = matches!(item, Tag::Compound(entries)
+                        if !matches!(entries.as_slice(), [(key, _)] if key.is_empty()));
+                    if element == 10 && !plain_compound {
+                        out.extend_from_slice(&[item.id(), 0, 0]);
+                        item.write_payload(out)?;
+                        out.push(0);
+                    } else {
+                        item.write_payload(out)?;
+                    }
                 }
             }
             Tag::Compound(entries) => {
@@ -217,7 +226,15 @@ impl<'a> Cursor<'a> {
                 }
                 let mut items = Vec::with_capacity(len.min(4096));
                 for _ in 0..len {
-                    items.push(self.payload(element)?);
+                    let item = match self.payload(element)? {
+                        Tag::Compound(mut entries)
+                            if matches!(entries.as_slice(), [(key, _)] if key.is_empty()) =>
+                        {
+                            entries.pop().unwrap().1
+                        }
+                        item => item,
+                    };
+                    items.push(item);
                 }
                 Tag::List(items)
             }
@@ -321,14 +338,27 @@ mod tests {
     }
 
     #[test]
-    fn rejects_truncated_trailing_and_mixed_data() {
+    fn rejects_truncated_and_trailing_data() {
         let root = Tag::Compound(vec![("i".into(), Tag::Int(1))]);
         let bytes = to_bytes(&root).expect("codificar");
         assert!(from_bytes(&bytes[..bytes.len() - 1]).is_err());
         let mut extra = bytes.clone();
         extra.push(0);
         assert!(from_bytes(&extra).is_err());
-        let mixed = Tag::Compound(vec![("l".into(), Tag::List(vec![Tag::Int(1), Tag::Byte(1)]))]);
-        assert!(to_bytes(&mixed).is_err());
+    }
+
+    #[test]
+    fn mixed_lists_use_java_compound_wrappers() -> io::Result<()> {
+        let root = Tag::Compound(vec![("l".into(), Tag::List(vec![
+            Tag::Byte(1),
+            Tag::Compound(vec![(String::new(), Tag::Byte(2))]),
+        ]))]);
+        let expected = [10, 0, 0, 9, 0, 1, b'l', 10, 0, 0, 0, 2,
+            1, 0, 0, 1, 0, // byte envuelto
+            10, 0, 0, 1, 0, 0, 2, 0, 0, // compuesto real con clave vacía
+            0];
+        assert_eq!(to_bytes(&root)?, expected);
+        assert_eq!(from_bytes(&expected)?, root);
+        Ok(())
     }
 }

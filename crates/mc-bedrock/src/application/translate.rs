@@ -25,6 +25,7 @@ use crate::domain::blocks::BlockMap;
 use super::bytes::{put_string, put_var_u32};
 use super::game::GamePacket;
 use super::play::{self, StartInfo};
+use super::remote_players::RemotePlayers;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
@@ -74,6 +75,7 @@ pub struct PlayState {
     pub started: bool,
     spawn_announced: bool,
     spawn_chunk_queued: bool,
+    local_initialized: bool,
     /// Ya llegó `PlayerPosition`: hay dónde aparecer.
     position_known: bool,
     pack_stage: PackStage,
@@ -91,6 +93,7 @@ pub struct PlayState {
     /// Biomas del servidor, leídos del `RegistryData` de la configuración.
     pub biomes: BiomeMap,
     config: PlayConfig,
+    remote_players: RemotePlayers,
 }
 
 impl PlayState {
@@ -105,6 +108,7 @@ impl PlayState {
             started: false,
             spawn_announced: false,
             spawn_chunk_queued: false,
+            local_initialized: false,
             position_known: false,
             pack_stage: PackStage::Idle,
             outbound: Vec::new(),
@@ -116,6 +120,7 @@ impl PlayState {
             map: BlockMap::shared(),
             biomes: BiomeMap::default(),
             config,
+            remote_players: RemotePlayers::default(),
         }
     }
 
@@ -180,6 +185,9 @@ impl PlayState {
             self.spawn_announced = true;
             self.notes.push("Bedrock: chunk de aparición encolado; enviando PlayerSpawn".to_owned());
             out.push(play::player_spawn());
+            if self.local_initialized {
+                self.remote_players.start(out);
+            }
         }
     }
 }
@@ -216,6 +224,9 @@ pub fn to_bedrock(
             Ok(Vec::new())
         }
         Phase::Play => {
+            if java_id == 0x47 {
+                return state.remote_players.info(body);
+            }
             // SystemChat de nuestra sesión Java: componente NBT de texto plano.
             if java_id == 0x7c {
                 let mut reader = Reader::new(body);
@@ -258,12 +269,10 @@ pub fn to_bedrock(
                         }
                         Ok(vec![play::move_player(
                             state.entity_id,
-                            x,
-                            y,
-                            z,
-                            yaw,
-                            pitch,
+                            (x, y, z),
+                            (yaw, pitch, yaw),
                             if same_position { 3 } else { 2 }, // rotación o teletransporte
+                            true,
                         )])
                     } else {
                         Ok(state.release_spawn())
@@ -295,6 +304,11 @@ pub fn to_bedrock(
                         runtime,
                     )])
                 }
+                ClientboundPacket::SetChunkCacheCenter { x, z } if state.started => {
+                    let y = state.position.1.floor() as i32;
+                    let radius = state.config.view_distance.clamp(2, 32) as u32 * 16;
+                    Ok(vec![play::network_chunk_publisher_update((x * 16 + 8, y, z * 16 + 8), radius)])
+                }
                 ClientboundPacket::SetTime { total_ticks } => {
                     state.time = total_ticks;
                     if state.started {
@@ -303,7 +317,7 @@ pub fn to_bedrock(
                         Ok(Vec::new())
                     }
                 }
-                _ => Ok(Vec::new()),
+                other => Ok(state.remote_players.update(other, state.entity_id)),
             }
         }
     }
@@ -326,8 +340,15 @@ pub fn to_java(
             Ok(Vec::new())
         }
         play::ids::CLIENT_CACHE_STATUS | play::ids::LOADING_SCREEN => Ok(Vec::new()),
-        113 => {
-            state.notes.push("Bedrock: el cliente confirmó la inicialización local".to_owned());
+        play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED => {
+            let id = read_var_u64(&mut Reader::new(&packet.body))?;
+            if state.started && id == state.entity_id as u64 && !state.local_initialized {
+                state.local_initialized = true;
+                state.notes.push("Bedrock: el cliente confirmó la inicialización local".to_owned());
+                if state.spawn_announced {
+                    state.remote_players.start(&mut state.outbound);
+                }
+            }
             Ok(Vec::new())
         }
         play::ids::PACKET_VIOLATION_WARNING => {
@@ -340,7 +361,7 @@ pub fn to_java(
 }
 
 /// `PlayerAuthInput` -> `MovePlayer` con posición, rotación y `on_ground`.
-fn player_auth_input(body: &[u8], _state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
+fn player_auth_input(body: &[u8], state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
     if body.len() < 20 {
         return Err(TranslateError::Malformed);
     }
@@ -348,8 +369,15 @@ fn player_auth_input(body: &[u8], _state: &mut PlayState) -> Result<Vec<Vec<u8>>
     let pitch = f32_le(body, 0)?;
     let yaw = f32_le(body, 4)?;
     let x = f64::from(f32_le(body, 8)?);
-    let y = f64::from(f32_le(body, 12)?);
+    let y = f64::from(f32_le(body, 12)?) - play::PLAYER_POSITION_OFFSET;
     let z = f64::from(f32_le(body, 16)?);
+    if !(x.is_finite() && y.is_finite() && z.is_finite() && yaw.is_finite() && pitch.is_finite()) {
+        return Err(TranslateError::Malformed);
+    }
+    if state.spawn_announced {
+        state.position = (x, y, z);
+        state.rotation = (yaw, pitch);
+    }
     Ok(vec![move_player_frame(x, y, z, yaw, pitch, true)])
 }
 
@@ -702,6 +730,133 @@ fn read_zigzag(reader: &mut Reader<'_>) -> Result<i32, TranslateError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mc_network::application::codec::packet::encode_clientbound;
+    use mc_network::domain::server_packets::{info_actions, PlayerInfoUpdate, ServerPacket};
+    use mc_network::domain::Uuid;
+    use mc_network::ports::JsonEncoder;
+
+    struct Enc;
+
+    impl JsonEncoder for Enc {
+        fn status(&self, _: &mc_network::domain::ServerStatus) -> String {
+            String::new()
+        }
+
+        fn text_component(&self, text: &str) -> String {
+            text.to_owned()
+        }
+    }
+
+    fn translate_clientbound(state: &mut PlayState, packet: ClientboundPacket) -> Vec<GamePacket> {
+        let payload = encode_clientbound(&packet, &Enc).unwrap();
+        let (id, size) = mc_network::application::codec::varint::read(&payload).unwrap().unwrap();
+        to_bedrock(id, &payload[size..], state).unwrap()
+    }
+
+    fn player_info(uuid: Uuid, name: &str) -> ClientboundPacket {
+        ClientboundPacket::Server(ServerPacket::PlayerInfoUpdate {
+            actions: info_actions::ADD_PLAYER | info_actions::UPDATE_GAME_MODE
+                | info_actions::UPDATE_LISTED | info_actions::UPDATE_LATENCY,
+            entries: vec![PlayerInfoUpdate {
+                uuid, name: name.to_owned(), game_mode: 1, listed: true, latency: 8, display_name: None,
+            }],
+        })
+    }
+
+    fn player_entity(entity_id: i32, uuid: Uuid) -> ClientboundPacket {
+        ClientboundPacket::AddPlayerEntity {
+            entity_id, uuid, x: -1.25, y: 64.0, z: 2.0, yaw: 90.0, pitch: -45.0,
+        }
+    }
+
+    #[test]
+    fn al_entrar_bedrock_recibe_los_jugadores_existentes_despues_de_player_spawn() {
+        let mut state = state();
+        state.entity_id = 1;
+        state.started = true;
+        let uuid = Uuid::from_u128(0x01020304050607081112131415161718);
+        assert!(translate_clientbound(&mut state, player_info(uuid, "Java")).is_empty());
+        assert!(translate_clientbound(&mut state, player_entity(7, uuid)).is_empty());
+        assert!(translate_clientbound(&mut state, ClientboundPacket::MoveEntityPos {
+            entity_id: 7, delta: (-4096, 0, 0), on_ground: true,
+        }).is_empty());
+        // Otro jugador entra y sale mientras el cliente todavía está cargando.
+        let gone = Uuid::from_u128(8);
+        translate_clientbound(&mut state, player_info(gone, "Gone"));
+        translate_clientbound(&mut state, player_entity(8, gone));
+        translate_clientbound(&mut state, ClientboundPacket::RemoveEntities { ids: vec![8] });
+
+        let mut out = Vec::new();
+        state.spawn_chunk_queued = true;
+        state.announce_spawn(&mut out);
+        assert_eq!(out.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::PLAY_STATUS]);
+        to_java(&game_packet(play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED, vec![1]), &mut state).unwrap();
+        let out = std::mem::take(&mut state.outbound);
+        assert_eq!(out.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::PLAYER_LIST, play::ids::ADD_PLAYER]);
+        let wire_uuid = [8, 7, 6, 5, 4, 3, 2, 1, 24, 23, 22, 21, 20, 19, 18, 17];
+        assert_eq!(&out[0].body[3..19], &wire_uuid);
+        let add = &out[1].body;
+        assert_eq!(&add[..16], &wire_uuid);
+        assert_eq!(&add[16..23], b"\x04Java\x07\x00");
+        assert_eq!(f32_le(add, 23).unwrap(), -2.25);
+        assert_eq!(f32_le(add, 27).unwrap(), 64.0); // AddPlayer usa los pies
+        assert_eq!(f32_le(add, 47).unwrap(), -45.0);
+        assert_eq!(f32_le(add, 51).unwrap(), 90.0);
+        assert_eq!(add[67], 2); // creativo en ZigZag
+        assert!(translate_clientbound(&mut state, player_entity(7, uuid)).is_empty());
+    }
+
+    #[test]
+    fn un_java_que_entra_despues_se_mueve_y_desaparece_en_bedrock() {
+        let mut state = state();
+        state.entity_id = 1;
+        state.started = true;
+        state.spawn_chunk_queued = true;
+        state.announce_spawn(&mut Vec::new());
+        to_java(&game_packet(play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED, vec![1]), &mut state).unwrap();
+        let uuid = Uuid::from_u128(7);
+        assert!(translate_clientbound(&mut state, player_entity(7, uuid)).is_empty());
+        let added = translate_clientbound(&mut state, player_info(uuid, "Java"));
+        assert_eq!(added.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::PLAYER_LIST, play::ids::ADD_PLAYER]);
+        let movement = translate_clientbound(&mut state, ClientboundPacket::MoveEntityPosRot {
+            entity_id: 7, delta: (4096, 0, 0), yaw: -90.0, pitch: 0.0, on_ground: false,
+        });
+        assert_eq!(movement[0].id, play::ids::MOVE_PLAYER);
+        let body = &movement[0].body;
+        assert_eq!(body[0], 7);
+        assert_eq!(f32_le(body, 1).unwrap(), -0.25);
+        assert_eq!(f32_le(body, 5).unwrap(), (64.0 + play::PLAYER_POSITION_OFFSET) as f32);
+        assert_eq!(f32_le(body, 17).unwrap(), -90.0);
+        assert_eq!(&body[25..27], &[0, 0]); // movimiento normal, en el aire
+
+        let teleport = translate_clientbound(&mut state, ClientboundPacket::SyncEntityPosition {
+            entity_id: 7, x: -681.0, y: 72.0, z: -145.0, yaw: 0.0, pitch: 0.0, on_ground: true,
+        });
+        assert_eq!(f32_le(&teleport[0].body, 1).unwrap(), -681.0);
+        assert_eq!(teleport[0].body[25], 2);
+
+        translate_clientbound(&mut state, ClientboundPacket::PlayerInfoRemove { uuids: vec![uuid] });
+        let removed = translate_clientbound(&mut state, ClientboundPacket::RemoveEntities { ids: vec![7, 8] });
+        assert_eq!(removed.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::REMOVE_ACTOR, play::ids::PLAYER_LIST]);
+        assert_eq!(removed[0].body, [14]); // unique id 7 en ZigZag
+        assert!(translate_clientbound(&mut state, ClientboundPacket::RemoveEntities { ids: vec![7] }).is_empty());
+    }
+
+    #[test]
+    fn el_radio_bedrock_se_recentra_cuando_cambia_el_chunk_de_java() {
+        let mut state = state();
+        state.started = true;
+        state.position = (0.5, 83.0, 0.5);
+        let out = translate_clientbound(&mut state, ClientboundPacket::SetChunkCacheCenter {
+            x: -43, z: -10,
+        });
+        assert_eq!(out[0].id, play::ids::NETWORK_CHUNK_PUBLISHER_UPDATE);
+        let mut reader = Reader::new(&out[0].body);
+        assert_eq!(read_zigzag(&mut reader).unwrap(), -680);
+        assert_eq!(read_zigzag(&mut reader).unwrap(), 83);
+        assert_eq!(read_zigzag(&mut reader).unwrap(), -152);
+        assert_eq!(read_var_u64(&mut reader).unwrap(), 128);
+    }
 
     #[test]
     fn el_chat_java_se_reenvia_a_bedrock() {
@@ -823,12 +978,12 @@ mod tests {
     }
 
     #[test]
-    fn player_auth_input_es_movimiento_java_con_la_misma_posicion() {
+    fn player_auth_input_convierte_la_altura_a_los_pies() {
         let mut body = Vec::new();
         body.extend_from_slice(&(-12.0f32).to_le_bytes()); // pitch (Vec2.x)
         body.extend_from_slice(&90.0f32.to_le_bytes()); // yaw (Vec2.y)
         body.extend_from_slice(&1.5f32.to_le_bytes());
-        body.extend_from_slice(&64.0f32.to_le_bytes());
+        body.extend_from_slice(&((64.0 + play::PLAYER_POSITION_OFFSET) as f32).to_le_bytes());
         body.extend_from_slice(&(-3.25f32).to_le_bytes());
         body.resize(64, 0); // el resto del paquete no hace falta para el movimiento
         let mut state = state();
@@ -845,7 +1000,8 @@ mod tests {
                 rotation: Some((yaw, pitch)),
                 ..
             }) => {
-                assert_eq!((x, y, z), (1.5, 64.0, -3.25));
+                assert_eq!((x, z), (1.5, -3.25));
+                assert!((y - 64.0).abs() < 1e-5);
                 assert_eq!((yaw, pitch), (90.0, -12.0));
             }
             other => panic!("se esperaba MovePlayer, llegó {other:?}"),

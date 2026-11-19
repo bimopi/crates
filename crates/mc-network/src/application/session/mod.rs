@@ -306,16 +306,7 @@ where
         loop {
             match self.transport.read(&mut chunk)? {
                 Received::Closed => return Ok(()),
-                Received::Idle => {
-                    self.flush_outgoing()?;
-                    self.tick_survival()?;
-                    self.tick_eating()?;
-                    self.tick_phase6()?;
-                    self.resend_pending_teleport()?;
-                    self.keep_alive_if_due()?;
-                    self.stream_chunks()?;
-                    self.tick_portal()?;
-                }
+                Received::Idle => {}
                 Received::Bytes(read) => {
                     buffer.extend_from_slice(&chunk[..read]);
                     while let Some((payload, consumed)) = self.next_frame(&buffer)? {
@@ -329,16 +320,17 @@ where
                             Decoded::Unknown { .. } => {}
                         }
                     }
-                    self.flush_outgoing()?;
-                    self.tick_survival()?;
-                    self.tick_eating()?;
-                    self.tick_phase6()?;
-                    self.resend_pending_teleport()?;
-                    self.keep_alive_if_due()?;
-                    self.stream_chunks()?;
-                    self.tick_portal()?;
                 }
             }
+            // Revisar después de leer respuestas pendientes y antes de simular el mundo.
+            self.keep_alive_if_due()?;
+            self.flush_outgoing()?;
+            self.tick_survival()?;
+            self.tick_eating()?;
+            self.tick_phase6()?;
+            self.resend_pending_teleport()?;
+            self.stream_chunks()?;
+            self.tick_portal()?;
         }
     }
 
@@ -629,7 +621,7 @@ where
                 Ok(true)
             }
             ServerboundPacket::KeepAlive { id } => {
-                if id == self.keep_alive_id {
+                if id == self.keep_alive_id && self.keep_alive_pending.is_some() {
                     self.keep_alive_pending = None;
                     self.note_keep_alive_reply(self.last_keep_alive.elapsed())?;
                 }

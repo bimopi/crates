@@ -256,9 +256,9 @@ impl RegionStore {
     }
 
     /// Regiones que hay en el directorio, por su nombre `r.<rx>.<rz>.rgn`.
-    fn region_files(&self) -> io::Result<Vec<(i32, i32)>> {
+    pub(super) fn region_files(dir: &Path) -> io::Result<Vec<(i32, i32)>> {
         let mut out = Vec::new();
-        for entry in fs::read_dir(&self.dir)? {
+        for entry in fs::read_dir(dir)? {
             let name = entry?.file_name();
             let name = name.to_string_lossy();
             let Some(inner) = name.strip_prefix("r.").and_then(|rest| rest.strip_suffix(".rgn")) else {
@@ -324,7 +324,7 @@ impl ChunkStore for RegionStore {
 
     fn all_edits(&self) -> io::Result<Vec<ChunkEdits>> {
         let mut out = Vec::new();
-        for region in self.region_files()? {
+        for region in Self::region_files(&self.dir)? {
             self.with_region(region, |file| {
                 let present: Vec<usize> = file.present().collect();
                 for index in present {

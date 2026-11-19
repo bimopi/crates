@@ -232,7 +232,30 @@ pub fn decode_clientbound_id(
     id: i32,
     reader: &mut Reader<'_>,
 ) -> Result<Option<ClientboundPacket>, CodecError> {
+    use super::super::entity::{unpack_degrees, PLAYER_ENTITY_TYPE};
+
     let packet = match id {
+        // `AddEntity`, solo jugadores; los demás actores aún no se traducen.
+        0x01 => {
+            let entity_id = reader.read_varint()?;
+            let uuid = reader.read_uuid()?;
+            if reader.read_varint()? != PLAYER_ENTITY_TYPE {
+                return Ok(None);
+            }
+            let (x, y, z) = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
+            let velocity = reader.read_u8()?; // LpVec3: cero ocupa un solo byte
+            if velocity != 0 {
+                reader.skip(5)?;
+                if velocity & 4 != 0 {
+                    reader.read_varint()?;
+                }
+            }
+            let pitch = unpack_degrees(reader.read_u8()?);
+            let yaw = unpack_degrees(reader.read_u8()?);
+            reader.skip(1)?; // cabeza; el servidor anuncia su rotación por separado
+            reader.read_varint()?; // datos de la entidad
+            ClientboundPacket::AddPlayerEntity { entity_id, uuid, x, y, z, yaw, pitch }
+        }
         // `BlockUpdate`
         0x08 => {
             let position = position::unpack(reader.read_i64()?);
@@ -259,6 +282,50 @@ pub fn decode_clientbound_id(
                 view_radius: 10,
                 dimension: Dimension::Overworld,
             }
+        }
+        // El servidor emite deltas lineales (sin pasos de interpolación).
+        0x36 | 0x37 => {
+            let entity_id = reader.read_varint()?;
+            let properties = reader.read_varint()?;
+            if properties >> 1 != 0 {
+                return Ok(None);
+            }
+            let on_ground = properties & 1 != 0;
+            let delta = (reader.read_i16()?, reader.read_i16()?, reader.read_i16()?);
+            if id == 0x36 {
+                ClientboundPacket::MoveEntityPos { entity_id, delta, on_ground }
+            } else {
+                ClientboundPacket::MoveEntityPosRot {
+                    entity_id, delta, on_ground,
+                    yaw: unpack_degrees(reader.read_u8()?),
+                    pitch: unpack_degrees(reader.read_u8()?),
+                }
+            }
+        }
+        0x39 => ClientboundPacket::MoveEntityRot {
+            entity_id: reader.read_varint()?,
+            on_ground: reader.read_bool()?,
+            yaw: unpack_degrees(reader.read_u8()?),
+            pitch: unpack_degrees(reader.read_u8()?),
+        },
+        0x23 => {
+            let entity_id = reader.read_varint()?;
+            if reader.read_varint()? != 0 { // PositionPath lineal
+                return Ok(None);
+            }
+            ClientboundPacket::SyncEntityPosition {
+                entity_id,
+                x: reader.read_f64()?, y: reader.read_f64()?, z: reader.read_f64()?,
+                yaw: reader.read_f32()?, pitch: reader.read_f32()?, on_ground: reader.read_bool()?,
+            }
+        }
+        0x46 => {
+            let count = reader.read_varint()?;
+            let mut uuids = Vec::new();
+            for _ in 0..count {
+                uuids.push(reader.read_uuid()?);
+            }
+            ClientboundPacket::PlayerInfoRemove { uuids }
         }
         // `PlayerPosition`
         0x49 => {
@@ -287,6 +354,13 @@ pub fn decode_clientbound_id(
             }
             ClientboundPacket::RemoveEntities { ids }
         }
+        0x55 => ClientboundPacket::RotateHead {
+            entity_id: reader.read_varint()?,
+            yaw: unpack_degrees(reader.read_u8()?),
+        },
+        0x60 => ClientboundPacket::SetChunkCacheCenter {
+            x: reader.read_varint()?, z: reader.read_varint()?,
+        },
         // `SetPlayerInventory`
         0x6e => {
             let slot = reader.read_varint()?;

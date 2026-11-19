@@ -257,13 +257,52 @@ pub fn export_region_with(
     dir: &Path,
     entities: &[(BlockCoord, BlockEntity)],
 ) -> io::Result<usize> {
+    export_region_entries(store, dimension, region, dir, entities, None)
+}
+
+/// Actualiza solo los chunks modificados. Si la región aún no tiene `.mca`, se
+/// reconstruye completa para incluir también el terreno de guardados anteriores.
+pub fn export_changed_chunks(
+    store: &dyn ChunkStore,
+    dimension: Dimension,
+    region: (i32, i32),
+    dir: &Path,
+    entities: &[(BlockCoord, BlockEntity)],
+    chunks: &BTreeSet<(i32, i32)>,
+) -> io::Result<usize> {
+    export_region_entries(store, dimension, region, dir, entities, Some(chunks))
+}
+
+/// Regiones de Crate sin exportación, por ejemplo tras un error en un guardado anterior.
+pub fn missing_exports(dir: &Path) -> io::Result<BTreeSet<(i32, i32)>> {
+    let mut missing = BTreeSet::new();
+    for region in super::region_file::RegionStore::region_files(dir)? {
+        if !dir.join(format!("r.{}.{}.mca", region.0, region.1)).try_exists()? {
+            missing.insert(region);
+        }
+    }
+    Ok(missing)
+}
+
+fn export_region_entries(
+    store: &dyn ChunkStore,
+    dimension: Dimension,
+    region: (i32, i32),
+    dir: &Path,
+    entities: &[(BlockCoord, BlockEntity)],
+    changed: Option<&BTreeSet<(i32, i32)>>,
+) -> io::Result<usize> {
     let path = dir.join(format!("r.{}.{}.mca", region.0, region.1));
+    let changed = if path.try_exists()? { changed } else { None };
     let mut entries = read_entries(&path)?;
     let stamp = now_seconds();
     let mut written = 0;
     for dz in 0..32 {
         for dx in 0..32 {
             let chunk = (region.0 * 32 + dx, region.1 * 32 + dz);
+            if changed.is_some_and(|chunks| !chunks.contains(&chunk)) {
+                continue;
+            }
             let Some(StoredChunk { terrain: Some(terrain), edits }) = store.load(chunk)? else {
                 continue;
             };
@@ -522,6 +561,7 @@ mod tests {
         let imported = target.load((2, 3))?.expect("chunk importado");
         let mut expected = chunk.terrain.expect("terreno").block_states;
         expected[1] = block_state::default_state("stone") as u16;
+        expected[2] = block_state::default_state("oak_leaves") as u16;
         let terrain = imported.terrain.expect("terreno importado");
         assert_eq!(terrain.block_states, expected);
         assert_eq!(terrain.biomes[0], "minecraft:plains");
@@ -567,7 +607,7 @@ mod tests {
                 biomes: std::array::from_fn(|_| "minecraft:plains".to_owned()),
                 decorated: true,
             }),
-            edits: vec![(1, stone as i32)],
+            edits: vec![(1, stone as i32), (2, block_state::default_state("oak_leaves"))],
         }
     }
 
@@ -596,6 +636,7 @@ mod tests {
             .collect();
         assert!(names.contains(&"minecraft:stone"), "{names:?}");
         assert!(names.contains(&"minecraft:air"), "{names:?}");
+        assert!(names.contains(&"minecraft:oak_leaves"), "{names:?}");
         assert_eq!(sections[0].get("Y").and_then(Tag::as_int), Some(-4));
         std::fs::remove_dir_all(dir)
     }
@@ -616,6 +657,29 @@ mod tests {
             .map(|(position, _)| position)
             .collect();
         assert!(positions.contains(&(0, 0)) && positions.contains(&(3, 4)), "{positions:?}");
+        std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn changed_chunks_backfill_a_missing_region_then_update_it_incrementally() -> io::Result<()> {
+        let dir = std::env::temp_dir().join(format!("crate-anvil-incremental-{}", std::process::id()));
+        let store = RegionStore::open(&dir)?;
+        let region = (-1, -1);
+        let changed = BTreeSet::from([(-2, -2)]);
+        store.save((-2, -2), &stone_column_chunk())?;
+        store.save((-3, -3), &stone_column_chunk())?;
+        assert_eq!(missing_exports(&dir)?, BTreeSet::from([region]));
+        assert_eq!(export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?, 2);
+        assert!(missing_exports(&dir)?.is_empty());
+        let path = dir.join("r.-1.-1.mca");
+        let original = read_entries(&path)?;
+        let mut chunk = stone_column_chunk();
+        chunk.edits.push((3, block_state::default_state("glass")));
+        store.save((-2, -2), &chunk)?;
+        assert_eq!(export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?, 1);
+        let updated = read_entries(&path)?;
+        assert_eq!(original[29 * 32 + 29], updated[29 * 32 + 29]);
+        assert_ne!(original[30 * 32 + 30], updated[30 * 32 + 30]);
         std::fs::remove_dir_all(dir)
     }
 

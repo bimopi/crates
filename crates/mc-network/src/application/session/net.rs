@@ -61,22 +61,22 @@ where
         if self.state != ProtocolState::Play {
             return Ok(());
         }
-        if self
-            .keep_alive_pending
-            .is_some_and(|sent| sent.elapsed() >= KEEP_ALIVE_TIMEOUT)
-        {
-            return Err(SessionError::Io(io::Error::new(
-                io::ErrorKind::TimedOut,
-                "el cliente no responde al keepalive",
-            )));
+        if let Some(sent) = self.keep_alive_pending {
+            if sent.elapsed() >= KEEP_ALIVE_TIMEOUT {
+                return Err(SessionError::Io(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "el cliente no responde al keepalive",
+                )));
+            }
+            // No cambiar el id mientras se espera: la respuesta anterior sigue siendo válida.
+            return Ok(());
         }
         if self.last_keep_alive.elapsed() < KEEP_ALIVE_INTERVAL {
             return Ok(());
         }
         self.keep_alive_id += 1;
         self.last_keep_alive = Instant::now();
-        // Solo se espera al más antiguo sin contestar: el reloj no se reinicia.
-        self.keep_alive_pending.get_or_insert(self.last_keep_alive);
+        self.keep_alive_pending = Some(self.last_keep_alive);
         self.send(&ClientboundPacket::KeepAlive {
             id: self.keep_alive_id,
         })
@@ -105,5 +105,69 @@ where
         } else {
             frame::decode(buffer)
         }
+    }
+}
+
+#[cfg(test)]
+mod keep_alive_tests {
+    use super::*;
+    use crate::adapters::{
+        json::StdJsonEncoder, local_chat::LocalChat, offline_profiles::OfflineProfiles,
+        players::InMemoryPlayers, static_status::StaticStatus,
+    };
+
+    #[derive(Default)]
+    struct TransportLog(Vec<Vec<u8>>);
+
+    impl Transport for TransportLog {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<Received> {
+            Ok(Received::Idle)
+        }
+
+        fn write_all(&mut self, bytes: &[u8]) -> io::Result<()> {
+            self.0.push(bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    struct NoSave;
+
+    impl PlayerStore for NoSave {
+        fn load(&self, _: &str) -> Option<StoredPlayer> {
+            None
+        }
+
+        fn save(&self, _: &str, _: StoredPlayer) {}
+    }
+
+    #[test]
+    fn accepts_the_original_keepalive_reply_after_a_send_interval() {
+        let status = StaticStatus::new(crate::domain::ServerStatus {
+            description: String::new(), favicon: None, players: None, version: None,
+            enforces_secure_chat: false,
+        });
+        let catalog = RegistryCatalog { registries: Vec::new(), tags: Vec::new() };
+        let world = Mutex::new(WorldState::flat());
+        let chat = LocalChat::default();
+        let players = InMemoryPlayers::default();
+        let mut session = Session::new(
+            TransportLog::default(), &status, &StdJsonEncoder, &OfflineProfiles, &catalog,
+            GameVersion::VANILLA_26_3, &world, &chat, &players, &NoSave, PathBuf::new(), 0,
+        );
+        session.state = ProtocolState::Play;
+        session.last_keep_alive -= KEEP_ALIVE_INTERVAL;
+        session.keep_alive_if_due().unwrap();
+        let id = session.keep_alive_id;
+        assert_eq!(session.transport.0.len(), 1);
+
+        session.last_keep_alive -= KEEP_ALIVE_INTERVAL;
+        session.keep_alive_pending = Some(session.last_keep_alive);
+        session.keep_alive_if_due().unwrap();
+        assert_eq!(session.transport.0.len(), 1);
+        assert_eq!(session.keep_alive_id, id);
+        session.handle(ServerboundPacket::KeepAlive { id: id + 1 }).unwrap();
+        assert!(session.keep_alive_pending.is_some());
+        session.handle(ServerboundPacket::KeepAlive { id }).unwrap();
+        assert!(session.keep_alive_pending.is_none());
     }
 }

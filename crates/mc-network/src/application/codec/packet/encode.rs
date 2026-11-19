@@ -273,7 +273,7 @@ pub fn encode_clientbound<E: JsonEncoder>(
             varint::write(&mut out, 0x01);
             varint::write(&mut out, *entity_id);
             writer::write_uuid(&mut out, *uuid);
-            varint::write(&mut out, 159);
+            varint::write(&mut out, entity::PLAYER_ENTITY_TYPE);
             entity::write_f64(&mut out, *x);
             entity::write_f64(&mut out, *y);
             entity::write_f64(&mut out, *z);

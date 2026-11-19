@@ -6,6 +6,7 @@
 //! `domain::blocks`, nunca el id de estado Java.
 
 use mc_network::domain::flat_world::MIN_Y;
+use mc_network::domain::Uuid;
 
 use crate::domain::blocks::{self, BlockMap};
 
@@ -22,15 +23,19 @@ pub mod ids {
     pub const TEXT: u32 = 9;
     pub const SET_TIME: u32 = 10;
     pub const START_GAME: u32 = 11;
+    pub const ADD_PLAYER: u32 = 12;
+    pub const REMOVE_ACTOR: u32 = 14;
     pub const MOVE_PLAYER: u32 = 19;
     pub const UPDATE_BLOCK: u32 = 21;
     pub const INVENTORY_TRANSACTION: u32 = 30;
     pub const PLAYER_ACTION: u32 = 36;
     pub const INVENTORY_CONTENT: u32 = 49;
     pub const LEVEL_CHUNK: u32 = 58;
+    pub const PLAYER_LIST: u32 = 63;
     pub const REQUEST_CHUNK_RADIUS: u32 = 69;
     pub const CHUNK_RADIUS_UPDATED: u32 = 70;
     pub const COMMAND_REQUEST: u32 = 77;
+    pub const SET_LOCAL_PLAYER_AS_INITIALIZED: u32 = 113;
     pub const PLAYER_AUTH_INPUT: u32 = 144;
     pub const CLIENT_CACHE_STATUS: u32 = 129;
     /// Aviso del cliente al entrar o salir de una pantalla de carga; no pide nada al servidor.
@@ -67,6 +72,8 @@ const EMPTY_JIGSAW_STRUCTURES: &[u8] = &[
 
 /// Versión del subchunk que entiende el cliente 26.62.
 const SUBCHUNK_VERSION: u8 = 9;
+/// Java usa los pies; Bedrock usa esta altura para StartGame, MovePlayer y el input propio.
+pub(super) const PLAYER_POSITION_OFFSET: f64 = 1.62001;
 
 /// Lo que el cliente 2225 necesita para salir de la pantalla de carga.
 pub struct StartInfo {
@@ -120,7 +127,7 @@ pub fn start_game(info: &StartInfo) -> GamePacket {
     put_zigzag64(&mut body, info.entity_id); // entity unique id
     put_var_u64(&mut body, info.entity_id as u64); // runtime id
     put_zigzag32(&mut body, info.game_mode);
-    put_vec3(&mut body, info.x, info.y, info.z);
+    put_vec3(&mut body, info.x, info.y + PLAYER_POSITION_OFFSET, info.z);
     put_vec2(&mut body, info.pitch, info.yaw); // rotación: x = pitch, y = yaw
     level_settings(&mut body, info);
     put_string(&mut body, ""); // level id
@@ -281,20 +288,18 @@ pub fn update_block(position: (i32, i32, i32), runtime_id: u32) -> GamePacket {
 /// `MovePlayer` de una entidad (el jugador propio al teletransportar, u otros).
 pub fn move_player(
     entity_id: i64,
-    x: f64,
-    y: f64,
-    z: f64,
-    yaw: f32,
-    pitch: f32,
+    (x, y, z): (f64, f64, f64),
+    (yaw, pitch, head_yaw): (f32, f32, f32),
     mode: i32,
+    on_ground: bool,
 ) -> GamePacket {
     let mut body = Vec::new();
     put_var_u64(&mut body, entity_id as u64);
-    put_vec3(&mut body, x, y, z);
+    put_vec3(&mut body, x, y + PLAYER_POSITION_OFFSET, z);
     put_vec2(&mut body, pitch, yaw); // rotación: x = pitch, y = yaw
-    put_f32(&mut body, yaw); // cabeza
+    put_f32(&mut body, head_yaw);
     body.push(mode as u8); // posición: modo (U8)
-    body.push(1); // on ground
+    body.push(u8::from(on_ground));
     put_var_u64(&mut body, 0); // sin montura
     body.push(u8::from(mode == 2));
     if mode == 2 {
@@ -306,6 +311,99 @@ pub fn move_player(
         id: ids::MOVE_PLAYER,
         body,
     }
+}
+
+/// Bedrock 2225 escribe las dos mitades del UUID en little-endian (no intercambia mitades).
+fn player_uuid(body: &mut Vec<u8>, uuid: Uuid) {
+    for half in uuid.to_be_bytes().chunks_exact(8) {
+        body.extend(half.iter().rev());
+    }
+}
+
+/// `PlayerList` de una entrada. El cliente necesita su skin antes de leer `AddPlayer`.
+pub(super) fn player_list_add(id: i64, uuid: Uuid, name: &str) -> GamePacket {
+    let mut body = vec![1, 1, 0]; // una entrada, unión Add (1), acción antigua Add (0)
+    player_uuid(&mut body, uuid);
+    put_zigzag64(&mut body, id);
+    put_string(&mut body, name);
+    body.extend_from_slice(&[0; 7]); // XUID, PlayFabID, chat de plataforma, plataforma i32
+    fallback_skin(&mut body);
+    body.extend_from_slice(&[0; 3]); // profesor, anfitrión y subcliente
+    body.extend_from_slice(&[255; 4]); // color ARGB de la lista
+    GamePacket { id: ids::PLAYER_LIST, body }
+}
+
+fn fallback_skin(out: &mut Vec<u8>) {
+    put_string(out, "crate.default");
+    put_string(out, r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
+    out.extend_from_slice(&64u32.to_le_bytes());
+    out.extend_from_slice(&32u32.to_le_bytes());
+    put_var_u32(out, 64 * 32 * 4);
+    for y in 0..32 {
+        for x in 0..64 {
+            // Textura RGBA clásica: cabeza, pantalones, camiseta y brazos.
+            let rgba = match (x, y) {
+                (9 | 14, 10) => [48, 57, 106, 255],
+                (0..=31, 0..=8) => [76, 51, 38, 255],
+                (0..=31, 9..=15) => [182, 141, 115, 255],
+                (0..=15, 16..=31) => [53, 62, 102, 255],
+                (16..=39, 16..=31) | (40..=55, 16..=19) => [34, 132, 119, 255],
+                (40..=55, 20..=31) => [182, 141, 115, 255],
+                _ => [0; 4], // segunda capa (sombrero) y texels no usados
+            };
+            out.extend_from_slice(&rgba);
+        }
+    }
+    out.extend_from_slice(&[0; 14]); // animaciones, dimensiones/datos de capa, geometría, motor, animación y cape ID
+    put_string(out, "crate.default"); // full ID
+    out.push(1); // brazos anchos
+    out.extend_from_slice(&[255, 182, 141, 115]); // color de piel ARGB
+    out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1]); // sin piezas/tintes, cinco banderas (override sí)
+    put_string(out, "true"); // skin de reserva generada por el servidor
+    out.push(0); // profile hash
+}
+
+/// `AddPlayer` usa coordenadas de los pies (a diferencia de `MovePlayer`).
+/// Campos contrastados con gophertunnel 8c30047 (protocolo 2225).
+pub(super) fn add_player(
+    id: i64,
+    uuid: Uuid,
+    name: &str,
+    (x, y, z): (f64, f64, f64),
+    (yaw, pitch, head_yaw): (f32, f32, f32),
+    game_mode: i32,
+) -> GamePacket {
+    let mut body = Vec::new();
+    player_uuid(&mut body, uuid);
+    put_string(&mut body, name);
+    put_var_u64(&mut body, id as u64);
+    body.push(0); // sin chat de plataforma
+    put_vec3(&mut body, x, y, z);
+    put_vec3(&mut body, 0.0, 0.0, 0.0);
+    put_vec2(&mut body, pitch, yaw);
+    put_f32(&mut body, head_yaw);
+    body.extend_from_slice(&[0; 8]); // ItemInstance vacío
+    put_var_i32(&mut body, if game_mode == 3 { 6 } else { game_mode }); // espectador Bedrock = 6
+    body.extend_from_slice(&[0, 0, 0]); // metadatos, propiedades enteras y de coma flotante
+    body.extend_from_slice(&id.to_le_bytes()); // AbilityData: unique id fijo
+    body.extend_from_slice(&[1, 0, 1]); // miembro, sin comandos, una capa
+    body.extend_from_slice(&1u16.to_le_bytes()); // capa base
+    let base: u32 = 0x3f | (1 << 13) | (1 << 14) | (1 << 19); // interacción y velocidades
+    body.extend_from_slice(&base.to_le_bytes());
+    body.extend_from_slice(&base.to_le_bytes());
+    for speed in [0.05, 1.0, 0.1] {
+        put_f32(&mut body, speed);
+    }
+    body.extend_from_slice(&[0; 7]); // enlaces, PassengerOfBlock opcional, dispositivo y plataforma i32
+    GamePacket { id: ids::ADD_PLAYER, body }
+}
+
+pub(super) fn remove_player(id: i64, uuid: Uuid) -> [GamePacket; 2] {
+    let mut actor = Vec::new();
+    put_zigzag64(&mut actor, id);
+    let mut list = vec![1, 0, 1]; // una entrada, unión Remove (0), acción antigua Remove (1)
+    player_uuid(&mut list, uuid);
+    [GamePacket { id: ids::REMOVE_ACTOR, body: actor }, GamePacket { id: ids::PLAYER_LIST, body: list }]
 }
 
 /// `InventoryContent` de una ventana (mano del jugador o contenedor).
@@ -432,8 +530,8 @@ mod tests {
 
     #[test]
     fn move_player_incluye_datos_solo_en_modo_teletransporte() {
-        let teleport = move_player(1, 0.0, 0.0, 0.0, 0.0, 0.0, 2);
-        let rotation = move_player(1, 0.0, 0.0, 0.0, 0.0, 0.0, 3);
+        let teleport = move_player(1, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 2, true);
+        let rotation = move_player(1, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 3, true);
         assert_eq!(&teleport.body[28..], &[1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         assert_eq!(&rotation.body[28..], &[0, 0]);
     }

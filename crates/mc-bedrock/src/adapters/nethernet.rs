@@ -132,13 +132,14 @@ async fn session(
     let mut bridge: Option<BedrockBridge> = None;
     let mut sent = 0u64;
     let mut last_sent = None;
+    let trace_packets = std::env::var_os("MC_BEDROCK_TRACE").is_some();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     loop {
         tokio::select! {
             outgoing = out_rx.recv() => {
                 let Some(bytes) = outgoing else { break };
                 let len = bytes.len();
-                let trace = sent < 64;
+                let trace = trace_packets && sent < 64;
                 let ids = trace.then(|| decode_packets(&bytes, true, false).ok().map(|packets| {
                     packets.into_iter().map(|p| (p.id, p.body.len())).collect::<Vec<_>>()
                 }));
@@ -172,7 +173,7 @@ async fn session(
                     }
                 };
                 for packet in packets {
-                    if sent < 64 && packet.id != crate::application::play::ids::PLAYER_AUTH_INPUT {
+                    if trace_packets && sent < 64 && packet.id != crate::application::play::ids::PLAYER_AUTH_INPUT {
                         log(&format!("NetherNet RX: id {}, cuerpo {} bytes", packet.id, packet.body.len()));
                     }
                     match packet.id {
@@ -217,8 +218,7 @@ async fn session(
                         }
                         _ => {
                             if let Some(bridge) = &bridge {
-                                let batch = encode_packets(&[packet], true, false);
-                                bridge.push_bedrock(&batch);
+                                bridge.push_packets(std::slice::from_ref(&packet));
                                 for note in bridge.take_notes() {
                                     log(&note);
                                 }

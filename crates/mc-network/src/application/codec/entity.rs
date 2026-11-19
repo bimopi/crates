@@ -1,6 +1,22 @@
+/// `minecraft:player` en el registro `EntityTypes` de Java 26.3.
+pub const PLAYER_ENTITY_TYPE: i32 = 159;
+
 pub fn pack_degrees(degrees: f32) -> u8 {
     let wrapped = degrees.rem_euclid(360.0);
     (wrapped * 256.0 / 360.0) as u8
+}
+
+pub fn unpack_degrees(byte: u8) -> f32 {
+    f32::from(byte as i8) * (360.0 / 256.0)
+}
+
+/// Aplica el delta como `VecDeltaCodec`: un eje que no cambia conserva su precisión.
+pub fn apply_linear_delta(coord: f64, delta: i16) -> f64 {
+    if delta == 0 {
+        coord
+    } else {
+        (encode_block(coord) + i64::from(delta)) as f64 / 4096.0
+    }
 }
 
 /// Un bloque son 4096 unidades. Es el mismo redondeo que `Math.round` de Java: empate hacia +∞.
