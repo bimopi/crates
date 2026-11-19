@@ -18,11 +18,12 @@ use tokio_nethernet::{
 };
 
 use crate::adapters::bridge::BedrockBridge;
+use crate::application::bytes::Bytes;
 use crate::application::connection::{reply, GatewayConfig};
 use crate::application::game::{decode_packets, encode_packets, play_status};
 use crate::application::login::parse_login;
 use crate::application::translate::PlayConfig;
-use crate::domain::raknet::{LOGIN, REQUEST_NETWORK_SETTINGS};
+use crate::domain::raknet::{COMPRESSION_NONE, DISCONNECT, LOGIN, REQUEST_NETWORK_SETTINGS};
 
 /// Arranca la sesión Java de un jugador Bedrock. La implementa `mc-server`, que tiene el
 /// mundo, el difusor y los registros; `mc-bedrock` no conoce la simulación.
@@ -134,11 +135,12 @@ async fn session(
     let mut last_sent = None;
     let trace_packets = std::env::var_os("MC_BEDROCK_TRACE").is_some();
     let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
-    loop {
+    'session: loop {
         tokio::select! {
             outgoing = out_rx.recv() => {
                 let Some(bytes) = outgoing else { break };
                 let len = bytes.len();
+                let id = uncompressed_packet_id(&bytes);
                 let trace = trace_packets && sent < 64;
                 let ids = trace.then(|| decode_packets(&bytes, true, false).ok().map(|packets| {
                     packets.into_iter().map(|p| (p.id, p.body.len())).collect::<Vec<_>>()
@@ -151,17 +153,20 @@ async fn session(
                     break;
                 }
                 sent += 1;
-                last_sent = Some(len);
+                last_sent = Some((len, id));
                 if let Some(ids) = ids {
                     log(&format!("NetherNet TX #{sent}: {len} bytes, (id, cuerpo) {ids:?}"));
                 }
             }
             incoming = stream.next() => {
-                let Some(incoming) = incoming else { break };
+                let Some(incoming) = incoming else {
+                    log(&format!("NetherNet: fin del stream; {sent} lotes enviados, último (bytes, id) {last_sent:?}"));
+                    break;
+                };
                 let message = match incoming {
                     Ok(message) => message,
                     Err(error) => {
-                        log(&format!("NetherNet cerró la conexión: {error}; {sent} lotes enviados, último tamaño {last_sent:?}"));
+                        log(&format!("NetherNet cerró la conexión: {error}; {sent} lotes enviados, último (bytes, id) {last_sent:?}"));
                         break;
                     }
                 };
@@ -177,6 +182,12 @@ async fn session(
                         log(&format!("NetherNet RX: id {}, cuerpo {} bytes", packet.id, packet.body.len()));
                     }
                     match packet.id {
+                        DISCONNECT if bridge.is_some() => {
+                            let reason = Bytes::new(&packet.body).var_u32().ok()
+                                .map(|n| ((n >> 1) as i32) ^ -((n & 1) as i32));
+                            log(&format!("Bedrock: el cliente pidió desconectar, razón {reason:?}; último (bytes, id) {last_sent:?}"));
+                            break 'session;
+                        }
                         REQUEST_NETWORK_SETTINGS => {
                             let Some(reply) = reply(&packet, config, compression) else { continue };
                             compression = reply.compression;
@@ -241,6 +252,17 @@ async fn session(
     let _ = stream.close().await;
 }
 
+/// Identifica paquetes de control pequeños sin volver a descomprimir cada chunk.
+fn uncompressed_packet_id(batch: &[u8]) -> Option<u32> {
+    let mut bytes = Bytes::new(batch);
+    if bytes.u8().ok()? != COMPRESSION_NONE {
+        return None;
+    }
+    let length = bytes.var_u32().ok()? as usize;
+    let header = Bytes::new(bytes.take(length).ok()?).var_u32().ok()?;
+    Some(header & 0x3ff)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,6 +271,17 @@ mod tests {
 
     fn no_runner() -> BedrockSessionFactory {
         Arc::new(|_bridge, _peer| {})
+    }
+
+    #[test]
+    fn el_ultimo_id_de_control_no_requiere_descomprimir_el_lote() {
+        use crate::application::game::GamePacket;
+
+        let small = GamePacket { id: 313, body: vec![0] };
+        let large = GamePacket { id: 162, body: vec![0; 1024] };
+        assert_eq!(uncompressed_packet_id(&encode_packets(&[small], true, false)), Some(313));
+        assert_eq!(uncompressed_packet_id(&encode_packets(&[large], true, false)), None);
+        assert_eq!(uncompressed_packet_id(&[COMPRESSION_NONE, 2, 12]), None);
     }
 
     #[tokio::test]

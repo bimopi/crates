@@ -1,9 +1,10 @@
 //! Réplicas de los jugadores que la sesión Java rastrea en la dimensión actual.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use mc_network::application::codec::entity::apply_linear_delta;
 use mc_network::application::codec::reader::Reader;
+use mc_network::domain::flat_world::chunk_coord;
 use mc_network::domain::server_packets::info_actions;
 use mc_network::domain::{ClientboundPacket, Uuid};
 
@@ -13,6 +14,7 @@ use super::{game::GamePacket, play, translate::TranslateError};
 pub(super) struct RemotePlayers {
     profiles: HashMap<Uuid, (String, i32)>,
     actors: BTreeMap<i32, Actor>,
+    chunks: HashSet<(i32, i32)>,
     ready: bool,
 }
 
@@ -25,16 +27,49 @@ struct Actor {
 }
 
 impl Actor {
-    fn move_packet(&self, id: i32, mode: i32) -> Option<GamePacket> {
-        self.visible.then(|| {
-            play::move_player(
-                i64::from(id),
-                self.position,
-                self.rotation,
-                mode,
-                self.on_ground,
-            )
-        })
+    fn move_packet(&self, id: i32, mode: i32) -> GamePacket {
+        play::move_player(
+            i64::from(id),
+            self.position,
+            self.rotation,
+            mode,
+            self.on_ground,
+        )
+    }
+
+    fn chunk(&self) -> (i32, i32) {
+        (chunk_coord(self.position.0), chunk_coord(self.position.2))
+    }
+
+    /// Devuelve si el cliente ya conocía el actor y lo seguirá viendo tras el cambio.
+    fn track(
+        &mut self,
+        id: i32,
+        profile: Option<&(String, i32)>,
+        loaded: bool,
+        out: &mut Vec<GamePacket>,
+    ) -> bool {
+        match (self.visible, loaded, profile) {
+            (true, true, _) => return true,
+            (true, false, _) => {
+                out.extend(play::remove_player(i64::from(id), self.uuid));
+                self.visible = false;
+            }
+            (false, true, Some((name, mode))) => {
+                out.push(play::player_list_add(i64::from(id), self.uuid, name));
+                out.push(play::add_player(
+                    i64::from(id),
+                    self.uuid,
+                    name,
+                    self.position,
+                    self.rotation,
+                    *mode,
+                ));
+                self.visible = true;
+            }
+            _ => {}
+        }
+        false
     }
 
     fn delta(&mut self, (dx, dy, dz): (i16, i16, i16)) {
@@ -99,25 +134,35 @@ impl RemotePlayers {
         self.spawn_pending(out);
     }
 
+    pub(super) fn chunk_sent(&mut self, chunk: (i32, i32), out: &mut Vec<GamePacket>) {
+        if self.chunks.insert(chunk) {
+            self.spawn_pending(out);
+        }
+    }
+
+    pub(super) fn forget_chunk(&mut self, chunk: (i32, i32)) -> Vec<GamePacket> {
+        let mut out = Vec::new();
+        if self.chunks.remove(&chunk) {
+            for (&id, actor) in &mut self.actors {
+                if actor.chunk() == chunk {
+                    actor.track(id, None, false, &mut out);
+                }
+            }
+        }
+        out
+    }
+
     fn spawn_pending(&mut self, out: &mut Vec<GamePacket>) {
         if !self.ready {
             return;
         }
         for (&id, actor) in &mut self.actors {
-            if !actor.visible {
-                if let Some((name, mode)) = self.profiles.get(&actor.uuid) {
-                    out.push(play::player_list_add(i64::from(id), actor.uuid, name));
-                    out.push(play::add_player(
-                        i64::from(id),
-                        actor.uuid,
-                        name,
-                        actor.position,
-                        actor.rotation,
-                        *mode,
-                    ));
-                    actor.visible = true;
-                }
-            }
+            actor.track(
+                id,
+                self.profiles.get(&actor.uuid),
+                self.chunks.contains(&actor.chunk()),
+                out,
+            );
         }
     }
 
@@ -163,10 +208,10 @@ impl RemotePlayers {
                 entity_id,
                 delta,
                 on_ground,
-            } => self.actors.get_mut(&entity_id).and_then(|actor| {
+            } => self.actors.get_mut(&entity_id).map(|actor| {
                 actor.delta(delta);
                 actor.on_ground = on_ground;
-                actor.move_packet(entity_id, 0)
+                (entity_id, actor, 0)
             }),
             ClientboundPacket::MoveEntityPosRot {
                 entity_id,
@@ -174,21 +219,21 @@ impl RemotePlayers {
                 yaw,
                 pitch,
                 on_ground,
-            } => self.actors.get_mut(&entity_id).and_then(|actor| {
+            } => self.actors.get_mut(&entity_id).map(|actor| {
                 actor.delta(delta);
                 actor.rotation = (yaw, pitch, yaw);
                 actor.on_ground = on_ground;
-                actor.move_packet(entity_id, 0)
+                (entity_id, actor, 0)
             }),
             ClientboundPacket::MoveEntityRot {
                 entity_id,
                 yaw,
                 pitch,
                 on_ground,
-            } => self.actors.get_mut(&entity_id).and_then(|actor| {
+            } => self.actors.get_mut(&entity_id).map(|actor| {
                 actor.rotation = (yaw, pitch, yaw);
                 actor.on_ground = on_ground;
-                actor.move_packet(entity_id, 0)
+                (entity_id, actor, 0)
             }),
             ClientboundPacket::RotateHead { entity_id, yaw } => {
                 self.actors.get_mut(&entity_id).and_then(|actor| {
@@ -196,7 +241,7 @@ impl RemotePlayers {
                         return None;
                     }
                     actor.rotation.2 = yaw;
-                    actor.move_packet(entity_id, 0)
+                    Some((entity_id, actor, 0))
                 })
             }
             ClientboundPacket::SyncEntityPosition {
@@ -207,15 +252,20 @@ impl RemotePlayers {
                 yaw,
                 pitch,
                 on_ground,
-            } => self.actors.get_mut(&entity_id).and_then(|actor| {
+            } => self.actors.get_mut(&entity_id).map(|actor| {
                 actor.position = (x, y, z);
                 actor.rotation = (yaw, pitch, yaw);
                 actor.on_ground = on_ground;
-                actor.move_packet(entity_id, 2)
+                (entity_id, actor, 2)
             }),
             _ => None,
         };
-        out.extend(motion);
+        if let Some((id, actor, mode)) = motion {
+            let loaded = self.ready && self.chunks.contains(&actor.chunk());
+            if actor.track(id, self.profiles.get(&actor.uuid), loaded, &mut out) {
+                out.push(actor.move_packet(id, mode));
+            }
+        }
         out
     }
 }

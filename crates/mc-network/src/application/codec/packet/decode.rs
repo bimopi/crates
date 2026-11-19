@@ -262,6 +262,10 @@ pub fn decode_clientbound_id(
             let state = reader.read_varint()?;
             ClientboundPacket::BlockUpdate { position, state }
         }
+        0x26 => {
+            let packed = reader.read_i64()?;
+            ClientboundPacket::ForgetLevelChunk { x: packed as i32, z: (packed >> 32) as i32 }
+        }
         // `LevelChunkWithLight`: el cuerpo es el de `write_chunk`, entero.
         0x2e => {
             let chunk = super::super::chunk::read_chunk(reader.rest())?;

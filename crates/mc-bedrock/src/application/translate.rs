@@ -161,6 +161,7 @@ impl PlayState {
             play::jigsaw_structure_data(),
             play::voxel_shapes(),
             play::start_game(&info),
+            play::item_registry(),
             play::network_chunk_publisher_update(spawn, radius),
         ];
         out.push(play::chunk_radius_updated(self.config.view_distance));
@@ -170,7 +171,10 @@ impl PlayState {
         if !self.spawn_chunk_queued {
             self.notes.push(format!("Bedrock: esperando chunk {center:?}; en cola: {queued:?}"));
         }
-        out.extend(self.pending_chunks.drain(..).map(|(_, packet)| packet));
+        for (chunk, packet) in self.pending_chunks.drain(..) {
+            out.push(packet);
+            self.remote_players.chunk_sent(chunk, &mut out);
+        }
         self.announce_spawn(&mut out);
         out
     }
@@ -290,12 +294,17 @@ pub fn to_bedrock(
                     if state.started {
                         state.spawn_chunk_queued |= (x, z) == state.spawn_chunk();
                         let mut out = vec![packet];
+                        state.remote_players.chunk_sent((x, z), &mut out);
                         state.announce_spawn(&mut out);
                         Ok(out)
                     } else {
                         state.pending_chunks.push(((x, z), packet));
                         Ok(Vec::new())
                     }
+                }
+                ClientboundPacket::ForgetLevelChunk { x, z } => {
+                    state.pending_chunks.retain(|(chunk, _)| *chunk != (x, z));
+                    Ok(state.remote_players.forget_chunk((x, z)))
                 }
                 ClientboundPacket::BlockUpdate { position, state: block } => {
                     let runtime = crate::domain::blocks::runtime_id(block, state.map);
@@ -340,6 +349,8 @@ pub fn to_java(
             Ok(Vec::new())
         }
         play::ids::CLIENT_CACHE_STATUS | play::ids::LOADING_SCREEN => Ok(Vec::new()),
+        // InteractUpdate solo informa qué actor está mirando el cliente; no es un clic.
+        play::ids::INTERACT if packet.body.first() == Some(&4) => Ok(Vec::new()),
         play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED => {
             let id = read_var_u64(&mut Reader::new(&packet.body))?;
             if state.started && id == state.entity_id as u64 && !state.local_initialized {
@@ -769,6 +780,15 @@ mod tests {
         }
     }
 
+    fn send_chunk(state: &mut PlayState, x: i32, z: i32) -> Vec<GamePacket> {
+        use mc_network::domain::light::ChunkLight;
+
+        translate_clientbound(state, ClientboundPacket::LevelChunkWithLight {
+            x, z, biomes: [1; 16], block_states: vec![0; 24 * 4096],
+            light: ChunkLight { sky: vec![[0; 2048]; 26], block: vec![[0; 2048]; 26] },
+        })
+    }
+
     #[test]
     fn al_entrar_bedrock_recibe_los_jugadores_existentes_despues_de_player_spawn() {
         let mut state = state();
@@ -787,6 +807,7 @@ mod tests {
         translate_clientbound(&mut state, ClientboundPacket::RemoveEntities { ids: vec![8] });
 
         let mut out = Vec::new();
+        state.remote_players.chunk_sent((-1, 0), &mut out);
         state.spawn_chunk_queued = true;
         state.announce_spawn(&mut out);
         assert_eq!(out.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::PLAY_STATUS]);
@@ -803,6 +824,8 @@ mod tests {
         assert_eq!(f32_le(add, 47).unwrap(), -45.0);
         assert_eq!(f32_le(add, 51).unwrap(), 90.0);
         assert_eq!(add[67], 2); // creativo en ZigZag
+        assert_eq!(&add[add.len() - 4..], &(-1i32).to_le_bytes());
+        assert_eq!(&out[0].body[28..32], &(-1i32).to_le_bytes());
         assert!(translate_clientbound(&mut state, player_entity(7, uuid)).is_empty());
     }
 
@@ -812,6 +835,7 @@ mod tests {
         state.entity_id = 1;
         state.started = true;
         state.spawn_chunk_queued = true;
+        state.remote_players.chunk_sent((-1, 0), &mut Vec::new());
         state.announce_spawn(&mut Vec::new());
         to_java(&game_packet(play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED, vec![1]), &mut state).unwrap();
         let uuid = Uuid::from_u128(7);
@@ -829,6 +853,7 @@ mod tests {
         assert_eq!(f32_le(body, 17).unwrap(), -90.0);
         assert_eq!(&body[25..27], &[0, 0]); // movimiento normal, en el aire
 
+        state.remote_players.chunk_sent((-43, -10), &mut Vec::new());
         let teleport = translate_clientbound(&mut state, ClientboundPacket::SyncEntityPosition {
             entity_id: 7, x: -681.0, y: 72.0, z: -145.0, yaw: 0.0, pitch: 0.0, on_ground: true,
         });
@@ -840,6 +865,31 @@ mod tests {
         assert_eq!(removed.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::REMOVE_ACTOR, play::ids::PLAYER_LIST]);
         assert_eq!(removed[0].body, [14]); // unique id 7 en ZigZag
         assert!(translate_clientbound(&mut state, ClientboundPacket::RemoveEntities { ids: vec![7] }).is_empty());
+    }
+
+    #[test]
+    fn solo_se_anuncia_un_jugador_cuando_bedrock_recibe_su_chunk() {
+        let mut state = state();
+        state.entity_id = 1;
+        state.started = true;
+        state.position = (28.0, 87.0, 36.0);
+        let spawn = send_chunk(&mut state, 1, 2);
+        assert_eq!(spawn.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::LEVEL_CHUNK, play::ids::PLAY_STATUS]);
+
+        let uuid = Uuid::from_u128(7);
+        translate_clientbound(&mut state, player_info(uuid, "Java"));
+        assert!(translate_clientbound(&mut state, player_entity(7, uuid)).is_empty());
+        to_java(&game_packet(play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED, vec![1]), &mut state).unwrap();
+        assert!(state.outbound.is_empty());
+
+        let out = send_chunk(&mut state, -1, 0);
+        assert_eq!(out.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::LEVEL_CHUNK, play::ids::PLAYER_LIST, play::ids::ADD_PLAYER]);
+        let forgotten = translate_clientbound(&mut state, ClientboundPacket::ForgetLevelChunk { x: -1, z: 0 });
+        assert_eq!(forgotten.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::REMOVE_ACTOR, play::ids::PLAYER_LIST]);
+        let moved = translate_clientbound(&mut state, ClientboundPacket::SyncEntityPosition {
+            entity_id: 7, x: 28.0, y: 87.0, z: 37.0, yaw: 0.0, pitch: 0.0, on_ground: true,
+        });
+        assert_eq!(moved.iter().map(|p| p.id).collect::<Vec<_>>(), [play::ids::PLAYER_LIST, play::ids::ADD_PLAYER]);
     }
 
     #[test]
@@ -1188,6 +1238,7 @@ mod tests {
             .position(|id| *id == play::ids::START_GAME)
             .expect("start game");
         assert!(jigsaw < start);
+        assert_eq!(ids[start + 1], play::ids::ITEM_REGISTRY);
         assert_eq!(*ids.last().unwrap(), play::ids::CHUNK_RADIUS_UPDATED);
         assert!(!state.spawn_announced);
         assert!(state.started);

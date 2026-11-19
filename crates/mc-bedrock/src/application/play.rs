@@ -28,6 +28,7 @@ pub mod ids {
     pub const MOVE_PLAYER: u32 = 19;
     pub const UPDATE_BLOCK: u32 = 21;
     pub const INVENTORY_TRANSACTION: u32 = 30;
+    pub const INTERACT: u32 = 33;
     pub const PLAYER_ACTION: u32 = 36;
     pub const INVENTORY_CONTENT: u32 = 49;
     pub const LEVEL_CHUNK: u32 = 58;
@@ -41,6 +42,7 @@ pub mod ids {
     /// Aviso del cliente al entrar o salir de una pantalla de carga; no pide nada al servidor.
     pub const LOADING_SCREEN: u32 = 312;
     pub const PACKET_VIOLATION_WARNING: u32 = 156;
+    pub const ITEM_REGISTRY: u32 = 162;
     pub const NETWORK_CHUNK_PUBLISHER_UPDATE: u32 = 121;
     pub const JIGSAW_STRUCTURE_DATA: u32 = 313;
     pub const VOXEL_SHAPES: u32 = 337;
@@ -74,6 +76,7 @@ const EMPTY_JIGSAW_STRUCTURES: &[u8] = &[
 const SUBCHUNK_VERSION: u8 = 9;
 /// Java usa los pies; Bedrock usa esta altura para StartGame, MovePlayer y el input propio.
 pub(super) const PLAYER_POSITION_OFFSET: f64 = 1.62001;
+const UNKNOWN_BUILD_PLATFORM: i32 = -1;
 
 /// Lo que el cliente 2225 necesita para salir de la pantalla de carga.
 pub struct StartInfo {
@@ -155,6 +158,15 @@ pub fn start_game(info: &StartInfo) -> GamePacket {
     GamePacket {
         id: ids::START_GAME,
         body,
+    }
+}
+
+/// Va inmediatamente después de `StartGame`. Algunos clientes móviles se cierran
+/// si el registro vanilla no está completo cuando crean el primer actor remoto.
+pub(super) fn item_registry() -> GamePacket {
+    GamePacket {
+        id: ids::ITEM_REGISTRY,
+        body: include_bytes!("../domain/items_2225.bin").to_vec(),
     }
 }
 
@@ -326,7 +338,8 @@ pub(super) fn player_list_add(id: i64, uuid: Uuid, name: &str) -> GamePacket {
     player_uuid(&mut body, uuid);
     put_zigzag64(&mut body, id);
     put_string(&mut body, name);
-    body.extend_from_slice(&[0; 7]); // XUID, PlayFabID, chat de plataforma, plataforma i32
+    body.extend_from_slice(&[0; 3]); // XUID, PlayFabID, chat de plataforma
+    body.extend_from_slice(&UNKNOWN_BUILD_PLATFORM.to_le_bytes());
     fallback_skin(&mut body);
     body.extend_from_slice(&[0; 3]); // profesor, anfitrión y subcliente
     body.extend_from_slice(&[255; 4]); // color ARGB de la lista
@@ -354,10 +367,12 @@ fn fallback_skin(out: &mut Vec<u8>) {
             out.extend_from_slice(&rgba);
         }
     }
-    out.extend_from_slice(&[0; 14]); // animaciones, dimensiones/datos de capa, geometría, motor, animación y cape ID
+    out.extend_from_slice(&[0; 10]); // animaciones y dimensiones/datos de la capa vacía
+    put_string(out, "{}"); // geometría JSON vacía: usa la geometría del resource patch
+    out.extend_from_slice(&[0; 3]); // versión del motor, animación y cape ID
     put_string(out, "crate.default"); // full ID
     out.push(1); // brazos anchos
-    out.extend_from_slice(&[255, 182, 141, 115]); // color de piel ARGB
+    out.extend_from_slice(&[115, 141, 182, 255]); // color de piel ARGB en little-endian
     out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 1]); // sin piezas/tintes, cinco banderas (override sí)
     put_string(out, "true"); // skin de reserva generada por el servidor
     out.push(0); // profile hash
@@ -394,7 +409,8 @@ pub(super) fn add_player(
     for speed in [0.05, 1.0, 0.1] {
         put_f32(&mut body, speed);
     }
-    body.extend_from_slice(&[0; 7]); // enlaces, PassengerOfBlock opcional, dispositivo y plataforma i32
+    body.extend_from_slice(&[0; 3]); // enlaces, PassengerOfBlock opcional y dispositivo
+    body.extend_from_slice(&UNKNOWN_BUILD_PLATFORM.to_le_bytes());
     GamePacket { id: ids::ADD_PLAYER, body }
 }
 
@@ -527,6 +543,24 @@ fn put_var_u64(out: &mut Vec<u8>, mut value: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn item_registry_2225_empieza_con_la_entrada_vanilla_de_disc_press() {
+        use crate::application::bytes::Bytes;
+
+        let packet = item_registry();
+        let mut bytes = Bytes::new(&packet.body);
+        assert_eq!(packet.id, 162);
+        assert_eq!(bytes.var_u32().unwrap(), 2080);
+        let name_len = bytes.var_u32().unwrap() as usize;
+        assert_eq!(bytes.take(name_len).unwrap(), b"minecraft:disc_press");
+        assert_eq!(bytes.take(2).unwrap(), &(-1251i16).to_le_bytes());
+        assert_eq!(bytes.u8().unwrap(), 0); // no está basado en componentes
+        assert_eq!(bytes.var_u32().unwrap(), 4); // ItemVersion::None en ZigZag
+        assert_eq!(bytes.take(3).unwrap(), &[10, 0, 0]); // compuesto de red vacío
+        let shield = b"minecraft:shield";
+        assert!(packet.body.windows(shield.len()).any(|bytes| bytes == shield));
+    }
 
     #[test]
     fn move_player_incluye_datos_solo_en_modo_teletransporte() {
