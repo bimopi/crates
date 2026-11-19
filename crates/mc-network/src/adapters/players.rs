@@ -61,6 +61,32 @@ impl PlayerRegistry for InMemoryPlayers {
         }
     }
 
+    fn update_motion(
+        &self,
+        entity_id: i32,
+        position: Option<(f64, f64, f64)>,
+        rotation: Option<(f32, f32)>,
+        on_ground: bool,
+    ) {
+        let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(player) = players.get_mut(&entity_id) {
+            if let Some((x, y, z)) = position {
+                (player.x, player.y, player.z) = (x, y, z);
+            }
+            if let Some((yaw, pitch)) = rotation {
+                (player.yaw, player.pitch) = (yaw, pitch);
+            }
+            player.on_ground = on_ground;
+        }
+    }
+
+    fn set_tracking_epoch(&self, entity_id: i32, epoch: Option<u32>) {
+        let mut players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(player) = players.get_mut(&entity_id) {
+            player.tracking_epoch = epoch;
+        }
+    }
+
     fn update_held(&self, entity_id: i32, held: ItemStack) {
         if let Some(player) = self
             .players

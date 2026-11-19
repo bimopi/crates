@@ -10,6 +10,9 @@ pub struct PlayerSnapshot {
     pub z: f64,
     pub yaw: f32,
     pub pitch: f32,
+    pub on_ground: bool,
+    /// `None` mientras cambia de mundo o reaparece; una revisión nueva fuerza un alta nueva.
+    pub tracking_epoch: Option<u32>,
     pub held: ItemStack,
     pub offhand: ItemStack,
     /// Armadura en orden pies, piernas, pecho, cabeza.

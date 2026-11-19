@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
@@ -159,7 +159,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     sent_yaw: f32,
     sent_pitch: f32,
     sent_on_ground: bool,
-    sent_ready: bool,
+    tracking_epoch: u32,
+    visible_players: HashMap<i32, PlayerSnapshot>,
+    // `None` until Play has sent its initial position.
+    next_player_tracking: Option<Instant>,
     vitals: Vitals,
     breath: Breath,
     vitals_at: Instant,
@@ -248,7 +251,7 @@ where
             client_view_distance: None,
             creative: true,
             flying: false,
-            inventory: Inventory::starting(),
+            inventory: Inventory::default(),
             inventory_state: 0,
             player_name: String::new(),
             chat_rx: None,
@@ -262,7 +265,9 @@ where
             sent_yaw: 0.0,
             sent_pitch: 0.0,
             sent_on_ground: true,
-            sent_ready: false,
+            tracking_epoch: 0,
+            visible_players: HashMap::new(),
+            next_player_tracking: None,
             vitals: Vitals::FULL,
             breath: Breath::FRESH,
             vitals_at: Instant::now(),
@@ -330,6 +335,7 @@ where
             self.tick_phase6()?;
             self.resend_pending_teleport()?;
             self.stream_chunks()?;
+            self.track_players_if_due()?;
             self.tick_portal()?;
         }
     }
@@ -655,10 +661,7 @@ where
                 }
                 if self.awaiting_teleport.is_some() {
                     // Como vanilla: hasta que el cliente confirme la corrección, solo cuenta la rotación.
-                    if let Some((yaw, pitch)) = rotation {
-                        self.entities.update_rotation(self.entity_id, yaw, pitch);
-                    }
-                    self.broadcast_motion(None, rotation, on_ground)?;
+                    self.remember_motion(None, rotation, on_ground);
                     return Ok(true);
                 }
                 let previous = self.feet();
@@ -667,16 +670,13 @@ where
                         if !self.accept_position(previous, (x, y, z))
                             || !self.passes_speed_check(previous, (x, y, z))
                         {
-                            if let Some((yaw, pitch)) = rotation {
-                                self.entities.update_rotation(self.entity_id, yaw, pitch);
-                            }
+                            self.remember_motion(None, rotation, on_ground);
                             let (yaw, pitch) = self.look_angles();
                             self.correct_position(previous.0, previous.1, previous.2, yaw, pitch)?;
-                            self.broadcast_motion(None, rotation, on_ground)?;
                             return Ok(true);
                         }
                     }
-                    self.entities.update_position(self.entity_id, x, y, z);
+                    self.remember_motion(position, rotation, on_ground);
                     self.ensure_chunks(x, z)?;
                     if let Some(previous) = previous {
                         self.exhaust_from_move(previous, (x, y, z))?;
@@ -686,10 +686,9 @@ where
                         self.collect_drops(x, y, z)?;
                     }
                 }
-                if let Some((yaw, pitch)) = rotation {
-                    self.entities.update_rotation(self.entity_id, yaw, pitch);
+                if position.is_none() {
+                    self.remember_motion(None, rotation, on_ground);
                 }
-                self.broadcast_motion(position, rotation, on_ground)?;
                 Ok(true)
             }
         }
@@ -703,6 +702,7 @@ include!("chunks.rs");
 include!("inventory.rs");
 include!("multiplayer.rs");
 include!("motion.rs");
+include!("player_tracking.rs");
 include!("blocks.rs");
 include!("drops.rs");
 include!("creatures.rs");

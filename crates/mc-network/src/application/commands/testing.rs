@@ -33,6 +33,8 @@ pub fn snapshot(entity_id: i32, name: &str, x: f64, z: f64) -> PlayerSnapshot {
         z,
         yaw: 0.0,
         pitch: 0.0,
+        on_ground: true,
+        tracking_epoch: Some(0),
         held: ItemStack::empty(),
         offhand: ItemStack::empty(),
         armor: [ItemStack::empty(); 4],

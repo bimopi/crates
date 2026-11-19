@@ -123,7 +123,7 @@ pub fn names() -> Vec<&'static str> {
     BLOCKS.iter().map(|block| block.name).collect()
 }
 
-/// Inventario del jugador al entrar: la barra rápida lleva los 9 primeros bloques
+/// Inventario de prueba: la barra rápida lleva los 9 primeros bloques
 /// y la primera fila del inventario el resto de la paleta.
 pub fn starting_slots() -> Vec<ItemStack> {
     let mut slots = vec![ItemStack::empty(); PLAYER_MENU_SLOTS];

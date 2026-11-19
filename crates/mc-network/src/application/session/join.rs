@@ -134,14 +134,6 @@ where
                 // La lista de jugadores es de todas las dimensiones.
                 self.broadcast_everywhere(frame::encode(&payload));
             }
-            if let Ok(payload) = packet::encode_clientbound(
-                &ClientboundPacket::RemoveEntities {
-                    ids: vec![self.entity_id],
-                },
-                self.encoder,
-            ) {
-                self.broadcaster.broadcast(frame::encode(&payload));
-            }
             // Solo quien llegó a entrar sale: una conexión cortada en el login o la
             // configuración no anuncia una salida que nadie vio empezar.
             let text = McText::translatable(
@@ -183,7 +175,6 @@ where
         })?;
         // Restaura el estado guardado antes de anunciar habilidades, inventario y
         // salud. Sin jugador guardado se quedan los valores por defecto.
-        let stored = self.player_store.load(&self.player_name);
         self.restore_game_mode(stored.as_ref().map(|player| player.mode));
         if let Some(player) = &stored {
             self.vitals = Vitals {
@@ -266,6 +257,8 @@ where
             z: spawn_z,
             yaw: spawn_yaw,
             pitch: spawn_pitch,
+            on_ground: true,
+            tracking_epoch: None,
             held: self.inventory.held(),
             offhand: self.inventory.offhand(),
             armor: [
@@ -275,59 +268,17 @@ where
                 self.inventory.armor(3),
             ],
         });
-        // Modo, permisos, comandos, datos del servidor, lista con modo y latencia,
-        // marcadores y barras de jefe.
+        // Publica el perfil antes de habilitar el seguimiento de la entidad.
         self.send_multiplayer_join(&others)?;
-        if !others.is_empty() {
-            // Solo se ven los jugadores de la misma dimensión.
-            let here: Vec<_> = others.iter().filter(|player| self.same_dimension(player.entity_id)).collect();
-            for player in here {
-                self.send(&ClientboundPacket::AddPlayerEntity {
-                    entity_id: player.entity_id,
-                    uuid: player.uuid,
-                    x: player.x,
-                    y: player.y,
-                    z: player.z,
-                    yaw: player.yaw,
-                    pitch: player.pitch,
-                })?;
-                self.send(&ClientboundPacket::SetEquipment {
-                    entity_id: player.entity_id,
-                    slots: vec![
-                        (0, player.held),
-                        (1, player.offhand),
-                        (2, player.armor[0]),
-                        (3, player.armor[1]),
-                        (4, player.armor[2]),
-                        (5, player.armor[3]),
-                    ],
-                })?;
-            }
-        }
-        let subscription = self.subscription.unwrap_or(u64::MAX);
         self.announce_join_info()?;
-        let entity = packet::encode_clientbound(
-            &ClientboundPacket::AddPlayerEntity {
-                entity_id: self.entity_id,
-                uuid: self.uuid,
-                x: spawn_x,
-                y: spawn_y,
-                z: spawn_z,
-                yaw: spawn_yaw,
-                pitch: spawn_pitch,
-            },
-            self.encoder,
-        )?;
-        self.broadcaster
-            .broadcast_except(subscription, frame::encode(&entity));
+        self.entities.set_tracking_epoch(self.entity_id, Some(self.tracking_epoch));
         self.sent_x = spawn_x;
         self.sent_y = spawn_y;
         self.sent_z = spawn_z;
         self.sent_yaw = spawn_yaw;
         self.sent_pitch = spawn_pitch;
         self.sent_on_ground = true;
-        self.sent_ready = true;
-        self.sync_equipment()?;
+        self.next_player_tracking = Some(Instant::now());
         let text = McText::translatable(
             "multiplayer.player.joined",
             vec![McText::literal(self.player_name.clone())],

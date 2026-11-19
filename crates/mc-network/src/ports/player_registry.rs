@@ -49,6 +49,21 @@ pub trait PlayerRegistry {
     fn register(&self, player: PlayerSnapshot);
     fn update_position(&self, entity_id: i32, x: f64, y: f64, z: f64);
     fn update_rotation(&self, entity_id: i32, yaw: f32, pitch: f32);
+    fn update_motion(
+        &self,
+        entity_id: i32,
+        position: Option<(f64, f64, f64)>,
+        rotation: Option<(f32, f32)>,
+        _on_ground: bool,
+    ) {
+        if let Some((x, y, z)) = position {
+            self.update_position(entity_id, x, y, z);
+        }
+        if let Some((yaw, pitch)) = rotation {
+            self.update_rotation(entity_id, yaw, pitch);
+        }
+    }
+    fn set_tracking_epoch(&self, _entity_id: i32, _epoch: Option<u32>) {}
     fn update_held(&self, entity_id: i32, held: ItemStack);
     fn update_equipment(&self, entity_id: i32, offhand: ItemStack, armor: [ItemStack; 4]);
     fn enqueue_damage(&self, entity_id: i32, damage: PlayerDamage);

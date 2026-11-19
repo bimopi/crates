@@ -71,9 +71,7 @@ where
             .map(|(x, y, z)| BlockCoord::new(x as i32, y as i32, z as i32))
     }
 
-    /// Guarda la equipación en el registro y la anuncia a los demás con los seis
-    /// ordinales de `EquipmentSlot`: 0 mano, 1 mano secundaria, 2 pies, 3 piernas,
-    /// 4 pecho y 5 cabeza.
+    /// Guarda la equipación para los observadores de este jugador.
     fn sync_equipment(&mut self) -> Result<(), SessionError> {
         let held = self.inventory.held();
         let offhand = self.inventory.offhand();
@@ -85,19 +83,6 @@ where
         ];
         self.entities.update_held(self.entity_id, held);
         self.entities.update_equipment(self.entity_id, offhand, armor);
-        if self.sent_ready {
-            self.broadcast_except(&ClientboundPacket::SetEquipment {
-                entity_id: self.entity_id,
-                slots: vec![
-                    (0, held),
-                    (1, offhand),
-                    (2, armor[0]),
-                    (3, armor[1]),
-                    (4, armor[2]),
-                    (5, armor[3]),
-                ],
-            })?;
-        }
         Ok(())
     }
 

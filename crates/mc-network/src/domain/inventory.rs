@@ -84,13 +84,21 @@ pub struct Inventory {
 
 impl Default for Inventory {
     fn default() -> Self {
-        Self::starting()
+        Self::empty()
     }
 }
 
 impl Inventory {
-    /// 46 casillas del menú rellenas con `block_palette::starting_slots()`,
-    /// selección en 0 y cursor vacío.
+    /// Inventario de un jugador nuevo y base para cargar solo sus casillas guardadas.
+    pub fn empty() -> Self {
+        Self {
+            slots: [ItemStack::empty(); MENU_SLOTS],
+            selected: 0,
+            carried: ItemStack::empty(),
+        }
+    }
+
+    /// Paleta de desarrollo. Las sesiones no la dan al entrar.
     pub fn starting() -> Self {
         let mut slots = [ItemStack::empty(); MENU_SLOTS];
         for (index, stack) in block_palette::starting_slots().into_iter().enumerate() {
@@ -319,6 +327,16 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_or_restored_inventory_does_not_add_a_test_kit() {
+        let mut inventory = Inventory::default();
+        assert_eq!(inventory.menu_slots(), vec![ItemStack::empty(); MENU_SLOTS]);
+        assert!(inventory.held().is_empty() && inventory.carried().is_empty());
+        // Cargar una casilla guardada no repone las demás.
+        assert!(inventory.set_slot(MAIN_MENU_START, ItemStack::new(1, 3)));
+        assert_eq!(inventory.menu_slots().iter().filter(|stack| !stack.is_empty()).count(), 1);
+    }
 
     #[test]
     fn starting_layout_has_46_slots_and_the_palette_hotbar() {

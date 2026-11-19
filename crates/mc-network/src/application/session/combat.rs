@@ -596,21 +596,7 @@ where
         self.fall_distance = 0.0;
         self.ensure_chunks(to.0, to.2)?;
         self.send_position(to.0, to.1, to.2, self.sent_yaw, self.sent_pitch)?;
-        self.entities.update_position(self.entity_id, to.0, to.1, to.2);
-        self.sent_x = to.0;
-        self.sent_y = to.1;
-        self.sent_z = to.2;
-        if self.sent_ready {
-            self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
-                entity_id: self.entity_id,
-                x: to.0,
-                y: to.1,
-                z: to.2,
-                yaw: self.sent_yaw,
-                pitch: self.sent_pitch,
-                on_ground: true,
-            })?;
-        }
+        self.remember_motion(Some(to), None, true);
         self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntityEvent {
             entity_id: self.entity_id,
             event: combat_packets::EVENT_TELEPORT,

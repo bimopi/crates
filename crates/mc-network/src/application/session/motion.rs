@@ -8,138 +8,27 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
-    fn broadcast_motion(
+    fn remember_motion(
         &mut self,
         position: Option<(f64, f64, f64)>,
         rotation: Option<(f32, f32)>,
         on_ground: bool,
-    ) -> Result<(), SessionError> {
-        if !self.sent_ready {
-            return Ok(());
+    ) {
+        if let Some(position) = position {
+            (self.sent_x, self.sent_y, self.sent_z) = position;
         }
-        let entity_id = self.entity_id;
-        let mut yaw = self.sent_yaw;
-        let mut pitch = self.sent_pitch;
-        let mut yaw_changed = false;
-        let mut rot_changed = false;
-        if let Some((next_yaw, next_pitch)) = rotation {
-            yaw_changed = entity::pack_degrees(next_yaw) != entity::pack_degrees(yaw);
-            rot_changed =
-                yaw_changed || entity::pack_degrees(next_pitch) != entity::pack_degrees(pitch);
-            if rot_changed {
-                yaw = next_yaw;
-                pitch = next_pitch;
-            }
-        }
-        let ground_changed = on_ground != self.sent_on_ground;
-
-        if let Some((x, y, z)) = position {
-            match entity::try_linear_delta((self.sent_x, self.sent_y, self.sent_z), (x, y, z)) {
-                Some((0, 0, 0)) => {
-                    if rot_changed || ground_changed {
-                        self.send_look(entity_id, yaw, pitch, on_ground, yaw_changed)?;
-                    }
-                }
-                Some(delta) => {
-                    if rot_changed {
-                        self.broadcast_except(&ClientboundPacket::MoveEntityPosRot {
-                            entity_id,
-                            delta,
-                            yaw,
-                            pitch,
-                            on_ground,
-                        })?;
-                        if yaw_changed {
-                            self.broadcast_except(&ClientboundPacket::RotateHead {
-                                entity_id,
-                                yaw,
-                            })?;
-                        }
-                    } else {
-                        self.broadcast_except(&ClientboundPacket::MoveEntityPos {
-                            entity_id,
-                            delta,
-                            on_ground,
-                        })?;
-                    }
-                    self.sent_x = x;
-                    self.sent_y = y;
-                    self.sent_z = z;
-                    self.remember_look(yaw, pitch, on_ground, rot_changed);
-                }
-                None => {
-                    self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
-                        entity_id,
-                        x,
-                        y,
-                        z,
-                        yaw,
-                        pitch,
-                        on_ground,
-                    })?;
-                    if yaw_changed {
-                        self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
-                    }
-                    self.sent_x = x;
-                    self.sent_y = y;
-                    self.sent_z = z;
-                    self.remember_look(yaw, pitch, on_ground, true);
-                }
-            }
-        } else if rot_changed || ground_changed {
-            self.send_look(entity_id, yaw, pitch, on_ground, yaw_changed)?;
-        }
-        Ok(())
-    }
-
-    fn send_look(
-        &mut self,
-        entity_id: i32,
-        yaw: f32,
-        pitch: f32,
-        on_ground: bool,
-        yaw_changed: bool,
-    ) -> Result<(), SessionError> {
-        self.broadcast_except(&ClientboundPacket::MoveEntityRot {
-            entity_id,
-            yaw,
-            pitch,
-            on_ground,
-        })?;
-        if yaw_changed {
-            self.broadcast_except(&ClientboundPacket::RotateHead { entity_id, yaw })?;
-        }
-        self.remember_look(yaw, pitch, on_ground, true);
-        Ok(())
-    }
-
-    fn remember_look(&mut self, yaw: f32, pitch: f32, on_ground: bool, rotation_sent: bool) {
-        if rotation_sent {
-            self.sent_yaw = yaw;
-            self.sent_pitch = pitch;
+        if let Some(rotation) = rotation {
+            (self.sent_yaw, self.sent_pitch) = rotation;
         }
         self.sent_on_ground = on_ground;
+        self.entities.update_motion(self.entity_id, position, rotation, on_ground);
     }
 
     fn teleport(&mut self, x: f64, y: f64, z: f64) -> Result<(), SessionError> {
         self.fall_distance = 0.0;
         self.ensure_chunks(x, z)?;
         self.send_position(x, y, z, self.sent_yaw, self.sent_pitch)?;
-        self.entities.update_position(self.entity_id, x, y, z);
-        self.sent_x = x;
-        self.sent_y = y;
-        self.sent_z = z;
-        if self.sent_ready {
-            self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
-                entity_id: self.entity_id,
-                x,
-                y,
-                z,
-                yaw: self.sent_yaw,
-                pitch: self.sent_pitch,
-                on_ground: self.sent_on_ground,
-            })?;
-        }
+        self.remember_motion(Some((x, y, z)), None, self.sent_on_ground);
         self.message_local(&format!("Teletransportado a {x:.1} {y:.1} {z:.1}"))
     }
 

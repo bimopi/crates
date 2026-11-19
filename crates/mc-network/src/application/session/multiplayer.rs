@@ -104,6 +104,18 @@ where
         }
     }
 
+    fn remote_player_info(&self, player: &PlayerSnapshot) -> PlayerInfoUpdate {
+        let info = self.server_hub().player(player.entity_id);
+        PlayerInfoUpdate {
+            uuid: player.uuid,
+            name: player.name.clone(),
+            game_mode: info.as_ref().map_or(0, |info| i32::from(info.game_mode)),
+            listed: true,
+            latency: info.as_ref().map_or(0, |info| info.latency),
+            display_name: None,
+        }
+    }
+
     /// Modo de juego de entrada: el guardado o el modo por defecto del servidor.
     fn restore_game_mode(&mut self, stored: Option<i32>) {
         let mode = match stored {
@@ -166,17 +178,7 @@ where
             | info_actions::UPDATE_LISTED
             | info_actions::UPDATE_LATENCY;
         let mut entries = vec![self.info_update()];
-        for player in others {
-            let info = hub.player(player.entity_id);
-            entries.push(PlayerInfoUpdate {
-                uuid: player.uuid,
-                name: player.name.clone(),
-                game_mode: info.as_ref().map_or(0, |info| i32::from(info.game_mode)),
-                listed: true,
-                latency: info.as_ref().map_or(0, |info| info.latency),
-                display_name: None,
-            });
-        }
+        entries.extend(others.iter().map(|player| self.remote_player_info(player)));
         self.send_server(ServerPacket::PlayerInfoUpdate { actions, entries })?;
         let changes = hub.scoreboard().snapshot();
         for change in changes {
@@ -569,24 +571,7 @@ where
         self.server.movement.reset();
         self.ensure_chunks(x, z)?;
         self.send_position(x, y, z, yaw, pitch)?;
-        self.entities.update_position(self.entity_id, x, y, z);
-        self.entities.update_rotation(self.entity_id, yaw, pitch);
-        self.sent_x = x;
-        self.sent_y = y;
-        self.sent_z = z;
-        self.sent_yaw = yaw;
-        self.sent_pitch = pitch;
-        if self.sent_ready {
-            self.broadcast_except(&ClientboundPacket::SyncEntityPosition {
-                entity_id: self.entity_id,
-                x,
-                y,
-                z,
-                yaw,
-                pitch,
-                on_ground: self.sent_on_ground,
-            })?;
-        }
+        self.remember_motion(Some((x, y, z)), Some((yaw, pitch)), self.sent_on_ground);
         Ok(())
     }
 

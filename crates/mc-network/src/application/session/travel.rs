@@ -166,6 +166,9 @@ where
     /// chunks, posición, y se anuncia a los de la dimensión. Es el
     /// `ServerPlayer.teleport` de vanilla entre niveles, y la reaparición tras morir.
     fn arrive(&mut self, x: f64, y: f64, z: f64, yaw: f32, changed_level: bool, data_to_keep: u8) -> Result<(), SessionError> {
+        if changed_level {
+            self.clear_visible_players()?;
+        }
         let dimension_type_id = self.registry_index(DIMENSION_TYPE_REGISTRY, self.dimension.dimension_type())?;
         self.send(&ClientboundPacket::Respawn {
             dimension_type_id,
@@ -199,62 +202,16 @@ where
         self.ensure_chunks(x, z)?;
         let pitch = self.sent_pitch;
         self.send_position(x, y, z, yaw, pitch)?;
-        self.entities.update_position(self.entity_id, x, y, z);
-        self.entities.update_rotation(self.entity_id, yaw, pitch);
-        self.sent_x = x;
-        self.sent_y = y;
-        self.sent_z = z;
-        self.sent_yaw = yaw;
+        self.remember_motion(Some((x, y, z)), Some((yaw, pitch)), true);
         self.send_inventory()?;
         self.send_health()?;
         if changed_level {
             self.send_existing_drops()?;
             self.send_existing_mobs()?;
-            self.send_players_here()?;
         }
-        self.broadcast_except(&ClientboundPacket::AddPlayerEntity {
-            entity_id: self.entity_id,
-            uuid: self.uuid,
-            x,
-            y,
-            z,
-            yaw,
-            pitch,
-        })?;
         self.sync_equipment()?;
-        Ok(())
-    }
-
-    /// Manda los jugadores que ya están en la dimensión actual.
-    fn send_players_here(&mut self) -> Result<(), SessionError> {
-        let others: Vec<_> = self
-            .entities
-            .snapshot()
-            .into_iter()
-            .filter(|player| player.entity_id != self.entity_id && self.same_dimension(player.entity_id))
-            .collect();
-        for player in others {
-            self.send(&ClientboundPacket::AddPlayerEntity {
-                entity_id: player.entity_id,
-                uuid: player.uuid,
-                x: player.x,
-                y: player.y,
-                z: player.z,
-                yaw: player.yaw,
-                pitch: player.pitch,
-            })?;
-            self.send(&ClientboundPacket::SetEquipment {
-                entity_id: player.entity_id,
-                slots: vec![
-                    (0, player.held),
-                    (1, player.offhand),
-                    (2, player.armor[0]),
-                    (3, player.armor[1]),
-                    (4, player.armor[2]),
-                    (5, player.armor[3]),
-                ],
-            })?;
-        }
+        self.tracking_epoch = self.tracking_epoch.wrapping_add(1);
+        self.entities.set_tracking_epoch(self.entity_id, Some(self.tracking_epoch));
         Ok(())
     }
 
@@ -264,9 +221,7 @@ where
         if self.dimensions.is_none() {
             return Ok(());
         }
-        self.broadcast_except(&ClientboundPacket::RemoveEntities {
-            ids: vec![self.entity_id],
-        })?;
+        self.entities.set_tracking_epoch(self.entity_id, None);
         let changed = to != self.dimension;
         self.switch_world(to);
         let (x, y, z, yaw) = prepare(self)?;
@@ -449,9 +404,7 @@ where
             let y = self.spawn_surface()?;
             return self.teleport(0.5, y, 0.5);
         }
-        self.broadcast_except(&ClientboundPacket::RemoveEntities {
-            ids: vec![self.entity_id],
-        })?;
+        self.entities.set_tracking_epoch(self.entity_id, None);
         let before = self.dimension;
         let point = self.respawn_point;
         self.switch_world(point.map_or(Dimension::Overworld, |point| point.dimension));

@@ -738,6 +738,8 @@ mod tests {
             z,
             yaw: 0.0,
             pitch: 0.0,
+            on_ground: true,
+            tracking_epoch: Some(0),
             held: Stack::empty(),
             offhand: Stack::empty(),
             armor: [Stack::empty(); 4],
