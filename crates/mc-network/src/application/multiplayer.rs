@@ -50,7 +50,10 @@ impl ChunkPacer {
     pub fn new(now: Instant) -> Self {
         Self {
             desired_per_tick: START_CHUNKS_PER_TICK,
-            quota: 0.0,
+            // El primer lote sale al entrar, sin esperar un tic. Los siguientes solo
+            // cuando de verdad pasó tiempo: una llamada extra en el mismo instante
+            // no cuenta como otro tic.
+            quota: START_CHUNKS_PER_TICK,
             unacknowledged: 0,
             max_unacknowledged: 1,
             last_refill: now,
@@ -61,19 +64,20 @@ impl ChunkPacer {
     /// Cuántos chunks se pueden mandar ahora en un lote (0 = esperar).
     pub fn allowance(&mut self, now: Instant) -> usize {
         if let Some(sent) = self.oldest_unacknowledged {
-            if now.duration_since(sent) >= ACK_PATIENCE {
+            if now.saturating_duration_since(sent) >= ACK_PATIENCE {
                 self.acknowledged(self.desired_per_tick, now);
             }
         }
-        // La cuota sube `desired` por cada tic que pasó, como `sendNextChunks` cada tic.
-        let ticks = (now.duration_since(self.last_refill).as_millis() / TICK.as_millis()).max(1) as f32;
-        self.last_refill = now;
-        if self.unacknowledged >= self.max_unacknowledged {
-            return 0;
+        // La cuota sube `desired` por cada tic real, como `sendNextChunks` una vez por tic.
+        let ticks = now.saturating_duration_since(self.last_refill).as_millis() / TICK.as_millis();
+        if ticks > 0 {
+            self.last_refill += TICK * u32::try_from(ticks).unwrap_or(u32::MAX);
+            if self.unacknowledged < self.max_unacknowledged {
+                let max_batch = self.desired_per_tick.max(1.0);
+                self.quota = (self.quota + self.desired_per_tick * ticks as f32).min(max_batch);
+            }
         }
-        let max_batch = self.desired_per_tick.max(1.0);
-        self.quota = (self.quota + self.desired_per_tick * ticks).min(max_batch);
-        if self.quota < 1.0 {
+        if self.unacknowledged >= self.max_unacknowledged || self.quota < 1.0 {
             return 0;
         }
         self.quota.floor() as usize
@@ -326,6 +330,21 @@ mod tests {
         // Un cliente que pide un ritmo absurdo queda acotado.
         pacer.acknowledged(f32::NAN, start + TICK * 14);
         assert_eq!(pacer.desired_per_tick(), MIN_CHUNKS_PER_TICK);
+    }
+
+    #[test]
+    fn an_instant_ack_does_not_open_another_full_batch() {
+        let start = Instant::now();
+        let mut pacer = ChunkPacer::new(start);
+        let first = pacer.allowance(start);
+        assert_eq!(first, 9);
+        pacer.sent(first, start);
+        pacer.acknowledged(64.0, start);
+        // El cliente contestó en el mismo instante: solo queda la cuota de 1 de vanilla,
+        // no otros 64 chunks.
+        assert_eq!(pacer.allowance(start), 1);
+        pacer.sent(1, start);
+        assert_eq!(pacer.allowance(start), 0);
     }
 
     #[test]

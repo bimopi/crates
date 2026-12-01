@@ -1,6 +1,9 @@
-/// Chunks que se generan, se calculan y se mandan de una vez. Con la generación
-/// repartida entre núcleos cada lote tarda poco, y así el cliente no corta.
-const CHUNK_BATCH: usize = 64;
+/// Chunks de un lote. Vanilla arranca en 9 por tic (`START_CHUNKS_PER_TICK`); 64 de
+/// golpe es el tirón al entrar, el cliente recibe la vista entera en un frame.
+const CHUNK_BATCH: usize = 9;
+/// Un lote por tic de servidor. El bucle de la sesión despierta más a menudo (cada
+/// paquete del cliente) y no debe contar cada vuelta como un tic nuevo.
+const CHUNK_SEND_INTERVAL: Duration = Duration::from_millis(50);
 /// Anillos de chunks más allá de la vista que se generan de fondo cuando la ventana ya
 /// está completa. La luz ya obliga a tener el anillo `vista + 1`; con dos más, un paso
 /// del jugador (o dos) encuentra el terreno nuevo hecho.
@@ -186,11 +189,17 @@ where
         if self.pending_chunks.is_empty() {
             return Ok(());
         }
-        // Al ritmo que pide el cliente (`ChunkBatchReceived`), como `PlayerChunkSender`.
+        let now = Instant::now();
+        if self.chunk_batch_at.is_some_and(|at| now.duration_since(at) < CHUNK_SEND_INTERVAL) {
+            return Ok(());
+        }
+        // Al ritmo que pide el cliente (`ChunkBatchReceived`), como `PlayerChunkSender`,
+        // y nunca más de un anillo chico por tic.
         let take = self.pending_chunks.len().min(CHUNK_BATCH).min(self.chunk_allowance());
         if take == 0 {
             return Ok(());
         }
+        self.chunk_batch_at = Some(now);
         self.chunk_batch_sent(take);
         let batch: Vec<(i32, i32)> = self.pending_chunks.drain(..take).collect();
         self.send(&ClientboundPacket::ChunkBatchStart)?;

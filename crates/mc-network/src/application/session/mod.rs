@@ -152,6 +152,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     loaded_chunks: HashSet<(i32, i32)>,
     /// Chunks de la ventana que aún no se han mandado, de dentro afuera.
     pending_chunks: Vec<(i32, i32)>,
+    /// Cuándo salió el último lote. El siguiente espera un tic.
+    chunk_batch_at: Option<Instant>,
     chunk_center: Option<(i32, i32)>,
     sent_x: f64,
     sent_y: f64,
@@ -260,6 +262,7 @@ where
             subscription: None,
             loaded_chunks: HashSet::new(),
             pending_chunks: Vec::new(),
+            chunk_batch_at: None,
             chunk_center: None,
             sent_x: 0.0,
             sent_y: 0.0,
