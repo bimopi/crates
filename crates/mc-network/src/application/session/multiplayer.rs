@@ -12,8 +12,9 @@ use crate::domain::server_packets::{info_actions, PlayerInfoUpdate, ServerPacket
 
 /// Canal de la marca del servidor y del cliente.
 const BRAND_CHANNEL: &str = "minecraft:brand";
-/// Lo que el servidor dice ser (`MinecraftServer.getServerModName` devuelve "vanilla").
-const SERVER_BRAND: &str = "vanilla";
+/// El cliente anuncia los canales que escucha. La carga son nombres separados por NUL.
+const REGISTER_CHANNEL: &str = "minecraft:register";
+const UNREGISTER_CHANNEL: &str = "minecraft:unregister";
 /// Ids de `EntityEvent` del nivel de permiso: 24 + nivel (0–4).
 const ENTITY_EVENT_PERMISSION_BASE: u8 = 24;
 /// `EntityEvent` de la información de depuración reducida (22 sí, 23 no).
@@ -86,7 +87,9 @@ where
     /// La marca del servidor, al empezar la configuración.
     fn send_brand(&mut self) -> Result<(), SessionError> {
         let mut data = Vec::new();
-        crate::application::codec::writer::write_string(&mut data, SERVER_BRAND);
+        // Sin hub, la marca sigue siendo vanilla (pruebas). Con hub, sale de server.properties.
+        let brand = self.server_hub().config.brand.clone();
+        crate::application::codec::writer::write_string(&mut data, &brand);
         self.send_server(ServerPacket::ConfigCustomPayload {
             channel: BRAND_CHANNEL.to_owned(),
             data,
@@ -275,6 +278,9 @@ where
     }
 
     fn run_command(&mut self, line: &str) -> Result<(), SessionError> {
+        if self.command_cancelled(line) {
+            return Ok(());
+        }
         if !self.server.chat.note(Instant::now()) && self.permission() == 0 {
             return self.kick(McText::key("disconnect.spam"));
         }
@@ -309,6 +315,16 @@ where
                         println!("[jugador] {} usa el cliente {brand}", self.player_name);
                         self.server.brand = Some(brand);
                     }
+                } else if channel == REGISTER_CHANNEL {
+                    for name in multiplayer::plugin_channel_list(&data) {
+                        self.server.channels.insert(name);
+                    }
+                } else if channel == UNREGISTER_CHANNEL {
+                    for name in multiplayer::plugin_channel_list(&data) {
+                        self.server.channels.remove(&name);
+                    }
+                } else if self.server.channels.contains(&channel) {
+                    self.plugin_message_event(&channel, &data);
                 }
             }
             ServerboundServerPacket::ChangeGameMode { mode } => {
@@ -337,6 +353,9 @@ where
     fn handle_chat(&mut self, message: &str) -> Result<(), SessionError> {
         if multiplayer::has_illegal_chat_characters(message) {
             return self.kick(McText::key("multiplayer.disconnect.illegal_characters"));
+        }
+        if self.chat_cancelled(message) {
+            return Ok(());
         }
         if !self.server.chat.note(Instant::now()) && self.permission() == 0 {
             return self.kick(McText::key("disconnect.spam"));
@@ -751,8 +770,8 @@ where
     fn run_legacy(&mut self, command: vanilla_commands::LegacyCommand) -> Result<(), SessionError> {
         match command {
             vanilla_commands::LegacyCommand::Spawn => {
-                let y = self.spawn_surface()?;
-                self.teleport(0.5, y, 0.5)
+                let (x, y, z) = self.player_spawn()?;
+                self.teleport(x, y, z)
             }
             vanilla_commands::LegacyCommand::Block(name) => match block_palette::by_name(&name) {
                 Some(block) => self.select_block(block),

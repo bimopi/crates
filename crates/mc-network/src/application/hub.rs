@@ -37,6 +37,8 @@ pub struct ServerConfig {
     pub spawn_protection: i32,
     /// Anti-trampas de movimiento (`player-movement-check` también es regla de juego).
     pub movement_check: bool,
+    /// Marca de `minecraft:brand`. "vanilla" solo si `server.properties` tiene vanilla=true.
+    pub brand: String,
 }
 
 impl Default for ServerConfig {
@@ -52,6 +54,7 @@ impl Default for ServerConfig {
             broadcast_rcon_to_ops: true,
             spawn_protection: 16,
             movement_check: true,
+            brand: "vanilla".to_owned(),
         }
     }
 }

@@ -433,6 +433,8 @@ where
                 || !supported
                 || self.placement_blocked(lower_position)
                 || self.placement_blocked(upper_position)
+                || self.place_cancelled(lower_position, lower)
+                || self.place_cancelled(upper_position, upper)
             {
                 self.resend_block(lower_position)?;
                 return self.resend_block(upper_position);
@@ -486,6 +488,9 @@ where
             return self.resend_block(target);
         }
         let state = self.adjust_placement(target, state)?;
+        if self.place_cancelled(target, state) {
+            return self.resend_block(target);
+        }
         if self.change_block(target, state)? {
             self.on_block_placed(target, state, held)?;
             if !self.creative {
@@ -500,6 +505,11 @@ where
         let state = self.block_state(position);
         let held_item = self.held_item();
         if !self.creative && survival::break_time(state, held_item).is_none() {
+            return self.resend_block(position);
+        }
+        // `ServerPlayerGameMode.destroyBlock`: el evento puede cancelar antes de
+        // quitar el bloque y de soltar el botín.
+        if self.break_cancelled(position, state) {
             return self.resend_block(position);
         }
         if self.change_block(position, BLOCK_STATE_AIR)? {

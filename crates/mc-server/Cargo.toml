@@ -13,4 +13,5 @@ mc-progress = { path = "../mc-progress" }
 mc-loot = { path = "../mc-loot" }
 mc-protocol-java = { path = "../mc-protocol-java" }
 mc-bedrock = { path = "../mc-bedrock" }
+mc-plugins = { path = "../mc-plugins" }
 serde_json = "1.0.154"

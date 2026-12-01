@@ -127,6 +127,10 @@ impl super::level::BlockLevel for WorldLevel<'_> {
         let biome = self.world.column_at(position.x, position.z).biome;
         HUMID_BIOMES.contains(&biome.registry_name())
     }
+
+    fn simulates(&self, position: BlockCoord) -> bool {
+        self.world.is_simulated(position)
+    }
 }
 
 /// El mundo como vista de señal: conoce la salida guardada de los comparadores.

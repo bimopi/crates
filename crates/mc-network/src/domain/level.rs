@@ -34,6 +34,12 @@ pub trait BlockLevel {
         (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&position.y)
     }
 
+    /// ¿Esta casilla está a `simulation-distance` de algún jugador? El mundo real
+    /// lo acota; los tests, si no dicen otra cosa, simulan todo.
+    fn simulates(&self, _position: BlockCoord) -> bool {
+        true
+    }
+
     fn random(&mut self) -> &mut TickRandom {
         &mut self.sim().random
     }

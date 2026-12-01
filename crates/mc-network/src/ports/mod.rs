@@ -1,4 +1,5 @@
 pub mod block_drops;
+pub mod game_events;
 pub mod chunk_store;
 pub mod entity_drops;
 pub mod broadcaster;

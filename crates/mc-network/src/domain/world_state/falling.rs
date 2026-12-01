@@ -97,6 +97,16 @@ impl WorldState {
         let falling = std::mem::take(&mut self.falling);
         let mut survivors = Vec::with_capacity(falling.len());
         for mut block in falling {
+            let cell = BlockCoord::new(
+                block.body.x.floor() as i32,
+                block.body.y.floor() as i32,
+                block.body.z.floor() as i32,
+            );
+            // Fuera de la distancia de simulación el bloque queda congelado.
+            if !self.is_simulated(cell) {
+                survivors.push(block);
+                continue;
+            }
             let before = (block.body.x, block.body.y, block.body.z);
             tnt::step(&mut block.body, |cell| {
                 self.block_state(cell) != BLOCK_STATE_AIR

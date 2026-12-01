@@ -180,6 +180,8 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     rules: WorldRules,
     /// Estado compartido del servidor multijugador (permisos, órdenes, marcadores...).
     hub: Option<&'a crate::application::hub::ServerHub>,
+    /// Bus de plugins. Sin enchufar, no tiene oyentes.
+    events: &'a dyn crate::ports::game_events::GameEvents,
     /// Lo propio de esta conexión en el servidor multijugador.
     server: crate::application::multiplayer::SessionExtras,
     /// Golpes, efectos, experiencia y objetos de uso (`combat.rs`).
@@ -280,6 +282,7 @@ where
             compression: false,
             rules: WorldRules::default(),
             hub: None,
+            events: &crate::ports::game_events::NO_GAME_EVENTS,
             server: crate::application::multiplayer::SessionExtras::default(),
             combat: CombatState::new(),
             gameplay: None,
@@ -290,6 +293,12 @@ where
     /// Usa estas reglas del mundo (borde, protección del spawn, simulación).
     pub fn with_world_rules(mut self, rules: WorldRules) -> Self {
         self.rules = rules;
+        self
+    }
+
+    /// Enchufa el bus de plugins. Sin oyentes las llamadas no construyen el evento.
+    pub fn with_events(mut self, events: &'a dyn crate::ports::game_events::GameEvents) -> Self {
+        self.events = events;
         self
     }
 
@@ -697,6 +706,7 @@ where
 
 // La sesión se parte por tema. Cada archivo es otro `impl` del mismo módulo,
 // así los campos siguen siendo privados y el protocolo no cambia.
+include!("events.rs");
 include!("join.rs");
 include!("chunks.rs");
 include!("inventory.rs");

@@ -47,6 +47,12 @@ pub struct ServerProperties {
     pub player_movement_check: bool,
     /// Puerto UDP de la puerta Bedrock (RakNet). Solo se abre con la compatibilidad Bedrock.
     pub bedrock_port: u16,
+    /// La marca que ve el cliente incluye `vanilla`. El mundo de Rust corre igual si es false.
+    pub vanilla: bool,
+    /// Busca jars de Paper en `plugins/`. No arranca una JVM.
+    pub paper: bool,
+    /// Busca jars de Fabric en `mods/`. No arranca una JVM.
+    pub fabric: bool,
 }
 
 impl Default for ServerProperties {
@@ -82,6 +88,9 @@ impl Default for ServerProperties {
             view_distance: 10,
             player_movement_check: true,
             bedrock_port: 19132,
+            vanilla: true,
+            paper: false,
+            fabric: false,
         }
     }
 }
@@ -191,7 +200,30 @@ impl ServerProperties {
             view_distance: parse_value(&values, "view-distance", defaults.view_distance)?,
             player_movement_check: parse_bool(&values, "player-movement-check", defaults.player_movement_check)?,
             bedrock_port,
+            vanilla: parse_bool(&values, "vanilla", defaults.vanilla)?,
+            paper: parse_bool(&values, "paper", defaults.paper)?,
+            fabric: parse_bool(&values, "fabric", defaults.fabric)?,
         })
+    }
+
+    /// Marca de `minecraft:brand`. `vanilla` entra solo si esa clave está activa.
+    /// Sin ninguna de las tres, el cliente no ve la palabra vanilla.
+    pub fn server_brand(&self) -> String {
+        let mut parts = Vec::new();
+        if self.vanilla {
+            parts.push("vanilla");
+        }
+        if self.paper {
+            parts.push("paper");
+        }
+        if self.fabric {
+            parts.push("fabric");
+        }
+        if parts.is_empty() {
+            "server-rust".to_owned()
+        } else {
+            parts.join(",")
+        }
     }
 
     /// La traducción Java solo existe para perfiles completos: hoy, servidor 26.3 con
@@ -283,6 +315,9 @@ impl ServerProperties {
             ("query.port", self.query_port.to_string()),
             ("view-distance", self.view_distance.to_string()),
             ("player-movement-check", self.player_movement_check.to_string()),
+            ("vanilla", self.vanilla.to_string()),
+            ("paper", self.paper.to_string()),
+            ("fabric", self.fabric.to_string()),
         ]
     }
 
@@ -298,8 +333,13 @@ impl ServerProperties {
     fn missing_lines(&self, text: &str) -> String {
         let present = parse_properties(text).unwrap_or_default();
         let mut out = String::new();
+        let mut noted_modes = false;
         for (key, value) in self.entries() {
             if !present.contains_key(key) {
+                if matches!(key, "vanilla" | "paper" | "fabric") && !noted_modes {
+                    out.push_str("# vanilla, paper y fabric: true o false. Por defecto solo vanilla.\n");
+                    noted_modes = true;
+                }
                 out.push_str(&format!("{key}={value}\n"));
             }
         }
@@ -404,6 +444,35 @@ mod tests {
         assert_eq!(defaults.spawn_protection, 16);
         assert_eq!(defaults.simulation_distance, 10);
         assert_eq!(ServerProperties::parse(&defaults.to_properties()).unwrap(), defaults);
+    }
+
+    #[test]
+    fn vanilla_paper_y_fabric_son_independientes() {
+        let defaults = ServerProperties::parse("").unwrap();
+        assert!(defaults.vanilla);
+        assert!(!defaults.paper);
+        assert!(!defaults.fabric);
+        assert_eq!(defaults.server_brand(), "vanilla");
+
+        let paper = ServerProperties::parse("vanilla=false\npaper=TRUE\nfabric=false\n").unwrap();
+        assert!(!paper.vanilla);
+        assert!(paper.paper);
+        assert!(!paper.fabric);
+        assert_eq!(paper.server_brand(), "paper");
+
+        let both = ServerProperties::parse("paper=true\nfabric=true\n").unwrap();
+        assert_eq!(both.server_brand(), "vanilla,paper,fabric");
+
+        let none = ServerProperties::parse("vanilla=false\n").unwrap();
+        assert_eq!(none.server_brand(), "server-rust");
+
+        let bad = ServerProperties::parse("paper=si\n");
+        assert!(bad.is_err());
+
+        let missing = ServerProperties::default().missing_lines("server-port=25565\n");
+        assert!(missing.contains("vanilla=true\n"));
+        assert!(missing.contains("paper=false\n"));
+        assert!(missing.contains("fabric=false\n"));
     }
 
     #[test]

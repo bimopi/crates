@@ -20,8 +20,8 @@ where
                 Ok((position.x, position.y, position.z, position.yaw, position.pitch))
             }
             None => {
-                let y = self.spawn_surface()?;
-                Ok((0.5, y, 0.5, 0.0, 0.0))
+                let (x, y, z) = self.player_spawn()?;
+                Ok((x, y, z, 0.0, 0.0))
             }
         }
     }
@@ -31,7 +31,11 @@ where
     fn unburied(&self, x: f64, y: f64, z: f64) -> f64 {
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         if world.blocks_body(x, y, z) {
-            f64::from(world.column_at(x.floor() as i32, z.floor() as i32).sky_top + 1)
+            let column_x = x.floor() as i32;
+            let column_z = z.floor() as i32;
+            crate::domain::spawn::column_spawn(&|position| world.block_state(position), column_x, column_z)
+                .map(|feet| f64::from(feet.y))
+                .unwrap_or_else(|| f64::from(world.column_at(column_x, column_z).sky_top + 1))
         } else {
             y
         }
@@ -117,6 +121,7 @@ where
         }
         self.chat_rx = None;
         if self.joined {
+            self.quit_event();
             self.joined = false;
             self.leave_phase6();
             self.player_store
@@ -163,10 +168,11 @@ where
         }
         let dimension_type_id =
             self.registry_index(DIMENSION_TYPE_REGISTRY, self.dimension.dimension_type())?;
+        self.view_distance = self.wanted_view_distance();
         self.send(&ClientboundPacket::PlayLogin {
             entity_id: self.entity_id,
             dimension_type_id,
-            view_radius: MAX_VIEW_DISTANCE,
+            view_radius: self.view_distance,
             dimension: self.dimension,
         })?;
         self.send(&ClientboundPacket::GameEvent {
@@ -279,6 +285,7 @@ where
         self.sent_pitch = spawn_pitch;
         self.sent_on_ground = true;
         self.next_player_tracking = Some(Instant::now());
+        self.join_event();
         let text = McText::translatable(
             "multiplayer.player.joined",
             vec![McText::literal(self.player_name.clone())],

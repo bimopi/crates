@@ -38,6 +38,7 @@ use mc_network::domain::block_registry::BlockRegistry;
 use mc_network::domain::game_version::GameVersion;
 use mc_network::domain::vanilla_chunk::WORLD_SEED;
 use mc_network::domain::world_rules::{WorldBorder, WorldRules};
+use mc_plugins::PluginBus;
 use mc_network::domain::{Players, RegistryCatalog, ServerStatus, Version};
 use mc_network::ports::PlayerRegistry;
 use mc_bedrock::{BedrockGateway, GatewayConfig, NetherNetGateway};
@@ -446,6 +447,7 @@ fn main() -> std::io::Result<()> {
         border: WorldBorder::with_max_world_size(properties.max_world_size),
         spawn_protection: properties.spawn_protection,
         simulation_distance: properties.simulation_distance,
+        view_distance: properties.view_distance,
         ..WorldRules::default()
     };
     let level_base: &'static LevelInfo = Box::leak(Box::new(LevelInfo {
@@ -482,6 +484,7 @@ fn main() -> std::io::Result<()> {
         broadcast_rcon_to_ops: properties.broadcast_rcon_to_ops,
         spawn_protection: properties.spawn_protection,
         movement_check: properties.player_movement_check,
+        brand: properties.server_brand(),
     })
     .with_access_store(Box::new(JsonAccessStore::new(".")))
     .with_whitelist(properties.white_list)
@@ -581,6 +584,29 @@ fn main() -> std::io::Result<()> {
     // sesiones desde cualquier hilo.
     let hub: &'static ServerHub = Box::leak(Box::new(hub));
     hub.set_hooks(std::sync::Arc::new(GameHooks::new(hub, &gameplay.enchantments)));
+    // Sin jars en plugins/ o mods/ el bus no tiene oyentes y el tic no cruza a Java.
+    let plugins: &'static PluginBus = Box::leak(Box::new(PluginBus::new()));
+    server_log::info(&format!(
+        "modos: vanilla={} paper={} fabric={} (marca \"{}\")",
+        properties.vanilla, properties.paper, properties.fabric, hub.config.brand
+    ));
+    if !properties.vanilla && !properties.paper && !properties.fabric {
+        server_log::info("vanilla, paper y fabric están en false: el mundo sigue y la marca no dice vanilla");
+    }
+    let plugin_report = mc_plugins::scan_dirs(
+        Path::new("plugins"),
+        Path::new("mods"),
+        properties.paper,
+        properties.fabric,
+    );
+    for line in plugin_report.lines() {
+        server_log::info(&line);
+    }
+    if plugin_report.accepted().next().is_some() {
+        server_log::warn(
+            "hay jars compatibles, pero la fachada Java (paper-api y Fabric API sin Mixin) todavía no arranca una JVM: el bus de Rust sí está activo",
+        );
+    }
     // Arranca la sesión Java de cada jugador Bedrock con el puente delante. `mc-server`
     // es quien tiene el mundo, el difusor y los registros; `mc-bedrock` solo traduce.
     let session_data_root = data_root.clone();
@@ -601,7 +627,8 @@ fn main() -> std::io::Result<()> {
         )
         .with_hub(hub)
         .with_dimensions(dimensions)
-        .with_world_rules(rules);
+        .with_world_rules(rules)
+        .with_events(plugins);
         if let Some(drops) = block_drops {
             session = session.with_block_drops(drops);
         }
@@ -633,6 +660,9 @@ fn main() -> std::io::Result<()> {
             // mundo va a 20 tics por segundo de verdad (antes 50 ms + lo que tardara el tic).
             let mut next_tick = Instant::now() + TICK_INTERVAL;
             while !stopping() {
+                for error in plugins.drain() {
+                    server_log::warn(&format!("plugin: {error}"));
+                }
                 let now = Instant::now();
                 if next_tick > now {
                     thread::sleep(next_tick - now);
@@ -841,7 +871,8 @@ fn main() -> std::io::Result<()> {
                         )
                         .with_hub(hub)
                         .with_dimensions(dimensions)
-                        .with_world_rules(rules);
+                        .with_world_rules(rules)
+                        .with_events(plugins);
                         if let Some(drops) = block_drops {
                             session = session.with_block_drops(drops);
                         }

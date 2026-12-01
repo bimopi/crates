@@ -41,4 +41,19 @@ mod simulation_tests {
         world.set_simulation_area(&[(40.0, 0.0)], 1);
         assert!(!world.step_fluids().is_empty(), "con un jugador cerca, fluye");
     }
+
+    #[test]
+    fn la_arena_lejana_no_cae_hasta_que_alguien_se_acerca() {
+        let mut world = WorldState::flat();
+        let sand = crate::domain::falling_states::FALLING_STATES[0];
+        world.set_block_state(BlockCoord::new(0, 70, 0), sand);
+        world.check_falling(7, BlockCoord::new(0, 70, 0));
+        world.set_simulation_area(&[(10_000.0, 0.0)], 2);
+        let y = world.falling()[0].body.y;
+        world.step_falling(5);
+        assert_eq!(world.falling()[0].body.y, y, "lejos se queda quieta");
+        world.set_simulation_area(&[(0.0, 0.0)], 2);
+        world.step_falling(1);
+        assert!(world.falling()[0].body.y < y, "cerca vuelve a caer");
+    }
 }

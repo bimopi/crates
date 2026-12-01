@@ -59,6 +59,8 @@ struct CombatState {
     orb_clock: Instant,
     /// Lo último que se dijo al registro: ¿se le puede atacar?
     vulnerable: Option<bool>,
+    /// Estado del dado de Irrompibilidad. Cero todavía no se ha sembrado.
+    durability_rng: u64,
 }
 
 impl CombatState {
@@ -78,6 +80,7 @@ impl CombatState {
             horizontal_speed_sq: 0.0,
             orb_clock: now,
             vulnerable: None,
+            durability_rng: 0,
         }
     }
 }
@@ -194,6 +197,9 @@ where
         let attacker = Attacker {
             weapon,
             effect_bonus: self.combat.effects.attack_bonus(),
+            enchant_bonus: crate::domain::combat::enchantments::sharpness_bonus(
+                self.inventory.held().enchantment_level("sharpness"),
+            ),
             strength,
             sprinting: self.combat.sprinting,
             on_ground: self.sent_on_ground,
@@ -207,7 +213,10 @@ where
         let push = (outcome.knockback_bonus > 0.0)
             .then(|| (f64::from(outcome.knockback_bonus), combat_rules::facing_push(self.sent_yaw)));
         let landed = if let Some(mob) = mob {
-            let mut hit = MobHit::new(outcome.damage, DamageKind::PlayerAttack);
+            let Some(amount) = self.damage_event(mob.entity_id, Some(self.entity_id), outcome.damage) else {
+                return self.sound_here("minecraft:entity.player.attack.nodamage", SoundSource::Players, 1.0);
+            };
+            let mut hit = MobHit::new(amount, DamageKind::PlayerAttack);
             hit.player = Some(self.entity_id);
             hit.source = Some(feet);
             hit.extra_push = push;
@@ -300,7 +309,11 @@ where
                 .collect()
         };
         for mob in around {
-            let mut hit = MobHit::new(combat_rules::sweep_damage(1.0), DamageKind::PlayerAttack);
+            let Some(amount) = self.damage_event(mob.entity_id, Some(self.entity_id), combat_rules::sweep_damage(1.0))
+            else {
+                continue;
+            };
+            let mut hit = MobHit::new(amount, DamageKind::PlayerAttack);
             hit.player = Some(self.entity_id);
             hit.extra_push = Some((combat_rules::BASE_KNOCKBACK, push));
             let hurt = self
@@ -431,6 +444,9 @@ where
         if amount <= 0.0 && damage.kind != DamageKind::Thrown {
             return Ok(());
         }
+        let Some(amount) = self.damage_event(self.entity_id, damage.attacker, amount) else {
+            return Ok(());
+        };
         let (mut dealt, full) = match self.combat.hurt.judge(amount) {
             HurtVerdict::Full(value) => (value, true),
             HurtVerdict::Partial(value) => (value, false),
@@ -446,6 +462,9 @@ where
             let totals = armor::totals(&pieces);
             self.wear_armor(dealt)?;
             dealt = combat_rules::after_armor(dealt, &totals);
+        }
+        if damage.kind != DamageKind::OutOfWorld {
+            dealt = crate::domain::combat::enchantments::after_protection(dealt, self.protection_points());
         }
         if !damage.kind.bypasses_resistance() {
             dealt = combat_rules::after_resistance(dealt, self.combat.effects.amplifier(Effect::RESISTANCE));
@@ -529,9 +548,35 @@ where
         Ok(())
     }
 
+    /// Puntos de Protección de la armadura puesta (`damage_protection` del data pack).
+    fn protection_points(&self) -> i32 {
+        (0..4)
+            .map(|index| self.inventory.armor(index).enchantment_level("protection"))
+            .sum()
+    }
+
+    /// Tiro en `[0, 1)` para Irrompibilidad.
+    fn durability_roll(&mut self) -> f64 {
+        let mut state = self.combat.durability_rng;
+        if state == 0 {
+            state = 0x9E37_79B9_7F4A_7C15 ^ (self.entity_id as u64).max(1);
+        }
+        state ^= state >> 12;
+        state ^= state << 25;
+        state ^= state >> 27;
+        self.combat.durability_rng = state;
+        let bits = state.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 11;
+        (bits as f64) / ((1u64 << 53) as f64)
+    }
+
     /// Gasta la pila de una casilla de menú y avisa si se rompe.
     fn wear_slot(&mut self, menu_slot: usize, amount: i32, break_event: i8) -> Result<(), SessionError> {
         let stack = self.inventory.slot(menu_slot);
+        let level = stack.enchantment_level("unbreaking");
+        let armor_piece = armor::armor_piece(stack.item_id).is_some();
+        let amount = crate::domain::combat::enchantments::apply_unbreaking(amount, level, armor_piece, || {
+            self.durability_roll()
+        });
         let used = durability::wear(stack, amount);
         if used.stack == stack {
             return Ok(());

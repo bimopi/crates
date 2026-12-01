@@ -27,11 +27,11 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 - Ticks programados con prioridad, avisos a vecinos por rondas, tick aleatorio (hierba, micelio, cultivos con `getGrowthSpeed`, tallos, caña, cactus, bambú, retoños, hojas con distancia, hielo, nieve, tierra de cultivo, lava que prende).
 - Fuego (`FireBlock` y de almas): propagación, consumo, `infiniburn`, lluvia, TNT.
 - Redstone: polvo con conexiones de vanilla, antorcha (con quemado), repetidor, comparador, palanca, botones, placas (también de peso), observador, lámpara, puertas, trampillas, puertas de valla, TNT, pistones normales y pegajosos, y **dispensadores y soltadores** (se arman con la señal y a los 4 tics sueltan un objeto de su inventario).
-- Agua y lava, bloques que caen, TNT con daño por exposición, luz completa de vanilla, hora y clima que avanzan y se guardan.
+- Agua y lava, bloques que caen, TNT con daño por exposición, luz completa de vanilla, hora y clima que avanzan y se guardan. TNT, bloques que caen, objetos y ticks de redstone solo avanzan dentro de `simulation-distance`.
 
 ### Combate y criaturas (fase 3)
 
-- Golpe con barra de ataque, crítico, barrido, golpe de carrera, empuje; armas y armadura de vanilla con dureza; escudo (y el hacha que lo desactiva); invulnerabilidad; desgaste de armas, herramientas, armadura, escudo y arco.
+- Golpe con barra de ataque, crítico, barrido, golpe de carrera, empuje; armas y armadura de vanilla con dureza; escudo (y el hacha que lo desactiva); invulnerabilidad; desgaste de armas, herramientas, armadura, escudo y arco. Filo suma daño, Protección lo reduce e Irrompibilidad anula puntos de desgaste.
 - Efectos (los 40 de 26.3), pociones (las 46), comida con efectos, leche, absorción.
 - Experiencia con orbes, niveles, experiencia de menas, criaturas y cría; muerte con pantalla, orbes y botín.
 - Criaturas: vaca, cerdo, oveja y gallina (cría, crías, huevos) y zombi, esqueleto (flechas), araña, creeper (explota) y enderman, con IA de objetivos y aparición por luz de vanilla. Botín de las tablas `entities/*`.
@@ -71,8 +71,8 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
 - **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 sí entra por NetherNet y se desconecta al terminar el login.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
-- `view-distance` se lee pero no se aplica (el cliente pide hasta 10). `online-mode=true` sigue en offline.
-- **El origen puede caer encima de un árbol**: la aparición usa la columna más alta (hojas incluidas) del chunk (0,0), que con la decoración es la copa de un roble (y = 83 con la semilla fija; el suelo está en y = 71). Por eso la parte del cofre de la prueba ignorada `containers_e2e` (que pone el cofre en el suelo de al lado) ya no pasa; la de la rejilla 2×2 sí (con `gamemode=creative`). Falta buscar el sitio de aparición como `PlayerSpawnFinder`.
+- `view-distance` acota lo que pide el cliente (y nunca pasa de 10, el máximo de este protocolo). `online-mode=true` sigue en offline.
+- **Aparición**: `PlayerSpawnFinder` elige la primera columna del radio con suelo sólido (no hojas) y dos huecos. El orden es fijo, la del origen primero; vanilla baraja los candidatos.
 - **Tics de bloques lentos al entrar un jugador**: mientras se genera y decora la entrada, algunos tics de la simulación de bloques tardan 40–90 ms (la decoración tira la luz guardada y el tic aleatorio la recalcula; además la CPU está generando). En reposo, un tic de bloques con un jugador cuesta ~8 ms (`join_bench`).
 
 ## Rendimiento de la generación
@@ -104,13 +104,12 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 - Guardar los ticks programados con el mundo. Slime y miel en los pistones, `moving_piston`.
 - Raíles, gancho de cable trampa, sensor de luz, diana; comparadores que leen contenedores (ya hay entidades de bloque).
 - Precipitación (nieve que se acumula, agua que se congela) y pisotear la tierra de cultivo.
-- Aplicar la distancia de simulación al TNT, los bloques que caen, los objetos y la redstone (hoy solo fluidos y criaturas).
 
 ### 3. Combate y criaturas
 
 - Pathfinding, daño de caída y ahogo de las criaturas; criaturas del Nether y del End con sus pesos.
 - Ballesta, tridente, pociones arrojadizas y persistentes, `Explode` del TNT.
-- Encantamientos de combate en las fórmulas (Filo, Protección, Irrompibilidad, Saqueo con el arma encantada).
+- Saqueo con el arma encantada.
 - Guardar los efectos activos al salir (la experiencia y el desgaste ya se guardan).
 
 ### 4 y 5. Terreno y dimensiones
@@ -154,6 +153,18 @@ cargo run -p mc-network --example decoration_report   # qué características fa
   5. Después, y solo después: inventario, entidades, chat, vida, contenedores y combate.
 - Probar con clientes reales 26.2 y 26.1. Bedrock 26.62 ya entra; falta que juegue.
 
+## Plugins y mods
+
+Entra un subconjunto, no un jar cualquiera. El bus está en `mc-plugins` y la sesión lo consulta solo si hay oyentes.
+
+- `server.properties`: `vanilla`, `paper` y `fabric` son `true` o `false` por separado. Por defecto `vanilla=true`, `paper=false`, `fabric=false`. Con los tres en false el mundo sigue; la marca no dice vanilla.
+- Paper: con `paper=true`, jars con `plugin.yml` en `plugins/`. Un mod de Fabric en esa carpeta se rechaza. La fachada de paper-api todavía no arranca una JVM.
+- Fabric: con `fabric=true`, jars con `fabric.mod.json` en `mods/`, solo si no traen Mixin. Un plugin de Paper en esa carpeta se rechaza. Un mod con Mixin se rechaza al leer el jar: no hay clases `net.minecraft` que reescribir.
+- Los dos lados, cuando la fachada exista, verán el mismo hecho (entrar, salir, romper, colocar, chat, comando, daño, canal de plugin).
+- Forge sigue fuera.
+
+Canales: el cliente puede mandar `minecraft:register` y `minecraft:unregister`. La carga de un canal registrado llega al bus.
+
 ## Qué no entra en el camino cercano
 
-Mods de Bukkit, Fabric o Forge. Sí entran las traducciones nativas de protocolos Java y Bedrock de la fase 10.
+Forge y NeoForge. Los mods de Fabric con Mixin. NMS y ProtocolLib. Sí entran las traducciones nativas de protocolos Java y Bedrock de la fase 10.

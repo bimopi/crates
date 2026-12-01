@@ -10,6 +10,7 @@ members = [
     "crates/mc-loot",
     "crates/mc-protocol-java",
     "crates/mc-bedrock",
+    "crates/mc-plugins",
     "crates/mc-server",
 ]
 # `work/` es otro workspace (axolotl). Sin excluirlo, Cargo atribuye sus crates a este.

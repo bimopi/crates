@@ -84,6 +84,15 @@ impl WorldState {
             if !self.drops[index].visible {
                 continue;
             }
+            let cell = BlockCoord::new(
+                self.drops[index].x.floor() as i32,
+                self.drops[index].y.floor() as i32,
+                self.drops[index].z.floor() as i32,
+            );
+            // Fuera de la distancia de simulación no envejece ni se mueve.
+            if !self.is_simulated(cell) {
+                continue;
+            }
             if self.drops[index].pickup_delay > 0 {
                 self.drops[index].pickup_delay -= 1;
             }

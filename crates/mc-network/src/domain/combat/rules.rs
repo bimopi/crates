@@ -24,6 +24,8 @@ pub struct Attacker {
     pub weapon: WeaponStats,
     /// Daño extra de efectos (Fuerza suma 3 por nivel, Debilidad resta 4).
     pub effect_bonus: f32,
+    /// Filo (`enchantment/sharpness.json`), sumado al daño base antes de la barra.
+    pub enchant_bonus: f32,
     pub strength: f32,
     pub sprinting: bool,
     pub on_ground: bool,
@@ -48,11 +50,11 @@ pub struct AttackOutcome {
 /// Velocidad de andar del jugador por tic, para el límite del barrido (`getSpeed() * 2.5`).
 const PLAYER_SPEED: f64 = 0.1;
 
-/// `Player.attack` sin encantamientos: escala el daño por la barra, decide crítico,
+/// `Player.attack`: escala el daño por la barra (Filo ya va en `enchant_bonus`), decide crítico,
 /// golpe de carrera y barrido. `None` si no hace daño.
 pub fn player_attack(attacker: &Attacker) -> Option<AttackOutcome> {
     let strength = attacker.strength;
-    let base = (attacker.weapon.attack_damage + attacker.effect_bonus).max(0.0);
+    let base = (attacker.weapon.attack_damage + attacker.effect_bonus + attacker.enchant_bonus).max(0.0);
     let mut damage = base * (0.2 + strength * strength * 0.8);
     if damage <= 0.0 {
         return None;
@@ -202,6 +204,7 @@ mod tests {
         Attacker {
             weapon: weapon_stats(item("diamond_sword")),
             effect_bonus: 0.0,
+            enchant_bonus: 0.0,
             strength,
             sprinting: false,
             on_ground: true,

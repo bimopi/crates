@@ -16,11 +16,10 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
-    /// Radio pedido por el cliente, acotado a 2..=`MAX_VIEW_DISTANCE` (10, como vanilla).
+    /// Radio pedido por el cliente, sin pasar de `view-distance` ni de 10.
     fn wanted_view_distance(&self) -> i32 {
-        self.client_view_distance
-            .unwrap_or(MAX_VIEW_DISTANCE)
-            .clamp(2, MAX_VIEW_DISTANCE)
+        let server = self.rules.view_distance.clamp(2, MAX_VIEW_DISTANCE);
+        self.client_view_distance.unwrap_or(server).clamp(2, server)
     }
 
     /// Aplica el radio del cliente. Si ya está dentro, reajusta los chunks al instante.
@@ -99,11 +98,43 @@ where
         }
     }
 
-    /// Superficie del origen, ya generada. Es la `y` de aparición por defecto.
+    /// Superficie del origen, ya generada. Es la `y` del bloque más alto, no el
+    /// sitio donde cabe un jugador: para eso está `player_spawn`.
     fn spawn_surface(&mut self) -> Result<f64, SessionError> {
         self.prepare_full_chunks(&[(0, 0)])?;
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
         Ok(f64::from(world.column_at(0, 0).sky_top + 1))
+    }
+
+    /// Pies del jugador en el spawn del mundo (`PlayerSpawnFinder`). Prepara los
+    /// chunks del radio y elige la primera columna con suelo sólido y dos huecos.
+    fn player_spawn(&mut self) -> Result<(f64, f64, f64), SessionError> {
+        let origin = self.rules.spawn;
+        let radius = crate::domain::spawn::DEFAULT_RESPAWN_RADIUS;
+        let mut chunks = Vec::new();
+        let min_x = (origin.0 - radius).div_euclid(16);
+        let max_x = (origin.0 + radius).div_euclid(16);
+        let min_z = (origin.1 - radius).div_euclid(16);
+        let max_z = (origin.1 + radius).div_euclid(16);
+        for x in min_x..=max_x {
+            for z in min_z..=max_z {
+                chunks.push((x, z));
+            }
+        }
+        self.prepare_full_chunks(&chunks)?;
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(feet) = crate::domain::spawn::find_spawn(
+            &|position| world.block_state(position),
+            origin,
+            radius,
+        ) {
+            return Ok((f64::from(feet.x) + 0.5, f64::from(feet.y), f64::from(feet.z) + 0.5));
+        }
+        Ok((
+            f64::from(origin.0) + 0.5,
+            f64::from(world.column_at(origin.0, origin.1).sky_top + 1),
+            f64::from(origin.1) + 0.5,
+        ))
     }
 
     /// Recentra la ventana de chunks. Solo manda ya el primer lote (lo que pisa el

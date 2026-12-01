@@ -143,6 +143,15 @@ pub fn run_tick<L: BlockLevel + ?Sized>(level: &mut L) {
     let now = level.game_time();
     let due = level.sim().ticks.take_due(now, MAX_TICKS_PER_STEP);
     for (position, block) in due {
+        // Lejos de todo jugador el tick espera. Se reprograma un segundo después
+        // para no vaciar la cola ni recorrerla entera cada tic.
+        if !level.simulates(position) {
+            level
+                .sim()
+                .ticks
+                .schedule(position, block, now.saturating_add(20), super::scheduled_ticks::priority::NORMAL);
+            continue;
+        }
         // Como vanilla: solo corre si en la casilla sigue el mismo bloque.
         let current = block_state::block(level.state(position)).map(|def| def.index() as u16);
         if current != Some(block) {

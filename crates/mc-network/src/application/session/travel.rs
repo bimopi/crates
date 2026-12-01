@@ -388,8 +388,8 @@ where
         if self.dimension != Dimension::Overworld {
             self.switch_world(Dimension::Overworld);
         }
-        let y = self.spawn_surface()?;
-        Ok(((0.5, y, 0.5), point.is_some()))
+        let (x, y, z) = self.player_spawn()?;
+        Ok(((x, y, z), point.is_some()))
     }
 
     /// Reaparece tras morir: en la cama o el ancla si sigue en pie, si no en el origen
@@ -401,8 +401,8 @@ where
         self.fall_distance = 0.0;
         if self.dimensions.is_none() {
             self.send_health()?;
-            let y = self.spawn_surface()?;
-            return self.teleport(0.5, y, 0.5);
+            let (x, y, z) = self.player_spawn()?;
+            return self.teleport(x, y, z);
         }
         self.entities.set_tracking_epoch(self.entity_id, None);
         let before = self.dimension;

@@ -1,5 +1,6 @@
 //! Durabilidad (`max_damage` / `damage`) y tamaño máximo de pila de cada objeto.
-//! Sin encantamientos aún: Irrompibilidad no reduce el desgaste.
+//! Irrompibilidad no entra aquí: la aplica quien gasta la pila, con
+//! `enchantments::apply_unbreaking`, porque cada punto tira un dado.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;

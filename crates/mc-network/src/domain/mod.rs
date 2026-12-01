@@ -56,6 +56,7 @@ pub mod redstone;
 pub mod redstone_states;
 pub mod registry_catalog;
 pub mod scheduled_ticks;
+pub mod spawn;
 pub mod server_packets;
 pub mod server_status;
 pub mod survival;

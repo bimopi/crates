@@ -43,6 +43,16 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
     let mut detonating = Vec::new();
     for index in 0..guard.primed().len() {
         let mut primed = guard.primed()[index];
+        let cell = BlockCoord::new(
+            primed.body.x.floor() as i32,
+            primed.body.y.floor() as i32,
+            primed.body.z.floor() as i32,
+        );
+        // La mecha no corre lejos de los jugadores.
+        if !guard.is_simulated(cell) {
+            guard.primed_mut()[index] = primed;
+            continue;
+        }
         primed.fuse -= 1;
         if primed.fuse <= 0 {
             detonating.push(primed);

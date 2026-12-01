@@ -1003,6 +1003,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "mc-plugins"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "mc-network",
+]
+
+[[package]]
 name = "mc-progress"
 version = "0.1.0"
 dependencies = [
@@ -1032,6 +1040,7 @@ dependencies = [
  "mc-commands",
  "mc-loot",
  "mc-network",
+ "mc-plugins",
  "mc-progress",
  "mc-protocol-java",
  "mc-registry",

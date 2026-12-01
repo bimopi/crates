@@ -5,6 +5,7 @@
 pub mod armor;
 pub mod damage;
 pub mod durability;
+pub mod enchantments;
 pub mod packets;
 pub mod rules;
 pub mod shield;

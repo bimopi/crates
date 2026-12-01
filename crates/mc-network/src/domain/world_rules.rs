@@ -101,6 +101,8 @@ pub struct WorldRules {
     pub spawn: (i32, i32),
     /// Distancia de simulación en chunks.
     pub simulation_distance: i32,
+    /// Tope de `view-distance`. El cliente no puede pedir más que esto.
+    pub view_distance: i32,
 }
 
 impl Default for WorldRules {
@@ -110,6 +112,7 @@ impl Default for WorldRules {
             spawn_protection: DEFAULT_SPAWN_PROTECTION,
             spawn: (0, 0),
             simulation_distance: DEFAULT_SIMULATION_DISTANCE,
+            view_distance: crate::domain::flat_world::MAX_VIEW_DISTANCE,
         }
     }
 }

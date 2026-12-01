@@ -1,0 +1,9 @@
+[package]
+name = "mc-plugins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+mc-network = { path = "../mc-network" }
+flate2 = "1"

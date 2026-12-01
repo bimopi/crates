@@ -3,6 +3,7 @@
 //! (velocidad y alcance, como `ServerGamePacketListenerImpl`) y el freno del chat.
 
 use std::sync::mpsc::Receiver;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 use mc_commands::domain::coordinates::SourcePose;
@@ -228,6 +229,15 @@ impl ChatThrottle {
     }
 }
 
+/// Nombres de canal en la carga de `minecraft:register` / `unregister` (separados por NUL).
+pub fn plugin_channel_list(data: &[u8]) -> Vec<String> {
+    String::from_utf8_lossy(data)
+        .split('\0')
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
 /// ¿Tiene el texto caracteres que vanilla no deja en el chat (`StringUtil.isAllowedChatCharacter`)?
 pub fn has_illegal_chat_characters(message: &str) -> bool {
     message.chars().any(|c| c == '\u{a7}' || c < ' ' || c == '\u{7f}')
@@ -247,6 +257,8 @@ pub struct SessionExtras {
     /// Latencia suavizada como vanilla: (3·anterior + nueva) / 4.
     pub latency: i32,
     pub brand: Option<String>,
+    /// Canales que el cliente registró (`minecraft:register`).
+    pub channels: HashSet<String>,
     /// Si la sesión debe cerrarse (expulsión) y por qué.
     pub kicked: Option<Text>,
     pub source: SourceInfo,
@@ -264,6 +276,7 @@ impl Default for SessionExtras {
             chat: ChatThrottle::default(),
             latency: 0,
             brand: None,
+            channels: HashSet::new(),
             kicked: None,
             source: SourceInfo {
                 kind: SourceKind::Player,
