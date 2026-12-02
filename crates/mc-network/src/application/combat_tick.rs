@@ -302,7 +302,7 @@ fn bury<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         }),
     );
     let killer = death.killer.and_then(|id| players.get(id));
-    let weapon = killer.as_ref().and_then(|player| (!player.held.is_empty()).then_some(player.held.item_id));
+    let weapon = killer.as_ref().and_then(|player| (!player.held.is_empty()).then_some(player.held));
     let stacks = tables
         .and_then(|tables| {
             tables.drops(&EntityDeath {

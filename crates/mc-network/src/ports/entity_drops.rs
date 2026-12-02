@@ -6,8 +6,8 @@ pub struct EntityDeath<'a> {
     pub entity_type: &'a str,
     /// La mató un jugador o la golpeó hace menos de 5 s (`killed_by_player`).
     pub killed_by_player: bool,
-    /// Objeto de la mano del jugador que la mató, si lo hay.
-    pub weapon: Option<i32>,
+    /// Objeto de la mano del jugador que la mató, con sus encantamientos (Saqueo).
+    pub weapon: Option<ItemStack>,
     /// Ardía al morir: la carne sale cocinada (`furnace_smelt` con `is_on_fire`).
     pub on_fire: bool,
     pub baby: bool,

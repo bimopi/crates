@@ -109,7 +109,6 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 
 - Criaturas del Nether y del End con sus pesos.
 - Ballesta, tridente, pociones arrojadizas y persistentes, `Explode` del TNT.
-- Saqueo con el arma encantada.
 - Guardar los efectos activos al salir (la experiencia y el desgaste ya se guardan).
 
 ### 4 y 5. Terreno y dimensiones

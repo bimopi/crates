@@ -41,10 +41,7 @@ impl EntityDrops for LootBlockDrops {
         }
         let attacker = death.direct_attacker.map(|kind| EntitySnapshot {
             entity_type: format!("minecraft:{kind}"),
-            mainhand: death
-                .weapon
-                .and_then(item_registry::item_name)
-                .map(|name| ToolSnapshot::plain(format!("minecraft:{name}"))),
+            mainhand: death.weapon.and_then(weapon_snapshot),
             ..EntitySnapshot::default()
         });
         let context = LootContext {
@@ -70,6 +67,15 @@ impl EntityDrops for LootBlockDrops {
                 .collect(),
         )
     }
+}
+
+/// Arma del atacante para la tabla: nombre y encantamientos (`minecraft:looting`...).
+fn weapon_snapshot(stack: ItemStack) -> Option<ToolSnapshot> {
+    let name = item_registry::item_name(stack.item_id)?;
+    Some(ToolSnapshot {
+        item: format!("minecraft:{name}"),
+        enchantments: stack.enchantments().0,
+    })
 }
 
 #[cfg(test)]
@@ -116,6 +122,29 @@ mod tests {
         let sheep = EntityDrops::drops(&drops, &death("sheep", false, false)).unwrap();
         assert!(sheep.iter().any(|stack| stack.item_id == wool));
         assert!(EntityDrops::drops(&drops, &death("dragon_of_nowhere", true, false)).is_none());
+    }
+
+    #[test]
+    fn looting_on_the_weapon_adds_rotten_flesh() {
+        let Some(drops) = drops() else { return };
+        let flesh = item_registry::item_id("rotten_flesh").unwrap();
+        let sword = item_registry::item_id("diamond_sword").unwrap();
+        let mut enchantments = mc_network::domain::components::Enchantments::default();
+        enchantments.set("looting", 3);
+        let mut plain = death("zombie", true, false);
+        plain.weapon = Some(ItemStack::one(sword));
+        let mut with_looting = death("zombie", true, false);
+        with_looting.weapon = Some(ItemStack::one(sword).with_enchantments(enchantments));
+        let count = |death: &EntityDeath| {
+            (0..400)
+                .flat_map(|_| EntityDrops::drops(&drops, death).unwrap())
+                .filter(|stack| stack.item_id == flesh)
+                .map(|stack| stack.count)
+                .sum::<i32>()
+        };
+        let bare = count(&plain);
+        let extra = count(&with_looting);
+        assert!(extra > bare + bare / 2, "sin saqueo {bare}, con saqueo III {extra}");
     }
 
     #[test]

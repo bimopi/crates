@@ -87,8 +87,8 @@ ahora los componentes `minecraft:damage` (3) y `minecraft:potion_contents` (53).
 - **Pasivas**: vida, daño, pánico, cría con su comida (`#<tipo>_food`), crías que
   tardan 20 minutos en crecer (o un 10 % menos por comida), gallinas que ponen huevos.
 - **Botín de criaturas**: las tablas `minecraft:entities/*` de vanilla; carne cocinada
-  si ardía, lo raro solo con `killed_by_player`, Saqueo ya entendido por el motor
-  (falta que las armas lleven encantamientos), lana blanca de la oveja.
+  si ardía, lo raro solo con `killed_by_player`, Saqueo del arma que lleva el
+  jugador en la mano, lana blanca de la oveja.
 - **Proyectiles**: arco cargado (`getPowerForTime`, flecha crítica a plena carga,
   daño `ceil(velocidad · 2)`), flechas que se clavan y se recogen, bola de nieve
   (empuja sin daño), huevo (1/8 pollito, 1/32 de esos cuatro), perla de ender
@@ -117,8 +117,6 @@ ahora los componentes `minecraft:damage` (3) y `minecraft:potion_contents` (53).
 
 - Guardar la experiencia, los efectos y el desgaste en `players.txt` (hoy se pierden
   al salir; el formato es de la ronda de guardado).
-- Encantamientos en las armas (Saqueo, Filo, Protección): el motor de botín y las
-  fórmulas ya los admiten.
 - Ballesta, tridente, pociones arrojadizas y persistentes, y el `Explode` del TNT.
 - `damage_source_properties` en `mc-loot` (discos de música del creeper, ranas).
 - Colores de oveja y esquilar.
