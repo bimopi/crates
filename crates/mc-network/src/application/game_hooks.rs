@@ -37,10 +37,13 @@ impl GameHooks {
 
     fn effect(name: &str) -> Result<Effect, CommandError> {
         Effect::from_name(name.strip_prefix("minecraft:").unwrap_or(name)).ok_or_else(|| {
-            CommandError::translated("argument.resource.not_found", vec![
-                Text::literal(name.to_owned()),
-                Text::literal("minecraft:mob_effect"),
-            ])
+            CommandError::translated(
+                "argument.resource.not_found",
+                vec![
+                    Text::literal(name.to_owned()),
+                    Text::literal("minecraft:mob_effect"),
+                ],
+            )
         })
     }
 
@@ -57,7 +60,12 @@ fn effect_text(effect: Effect) -> Text {
     Text::key(format!("effect.minecraft.{name}"))
 }
 
-fn single_or_multiple(targets: &[HookTarget], single: &str, multiple: &str, first: Vec<Text>) -> Text {
+fn single_or_multiple(
+    targets: &[HookTarget],
+    single: &str,
+    multiple: &str,
+    first: Vec<Text>,
+) -> Text {
     let mut args = first;
     if let [only] = targets {
         args.push(Text::literal(only.name.clone()));
@@ -91,7 +99,10 @@ impl CommandHooks for GameHooks {
             particles: !hide_particles,
         });
         if given == 0 {
-            return Err(CommandError::translated("commands.effect.give.failed", Vec::new()));
+            return Err(CommandError::translated(
+                "commands.effect.give.failed",
+                Vec::new(),
+            ));
         }
         Ok(single_or_multiple(
             targets,
@@ -101,9 +112,15 @@ impl CommandHooks for GameHooks {
         ))
     }
 
-    fn effect_clear(&self, targets: &[HookTarget], effect: Option<&str>) -> Result<Text, CommandError> {
+    fn effect_clear(
+        &self,
+        targets: &[HookTarget],
+        effect: Option<&str>,
+    ) -> Result<Text, CommandError> {
         let effect = effect.map(Self::effect).transpose()?;
-        let cleared = self.order_all(targets, || PlayerOrder::EffectClear { effect: effect.map(|effect| effect.0) });
+        let cleared = self.order_all(targets, || PlayerOrder::EffectClear {
+            effect: effect.map(|effect| effect.0),
+        });
         if cleared == 0 {
             let key = if effect.is_some() {
                 "commands.effect.clear.specific.failed"
@@ -128,8 +145,18 @@ impl CommandHooks for GameHooks {
         })
     }
 
-    fn experience(&self, targets: &[HookTarget], amount: i32, levels: bool, set: bool) -> Result<Text, CommandError> {
-        self.order_all(targets, || PlayerOrder::Experience { amount, levels, set });
+    fn experience(
+        &self,
+        targets: &[HookTarget],
+        amount: i32,
+        levels: bool,
+        set: bool,
+    ) -> Result<Text, CommandError> {
+        self.order_all(targets, || PlayerOrder::Experience {
+            amount,
+            levels,
+            set,
+        });
         let kind = if levels { "levels" } else { "points" };
         let action = if set { "set" } else { "add" };
         Ok(single_or_multiple(
@@ -140,39 +167,65 @@ impl CommandHooks for GameHooks {
         ))
     }
 
-    fn experience_query(&self, target: &HookTarget, levels: bool) -> Result<(Text, i32), CommandError> {
-        let info = self
-            .hub
-            .player(target.entity_id)
-            .ok_or_else(|| CommandError::translated("argument.entity.notfound.player", Vec::new()))?;
+    fn experience_query(
+        &self,
+        target: &HookTarget,
+        levels: bool,
+    ) -> Result<(Text, i32), CommandError> {
+        let info = self.hub.player(target.entity_id).ok_or_else(|| {
+            CommandError::translated("argument.entity.notfound.player", Vec::new())
+        })?;
         let (key, value) = if levels {
             ("commands.experience.query.levels", info.xp_level)
         } else {
             ("commands.experience.query.points", info.xp_points)
         };
         Ok((
-            Text::translatable(key, vec![Text::literal(target.name.clone()), Text::literal(value.to_string())]),
+            Text::translatable(
+                key,
+                vec![
+                    Text::literal(target.name.clone()),
+                    Text::literal(value.to_string()),
+                ],
+            ),
             value,
         ))
     }
 
-    fn enchant(&self, targets: &[HookTarget], enchantment: &str, level: i32) -> Result<Text, CommandError> {
+    fn enchant(
+        &self,
+        targets: &[HookTarget],
+        enchantment: &str,
+        level: i32,
+    ) -> Result<Text, CommandError> {
         let Some(def) = self.enchantments.get(enchantment) else {
-            return Err(CommandError::translated("argument.resource.not_found", vec![
-                Text::literal(enchantment.to_owned()),
-                Text::literal("minecraft:enchantment"),
-            ]));
+            return Err(CommandError::translated(
+                "argument.resource.not_found",
+                vec![
+                    Text::literal(enchantment.to_owned()),
+                    Text::literal("minecraft:enchantment"),
+                ],
+            ));
         };
         if level > def.max_level {
             return Err(CommandError::translated(
                 "commands.enchant.failed.level",
-                vec![Text::literal(level.to_string()), Text::literal(def.max_level.to_string())],
+                vec![
+                    Text::literal(level.to_string()),
+                    Text::literal(def.max_level.to_string()),
+                ],
             ));
         }
         let name = def.name.clone();
-        let sent = self.order_all(targets, || PlayerOrder::Enchant { enchantment: name.clone(), level });
+        let sent = self.order_all(targets, || PlayerOrder::Enchant {
+            enchantment: name.clone(),
+            level,
+        });
         if sent == 0 {
-            return Err(CommandError::translated("commands.enchant.failed", Vec::new()));
+            return Err(CommandError::translated(
+                "commands.enchant.failed",
+                Vec::new(),
+            ));
         }
         let bare = name.strip_prefix("minecraft:").unwrap_or(&name);
         Ok(single_or_multiple(
@@ -207,7 +260,10 @@ mod tests {
     }
 
     fn ana() -> Vec<HookTarget> {
-        vec![HookTarget { entity_id: 7, name: "Ana".to_owned() }]
+        vec![HookTarget {
+            entity_id: 7,
+            name: "Ana".to_owned(),
+        }]
     }
 
     #[test]
@@ -215,14 +271,30 @@ mod tests {
         let (hub, inbox) = hub_with_player();
         let enchantments: &'static EnchantmentRegistry = Box::leak(Box::default());
         let hooks = GameHooks::new(hub, enchantments);
-        hooks.effect_give(&ana(), "minecraft:speed", None, 1, false).expect("efecto");
+        hooks
+            .effect_give(&ana(), "minecraft:speed", None, 1, false)
+            .expect("efecto");
         assert!(matches!(
             inbox.try_recv(),
-            Ok(PlayerOrder::EffectGive { effect: 0, ticks: 600, amplifier: 1, particles: true })
+            Ok(PlayerOrder::EffectGive {
+                effect: 0,
+                ticks: 600,
+                amplifier: 1,
+                particles: true
+            })
         ));
-        assert!(hooks.effect_give(&ana(), "minecraft:nada", None, 0, false).is_err());
+        assert!(hooks
+            .effect_give(&ana(), "minecraft:nada", None, 0, false)
+            .is_err());
         hooks.experience(&ana(), 4, true, false).expect("xp");
-        assert!(matches!(inbox.try_recv(), Ok(PlayerOrder::Experience { amount: 4, levels: true, set: false })));
+        assert!(matches!(
+            inbox.try_recv(),
+            Ok(PlayerOrder::Experience {
+                amount: 4,
+                levels: true,
+                set: false
+            })
+        ));
         let (_, levels) = hooks.experience_query(&ana()[0], true).expect("consulta");
         assert_eq!(levels, 3);
         let (_, points) = hooks.experience_query(&ana()[0], false).expect("consulta");

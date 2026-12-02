@@ -63,7 +63,10 @@ impl WeaponStats {
 /// Estadísticas del objeto de la mano. Lo que no es arma pega como la mano.
 pub fn weapon_stats(item_id: i32) -> WeaponStats {
     static TABLE: OnceLock<HashMap<i32, WeaponStats>> = OnceLock::new();
-    table(&TABLE, build).get(&item_id).copied().unwrap_or(WeaponStats::HAND)
+    table(&TABLE, build)
+        .get(&item_id)
+        .copied()
+        .unwrap_or(WeaponStats::HAND)
 }
 
 fn build() -> Vec<(&'static str, WeaponStats)> {
@@ -71,14 +74,15 @@ fn build() -> Vec<(&'static str, WeaponStats)> {
     // La velocidad del hacha y la azada cambia con el material: van aparte.
     let mut out = Vec::new();
     for (prefix, material) in TOOL_MATERIALS {
-        let tool = |class, baseline: f32, speed: f32, per_attack, per_block, disables| WeaponStats {
-            class,
-            attack_damage: BASE_ATTACK_DAMAGE + baseline + material.damage_bonus,
-            attack_speed: BASE_ATTACK_SPEED + speed,
-            wear_per_attack: per_attack,
-            wear_per_block: per_block,
-            disables_shield_seconds: disables,
-        };
+        let tool =
+            |class, baseline: f32, speed: f32, per_attack, per_block, disables| WeaponStats {
+                class,
+                attack_damage: BASE_ATTACK_DAMAGE + baseline + material.damage_bonus,
+                attack_speed: BASE_ATTACK_SPEED + speed,
+                wear_per_attack: per_attack,
+                wear_per_block: per_block,
+                disables_shield_seconds: disables,
+            };
         let (axe_damage, axe_speed) = match prefix {
             "wooden" => (6.0, -3.2),
             "stone" | "copper" => (7.0, -3.2),
@@ -94,11 +98,26 @@ fn build() -> Vec<(&'static str, WeaponStats)> {
             _ => (-4.0, 0.0),
         };
         let names: [(&'static str, WeaponStats); 5] = [
-            (leak(format!("{prefix}_sword")), tool(WeaponClass::Sword, 3.0, -2.4, 1, 2, 0.0)),
-            (leak(format!("{prefix}_shovel")), tool(WeaponClass::Shovel, 1.5, -3.0, 2, 1, 0.0)),
-            (leak(format!("{prefix}_pickaxe")), tool(WeaponClass::Pickaxe, 1.0, -2.8, 2, 1, 0.0)),
-            (leak(format!("{prefix}_axe")), tool(WeaponClass::Axe, axe_damage, axe_speed, 2, 1, 5.0)),
-            (leak(format!("{prefix}_hoe")), tool(WeaponClass::Hoe, hoe_damage, hoe_speed, 2, 1, 0.0)),
+            (
+                leak(format!("{prefix}_sword")),
+                tool(WeaponClass::Sword, 3.0, -2.4, 1, 2, 0.0),
+            ),
+            (
+                leak(format!("{prefix}_shovel")),
+                tool(WeaponClass::Shovel, 1.5, -3.0, 2, 1, 0.0),
+            ),
+            (
+                leak(format!("{prefix}_pickaxe")),
+                tool(WeaponClass::Pickaxe, 1.0, -2.8, 2, 1, 0.0),
+            ),
+            (
+                leak(format!("{prefix}_axe")),
+                tool(WeaponClass::Axe, axe_damage, axe_speed, 2, 1, 5.0),
+            ),
+            (
+                leak(format!("{prefix}_hoe")),
+                tool(WeaponClass::Hoe, hoe_damage, hoe_speed, 2, 1, 0.0),
+            ),
         ];
         out.extend(names);
     }

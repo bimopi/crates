@@ -93,7 +93,11 @@ impl RegionFile {
         let sectors = (file.metadata()?.len() as usize).div_ceil(SECTOR_BYTES) as u32;
         let mut offsets = [0u32; ENTRIES];
         for (index, entry) in offsets.iter_mut().enumerate() {
-            let raw = u32::from_be_bytes(header[index * 4..index * 4 + 4].try_into().unwrap_or([0; 4]));
+            let raw = u32::from_be_bytes(
+                header[index * 4..index * 4 + 4]
+                    .try_into()
+                    .unwrap_or([0; 4]),
+            );
             let (start, count) = (raw >> 8, raw & 0xFF);
             // Una entrada que apunta a la cabecera o fuera del archivo es basura.
             if raw != 0 && start >= HEADER_SECTORS && count > 0 && start + count <= sectors {
@@ -105,7 +109,11 @@ impl RegionFile {
                 );
             }
         }
-        Ok(Self { file, offsets, sectors })
+        Ok(Self {
+            file,
+            offsets,
+            sectors,
+        })
     }
 
     /// El registro descomprimido del chunk, o `None` si no está o no se puede leer.
@@ -130,7 +138,8 @@ impl RegionFile {
             return Ok(None);
         }
         let (start, count) = ((raw >> 8) as u64, (raw & 0xFF) as usize);
-        self.file.seek(SeekFrom::Start(start * SECTOR_BYTES as u64))?;
+        self.file
+            .seek(SeekFrom::Start(start * SECTOR_BYTES as u64))?;
         let mut prefix = [0u8; 5];
         if self.file.read_exact(&mut prefix).is_err() {
             eprintln!("[regiones] chunk {index}: registro truncado, se ignora");
@@ -153,7 +162,9 @@ impl RegionFile {
     fn write(&mut self, index: usize, compressed: &[u8]) -> io::Result<()> {
         let needed = (compressed.len() + 5).div_ceil(SECTOR_BYTES);
         if needed > MAX_RECORD_SECTORS {
-            return Err(invalid(format!("chunk demasiado grande: {needed} sectores")));
+            return Err(invalid(format!(
+                "chunk demasiado grande: {needed} sectores"
+            )));
         }
         let start = self.free_run(index, needed as u32);
         let mut record = Vec::with_capacity(needed * SECTOR_BYTES);
@@ -161,7 +172,8 @@ impl RegionFile {
         record.push(COMPRESSION_ZLIB);
         record.extend_from_slice(compressed);
         record.resize(needed * SECTOR_BYTES, 0);
-        self.file.seek(SeekFrom::Start(u64::from(start) * SECTOR_BYTES as u64))?;
+        self.file
+            .seek(SeekFrom::Start(u64::from(start) * SECTOR_BYTES as u64))?;
         self.file.write_all(&record)?;
         self.file.sync_data()?;
         self.sectors = self.sectors.max(start + needed as u32);
@@ -172,7 +184,8 @@ impl RegionFile {
             .map_or(0, |elapsed| elapsed.as_secs() as u32);
         self.file.seek(SeekFrom::Start(index as u64 * 4))?;
         self.file.write_all(&entry.to_be_bytes())?;
-        self.file.seek(SeekFrom::Start((SECTOR_BYTES + index * 4) as u64))?;
+        self.file
+            .seek(SeekFrom::Start((SECTOR_BYTES + index * 4) as u64))?;
         self.file.write_all(&stamp.to_be_bytes())?;
         self.file.sync_data()?;
         self.offsets[index] = entry;
@@ -251,7 +264,9 @@ impl RegionStore {
             }
             regions.insert(region, RegionFile::open(&self.region_path(region))?);
         }
-        let file = regions.get_mut(&region).expect("la región se acaba de abrir");
+        let file = regions
+            .get_mut(&region)
+            .expect("la región se acaba de abrir");
         action(file)
     }
 
@@ -261,7 +276,10 @@ impl RegionStore {
         for entry in fs::read_dir(dir)? {
             let name = entry?.file_name();
             let name = name.to_string_lossy();
-            let Some(inner) = name.strip_prefix("r.").and_then(|rest| rest.strip_suffix(".rgn")) else {
+            let Some(inner) = name
+                .strip_prefix("r.")
+                .and_then(|rest| rest.strip_suffix(".rgn"))
+            else {
                 continue;
             };
             if let Some((x, z)) = inner.split_once('.') {
@@ -277,7 +295,10 @@ impl RegionStore {
 
 impl std::fmt::Debug for RegionStore {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter.debug_struct("RegionStore").field("dir", &self.dir).finish()
+        formatter
+            .debug_struct("RegionStore")
+            .field("dir", &self.dir)
+            .finish()
     }
 }
 
@@ -339,7 +360,9 @@ impl ChunkStore for RegionStore {
                         Ok(edits) if !edits.is_empty() => out.push((chunk, edits)),
                         Ok(_) => {}
                         Err(error) => {
-                            eprintln!("[regiones] ediciones de {chunk:?} ilegibles ({error}), se ignoran")
+                            eprintln!(
+                                "[regiones] ediciones de {chunk:?} ilegibles ({error}), se ignoran"
+                            )
                         }
                     }
                 }
@@ -450,7 +473,9 @@ impl<R: Read> Cursor<'_, R> {
 fn read_head<R: Read>(cursor: &mut Cursor<'_, R>) -> io::Result<(u8, Vec<(usize, i32)>)> {
     let version = cursor.u8()?;
     if version != RECORD_VERSION {
-        return Err(invalid(format!("versión de registro desconocida: {version}")));
+        return Err(invalid(format!(
+            "versión de registro desconocida: {version}"
+        )));
     }
     let flags = cursor.u8()?;
     let count = cursor.u32()? as usize;
@@ -474,10 +499,15 @@ fn decode_edits<R: Read>(reader: &mut R) -> io::Result<Vec<(usize, i32)>> {
 /// Un registro completo.
 pub fn decode(raw: &[u8]) -> io::Result<StoredChunk> {
     let mut reader = raw;
-    let mut cursor = Cursor { reader: &mut reader };
+    let mut cursor = Cursor {
+        reader: &mut reader,
+    };
     let (flags, edits) = read_head(&mut cursor)?;
     if flags & FLAG_TERRAIN == 0 {
-        return Ok(StoredChunk { terrain: None, edits });
+        return Ok(StoredChunk {
+            terrain: None,
+            edits,
+        });
     }
     let mut biomes: [String; 16] = std::array::from_fn(|_| String::new());
     for biome in &mut biomes {
@@ -509,7 +539,9 @@ pub fn decode(raw: &[u8]) -> io::Result<StoredChunk> {
             let word = cursor.u64()?;
             for slot in 0..per_word.min(left) {
                 let index = ((word >> (slot as u32 * bits)) & mask) as usize;
-                let state = *palette.get(index).ok_or_else(|| invalid("índice fuera de la paleta"))?;
+                let state = *palette
+                    .get(index)
+                    .ok_or_else(|| invalid("índice fuera de la paleta"))?;
                 block_states.push(state);
             }
             left -= per_word.min(left);
@@ -558,8 +590,14 @@ mod tests {
     fn un_registro_va_y_vuelve_igual() {
         let chunk = sample(7, true);
         assert_eq!(decode(&encode(&chunk)).expect("decodifica"), chunk);
-        let edits_only = StoredChunk { terrain: None, edits: vec![(1, 2)] };
-        assert_eq!(decode(&encode(&edits_only)).expect("decodifica"), edits_only);
+        let edits_only = StoredChunk {
+            terrain: None,
+            edits: vec![(1, 2)],
+        };
+        assert_eq!(
+            decode(&encode(&edits_only)).expect("decodifica"),
+            edits_only
+        );
     }
 
     #[test]
@@ -593,7 +631,10 @@ mod tests {
         let store = RegionStore::open(&dir).expect("abre");
         let full = sample(9, true);
         store.save((2, 2), &full).expect("guarda");
-        let edits = StoredChunk { terrain: None, edits: vec![(42, 7)] };
+        let edits = StoredChunk {
+            terrain: None,
+            edits: vec![(42, 7)],
+        };
         store.save((2, 2), &edits).expect("guarda ediciones");
         let loaded = store.load((2, 2)).expect("lee").expect("existe");
         assert_eq!(loaded.terrain, full.terrain);
@@ -612,14 +653,18 @@ mod tests {
 
         // Datos basura en medio del primer registro: zlib falla y se ignora.
         let mut bytes = fs::read(&path).expect("lee");
-        let first = (u32::from_be_bytes(bytes[0..4].try_into().unwrap()) >> 8) as usize * SECTOR_BYTES;
+        let first =
+            (u32::from_be_bytes(bytes[0..4].try_into().unwrap()) >> 8) as usize * SECTOR_BYTES;
         for byte in &mut bytes[first + 10..first + 200] {
             *byte = 0xAB;
         }
         fs::write(&path, &bytes).expect("escribe");
         let store = RegionStore::open(&dir).expect("reabre");
         assert_eq!(store.load((0, 0)).expect("no falla"), None);
-        assert!(store.load((1, 0)).expect("no falla").is_some(), "el otro chunk sigue bien");
+        assert!(
+            store.load((1, 0)).expect("no falla").is_some(),
+            "el otro chunk sigue bien"
+        );
         drop(store);
 
         // Archivo cortado: las entradas que salen del archivo se ignoran.
@@ -628,7 +673,9 @@ mod tests {
         assert_eq!(store.load((0, 0)).expect("no falla"), None);
         assert_eq!(store.load((1, 0)).expect("no falla"), None);
         // Y se puede seguir guardando en él.
-        store.save((1, 0), &sample(8, true)).expect("guarda tras el corte");
+        store
+            .save((1, 0), &sample(8, true))
+            .expect("guarda tras el corte");
         assert_eq!(store.load((1, 0)).expect("lee"), Some(sample(8, true)));
         drop(store);
 
@@ -644,13 +691,23 @@ mod tests {
         let dir = temp_dir("sin-pisar");
         let store = RegionStore::open(&dir).expect("abre");
         store.save((0, 0), &sample(3, false)).expect("guarda");
-        let first = store.with_region((0, 0), |file| Ok(file.offsets[0])).expect("cabecera");
+        let first = store
+            .with_region((0, 0), |file| Ok(file.offsets[0]))
+            .expect("cabecera");
         store.save((0, 0), &sample(5, false)).expect("reescribe");
-        let second = store.with_region((0, 0), |file| Ok(file.offsets[0])).expect("cabecera");
-        assert_ne!(first >> 8, second >> 8, "el registro nuevo va a otros sectores");
+        let second = store
+            .with_region((0, 0), |file| Ok(file.offsets[0]))
+            .expect("cabecera");
+        assert_ne!(
+            first >> 8,
+            second >> 8,
+            "el registro nuevo va a otros sectores"
+        );
         // La tercera escritura reutiliza el hueco que dejó la primera.
         store.save((0, 0), &sample(7, false)).expect("reescribe");
-        let third = store.with_region((0, 0), |file| Ok(file.offsets[0])).expect("cabecera");
+        let third = store
+            .with_region((0, 0), |file| Ok(file.offsets[0]))
+            .expect("cabecera");
         assert_eq!(third >> 8, first >> 8);
         let _ = fs::remove_dir_all(&dir);
     }

@@ -19,7 +19,9 @@ impl DimensionGen {
     /// Crea el generador que corresponde a la dimensión.
     pub fn new(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Self, String> {
         Ok(match dimension {
-            Dimension::Overworld => Self::Overworld(Box::new(VanillaChunkGen::new(data_root, seed)?)),
+            Dimension::Overworld => {
+                Self::Overworld(Box::new(VanillaChunkGen::new(data_root, seed)?))
+            }
             other => Self::Noise(Box::new(NoiseDimensionGen::new(data_root, seed, other)?)),
         })
     }

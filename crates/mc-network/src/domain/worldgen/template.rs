@@ -57,7 +57,11 @@ struct NbtReader<'a> {
 
 impl NbtReader<'_> {
     fn take(&mut self, count: usize) -> Result<&[u8], String> {
-        let end = self.at.checked_add(count).filter(|end| *end <= self.data.len()).ok_or("NBT truncado")?;
+        let end = self
+            .at
+            .checked_add(count)
+            .filter(|end| *end <= self.data.len())
+            .ok_or("NBT truncado")?;
         let out = &self.data[self.at..end];
         self.at = end;
         Ok(out)
@@ -74,12 +78,16 @@ impl NbtReader<'_> {
 
     fn i32(&mut self) -> Result<i32, String> {
         let bytes = self.take(4)?;
-        Ok(i32::from_be_bytes(bytes.try_into().map_err(|_| "NBT truncado")?))
+        Ok(i32::from_be_bytes(
+            bytes.try_into().map_err(|_| "NBT truncado")?,
+        ))
     }
 
     fn i64(&mut self) -> Result<i64, String> {
         let bytes = self.take(8)?;
-        Ok(i64::from_be_bytes(bytes.try_into().map_err(|_| "NBT truncado")?))
+        Ok(i64::from_be_bytes(
+            bytes.try_into().map_err(|_| "NBT truncado")?,
+        ))
     }
 
     fn string(&mut self) -> Result<String, String> {
@@ -106,7 +114,12 @@ impl NbtReader<'_> {
             6 => Nbt::Float(f64::from_bits(self.i64()? as u64)),
             7 => {
                 let length = self.length()?;
-                Nbt::Bytes(self.take(length)?.iter().map(|byte| i64::from(*byte as i8)).collect())
+                Nbt::Bytes(
+                    self.take(length)?
+                        .iter()
+                        .map(|byte| i64::from(*byte as i8))
+                        .collect(),
+                )
             }
             8 => Nbt::String(self.string()?),
             9 => {
@@ -171,7 +184,8 @@ impl Template {
     pub fn load(data_root: &Path, id: &str, registry: &BlockRegistry) -> Result<Self, String> {
         let path_part = id.split_once(':').map_or(id, |(_, path)| path);
         let path = data_root.join("structure").join(format!("{path_part}.nbt"));
-        let compressed = std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let compressed =
+            std::fs::read(&path).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut raw = Vec::new();
         flate2::read::GzDecoder::new(compressed.as_slice())
             .read_to_end(&mut raw)
@@ -193,22 +207,24 @@ impl Template {
                     .iter()
                     .map(|entry| {
                         // 26.3 escribe `id`/`properties`; las plantillas antiguas, `Name`/`Properties`.
-                        let Some(Nbt::String(name)) = entry.get("id").or_else(|| entry.get("Name")) else {
+                        let Some(Nbt::String(name)) = entry.get("id").or_else(|| entry.get("Name"))
+                        else {
                             return None;
                         };
                         if name == "minecraft:structure_void" {
                             return None;
                         }
-                        let props: Vec<(String, String)> = match entry.get("properties").or_else(|| entry.get("Properties")) {
-                            Some(Nbt::Compound(map)) => map
-                                .iter()
-                                .filter_map(|(key, value)| match value {
-                                    Nbt::String(text) => Some((key.clone(), text.clone())),
-                                    _ => None,
-                                })
-                                .collect(),
-                            _ => Vec::new(),
-                        };
+                        let props: Vec<(String, String)> =
+                            match entry.get("properties").or_else(|| entry.get("Properties")) {
+                                Some(Nbt::Compound(map)) => map
+                                    .iter()
+                                    .filter_map(|(key, value)| match value {
+                                        Nbt::String(text) => Some((key.clone(), text.clone())),
+                                        _ => None,
+                                    })
+                                    .collect(),
+                                _ => Vec::new(),
+                            };
                         registry.state_with(name, &props)
                     })
                     .collect()
@@ -216,11 +232,15 @@ impl Template {
             .unwrap_or_default();
         let mut blocks = Vec::new();
         for block in root.get("blocks").map(Nbt::as_list).unwrap_or(&[]) {
-            let pos: Vec<i64> = block.get("pos").map(|pos| pos.as_list().iter().filter_map(Nbt::as_int).collect()).unwrap_or_default();
+            let pos: Vec<i64> = block
+                .get("pos")
+                .map(|pos| pos.as_list().iter().filter_map(Nbt::as_int).collect())
+                .unwrap_or_default();
             let Some(state_index) = block.get("state").and_then(Nbt::as_int) else {
                 continue;
             };
-            let (Some(Some(state)), &[x, y, z]) = (palette.get(state_index as usize), &pos[..]) else {
+            let (Some(Some(state)), &[x, y, z]) = (palette.get(state_index as usize), &pos[..])
+            else {
                 continue;
             };
             blocks.push(((x as i32, y as i32, z as i32), *state));
@@ -239,7 +259,12 @@ pub enum Rotation {
 }
 
 impl Rotation {
-    pub const ALL: [Rotation; 4] = [Rotation::None, Rotation::Clockwise90, Rotation::Clockwise180, Rotation::CounterClockwise90];
+    pub const ALL: [Rotation; 4] = [
+        Rotation::None,
+        Rotation::Clockwise90,
+        Rotation::Clockwise180,
+        Rotation::CounterClockwise90,
+    ];
 
     pub fn parse(name: &str) -> Option<Self> {
         Some(match name {
@@ -270,14 +295,19 @@ pub struct TemplateEntry {
 }
 
 /// `TemplateFeature.place`.
-pub fn place_template(ctx: &mut Ctx<'_, '_>, entries: &[(TemplateEntry, i32)], origin: Pos) -> bool {
+pub fn place_template(
+    ctx: &mut Ctx<'_, '_>,
+    entries: &[(TemplateEntry, i32)],
+    origin: Pos,
+) -> bool {
     let Some(entry) = super::model::pick_weighted(entries, ctx.random) else {
         return false;
     };
     if entry.rotations.is_empty() {
         return false;
     }
-    let rotation = entry.rotations[ctx.random.next_int_bounded(entry.rotations.len() as i32) as usize];
+    let rotation =
+        entry.rotations[ctx.random.next_int_bounded(entry.rotations.len() as i32) as usize];
     let size = entry.template.size;
     // `getRotatedOffset`: el giro del oeste por la mitad del ancho y del norte por la
     // mitad del fondo, para que la plantilla quede centrada en el origen.
@@ -290,7 +320,12 @@ pub fn place_template(ctx: &mut Ctx<'_, '_>, entries: &[(TemplateEntry, i32)], o
     );
     for (pos, state) in &entry.template.blocks {
         let rotated = rotation.apply(*pos);
-        ctx.set(start.0 + rotated.0, start.1 + rotated.1, start.2 + rotated.2, *state);
+        ctx.set(
+            start.0 + rotated.0,
+            start.1 + rotated.1,
+            start.2 + rotated.2,
+            *state,
+        );
     }
     true
 }
@@ -303,7 +338,8 @@ mod tests {
     fn lee_un_nbt_pequeño() {
         // Compuesto raíz "" con un entero "a" = 7 y una lista "l" de dos enteros.
         let data = [
-            10, 0, 0, 3, 0, 1, b'a', 0, 0, 0, 7, 9, 0, 1, b'l', 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0, 2, 0,
+            10, 0, 0, 3, 0, 1, b'a', 0, 0, 0, 7, 9, 0, 1, b'l', 3, 0, 0, 0, 2, 0, 0, 0, 1, 0, 0, 0,
+            2, 0,
         ];
         let root = parse_nbt(&data).expect("nbt");
         assert_eq!(root.get("a").and_then(Nbt::as_int), Some(7));
@@ -327,6 +363,11 @@ mod tests {
         };
         let well = Template::load(&root, "minecraft:desert_well/well", &registry).expect("pozo");
         assert!(well.size.1 > 0);
-        assert!(well.blocks.iter().any(|(_, state)| registry.is(*state, "minecraft:water")), "el pozo lleva agua");
+        assert!(
+            well.blocks
+                .iter()
+                .any(|(_, state)| registry.is(*state, "minecraft:water")),
+            "el pozo lleva agua"
+        );
     }
 }

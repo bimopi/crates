@@ -15,8 +15,8 @@ use crate::domain::survival::{self, ITEM_ENTITY_TYPE};
 use crate::domain::tnt;
 use crate::domain::world_state::EntityFeet;
 use crate::domain::{
-    falling_entity_uuid, light_dependents, BlockCoord, ClientboundPacket, GroundDrop, ItemStack, Uuid, WorldState,
-    FALLING_ENTITY_TYPE,
+    falling_entity_uuid, light_dependents, BlockCoord, ClientboundPacket, GroundDrop, ItemStack,
+    Uuid, WorldState, FALLING_ENTITY_TYPE,
 };
 use crate::ports::{BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerRegistry};
 
@@ -95,7 +95,14 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     // jugador ponga después no queda pisado por un estado viejo de este tic.
     for position in &order {
         let state = guard.block_state(*position);
-        send(broadcaster, encoder, &ClientboundPacket::BlockUpdate { position: *position, state });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate {
+                position: *position,
+                state,
+            },
+        );
     }
 
     // Botín de lo que se rompió (hojas podridas, plantas sin apoyo, bloques que
@@ -103,7 +110,8 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     for (position, old_state) in events.broken {
         let stacks: Vec<ItemStack> = match block_drops {
             Some(tables) => {
-                let neighbour = |dx: i32, dy: i32, dz: i32| guard.block_state(position.offset((dx, dy, dz)));
+                let neighbour =
+                    |dx: i32, dy: i32, dz: i32| guard.block_state(position.offset((dx, dy, dz)));
                 tables
                     .drops(&BlockBreak {
                         state: old_state,
@@ -136,7 +144,11 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     for (position, fuse) in events.primed {
         let entity_id = players.allocate_entity_id();
         guard.prime(entity_id, position, fuse);
-        send(broadcaster, encoder, &tnt::add_entity_packet(entity_id, position));
+        send(
+            broadcaster,
+            encoder,
+            &tnt::add_entity_packet(entity_id, position),
+        );
     }
 
     // Bloques que caen y se quedaron sin apoyo (arena empujada por un pistón...).
@@ -148,7 +160,14 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             }
             let entity_id = players.allocate_entity_id();
             if let Some((id, state, x, y, z)) = guard.check_falling(entity_id, cell) {
-                send(broadcaster, encoder, &ClientboundPacket::BlockUpdate { position: cell, state: BLOCK_STATE_AIR });
+                send(
+                    broadcaster,
+                    encoder,
+                    &ClientboundPacket::BlockUpdate {
+                        position: cell,
+                        state: BLOCK_STATE_AIR,
+                    },
+                );
                 send(
                     broadcaster,
                     encoder,
@@ -182,7 +201,11 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         .collect();
     drop(guard);
     for ((x, z), light) in lights {
-        send(broadcaster, encoder, &ClientboundPacket::LightUpdate { x, z, light });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::LightUpdate { x, z, light },
+        );
     }
 }
 
@@ -218,7 +241,11 @@ fn announce_drop<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, d
     );
 }
 
-fn send<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, packet_value: &ClientboundPacket) {
+fn send<B: Broadcaster, E: JsonEncoder>(
+    broadcaster: &B,
+    encoder: &E,
+    packet_value: &ClientboundPacket,
+) {
     if let Ok(payload) = packet::encode_clientbound(packet_value, encoder) {
         broadcaster.broadcast(frame::encode(&payload));
     }
@@ -283,7 +310,10 @@ mod tests {
         let broadcaster = Count::default();
         tick_blocks(&world, &players, &broadcaster, &NoEncoder, None);
         let guard = world.lock().unwrap();
-        assert_eq!(block_state::get_bool(guard.block_state(lamp), "lit"), Some(true));
+        assert_eq!(
+            block_state::get_bool(guard.block_state(lamp), "lit"),
+            Some(true)
+        );
         // Un cambio de bloque y la luz de su chunk.
         assert!(*broadcaster.0.lock().unwrap() >= 2);
     }
@@ -304,6 +334,9 @@ mod tests {
             tick_blocks(&world, &players, &broadcaster, &NoEncoder, None);
         }
         let guard = world.lock().unwrap();
-        assert_eq!(block_state::get_int(guard.block_state(leaves), "distance"), Some(7));
+        assert_eq!(
+            block_state::get_int(guard.block_state(leaves), "distance"),
+            Some(7)
+        );
     }
 }

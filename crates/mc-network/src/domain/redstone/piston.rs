@@ -32,18 +32,26 @@ fn is_sticky_block(state: i32) -> bool {
 fn can_stick(state: i32, other: i32) -> bool {
     let left = block_state::name(state);
     let right = block_state::name(other);
-    if (left == "honey_block" && right == "slime_block") || (left == "slime_block" && right == "honey_block") {
+    if (left == "honey_block" && right == "slime_block")
+        || (left == "slime_block" && right == "honey_block")
+    {
         return false;
     }
     is_sticky_block(state) || is_sticky_block(other)
 }
 
 fn facing_index(facing: Facing) -> u8 {
-    Facing::ALL.iter().position(|dir| *dir == facing).unwrap_or(0) as u8
+    Facing::ALL
+        .iter()
+        .position(|dir| *dir == facing)
+        .unwrap_or(0) as u8
 }
 
 fn facing_from(index: u8) -> Facing {
-    Facing::ALL.get(index as usize).copied().unwrap_or(Facing::Down)
+    Facing::ALL
+        .get(index as usize)
+        .copied()
+        .unwrap_or(Facing::Down)
 }
 
 fn relative(mut position: BlockCoord, facing: Facing, steps: i32) -> BlockCoord {
@@ -123,7 +131,11 @@ struct Resolver {
 
 impl Resolver {
     fn new(piston: BlockCoord, direction: Facing, extending: bool) -> Self {
-        let push_direction = if extending { direction } else { direction.opposite() };
+        let push_direction = if extending {
+            direction
+        } else {
+            direction.opposite()
+        };
         Self {
             piston,
             extending,
@@ -135,14 +147,28 @@ impl Resolver {
     }
 
     fn start(&self) -> BlockCoord {
-        relative(self.piston, self.piston_direction, if self.extending { 1 } else { 2 })
+        relative(
+            self.piston,
+            self.piston_direction,
+            if self.extending { 1 } else { 2 },
+        )
     }
 
     fn resolve<L: BlockLevel + ?Sized>(&mut self, level: &L) -> bool {
         let start = self.start();
         let next = level.state(start);
-        if !is_pushable(level, start, next, self.push_direction, false, self.piston_direction) {
-            if self.extending && block_state::block(next).is_some_and(|block| block.push_reaction() == PushReaction::Popped) {
+        if !is_pushable(
+            level,
+            start,
+            next,
+            self.push_direction,
+            false,
+            self.piston_direction,
+        ) {
+            if self.extending
+                && block_state::block(next)
+                    .is_some_and(|block| block.push_reaction() == PushReaction::Popped)
+            {
                 self.to_destroy.push(start);
                 return true;
             }
@@ -162,12 +188,24 @@ impl Resolver {
         true
     }
 
-    fn add_block_line<L: BlockLevel + ?Sized>(&mut self, level: &L, start: BlockCoord, direction: Facing) -> bool {
+    fn add_block_line<L: BlockLevel + ?Sized>(
+        &mut self,
+        level: &L,
+        start: BlockCoord,
+        direction: Facing,
+    ) -> bool {
         let mut next_state = level.state(start);
         if next_state == BLOCK_STATE_AIR {
             return true;
         }
-        if !is_pushable(level, start, next_state, self.push_direction, false, direction) {
+        if !is_pushable(
+            level,
+            start,
+            next_state,
+            self.push_direction,
+            false,
+            direction,
+        ) {
             return true;
         }
         if start == self.piston || self.to_push.contains(&start) {
@@ -183,7 +221,14 @@ impl Resolver {
             next_state = level.state(pos);
             if next_state == BLOCK_STATE_AIR
                 || !can_stick(previous, next_state)
-                || !is_pushable(level, pos, next_state, self.push_direction, false, self.push_direction.opposite())
+                || !is_pushable(
+                    level,
+                    pos,
+                    next_state,
+                    self.push_direction,
+                    false,
+                    self.push_direction.opposite(),
+                )
                 || pos == self.piston
             {
                 break;
@@ -195,7 +240,8 @@ impl Resolver {
         }
         let mut blocks_added = 0;
         for step in (0..block_count).rev() {
-            self.to_push.push(relative(start, self.push_direction.opposite(), step));
+            self.to_push
+                .push(relative(start, self.push_direction.opposite(), step));
             blocks_added += 1;
         }
         let mut step = 1;
@@ -206,7 +252,9 @@ impl Resolver {
                 let last = collision + blocks_added;
                 for index in 0..=last {
                     let block_pos = self.to_push[index];
-                    if is_sticky_block(level.state(block_pos)) && !self.add_branching_blocks(level, block_pos) {
+                    if is_sticky_block(level.state(block_pos))
+                        && !self.add_branching_blocks(level, block_pos)
+                    {
                         return false;
                     }
                 }
@@ -216,10 +264,20 @@ impl Resolver {
             if next_state == BLOCK_STATE_AIR {
                 return true;
             }
-            if !is_pushable(level, pos, next_state, self.push_direction, true, self.push_direction) || pos == self.piston {
+            if !is_pushable(
+                level,
+                pos,
+                next_state,
+                self.push_direction,
+                true,
+                self.push_direction,
+            ) || pos == self.piston
+            {
                 return false;
             }
-            if block_state::block(next_state).is_some_and(|block| block.push_reaction() == PushReaction::Popped) {
+            if block_state::block(next_state)
+                .is_some_and(|block| block.push_reaction() == PushReaction::Popped)
+            {
                 self.to_destroy.push(pos);
                 return true;
             }
@@ -232,14 +290,20 @@ impl Resolver {
         }
     }
 
-    fn add_branching_blocks<L: BlockLevel + ?Sized>(&mut self, level: &L, from: BlockCoord) -> bool {
+    fn add_branching_blocks<L: BlockLevel + ?Sized>(
+        &mut self,
+        level: &L,
+        from: BlockCoord,
+    ) -> bool {
         let from_state = level.state(from);
         for direction in Facing::ALL {
             if direction == self.push_direction || direction == self.push_direction.opposite() {
                 continue;
             }
             let neighbour = direction.step(from);
-            if can_stick(level.state(neighbour), from_state) && !self.add_block_line(level, neighbour, direction) {
+            if can_stick(level.state(neighbour), from_state)
+                && !self.add_block_line(level, neighbour, direction)
+            {
                 return false;
             }
         }
@@ -258,17 +322,36 @@ fn reorder(list: &mut Vec<BlockCoord>, blocks_added: usize, collision: usize) {
 }
 
 fn head_state(base: i32, facing: Facing) -> i32 {
-    let head = block_state::with(block_state::default_state("piston_head"), "facing", facing.name());
-    let kind = if block_state::is(base, "sticky_piston") { "sticky" } else { "normal" };
+    let head = block_state::with(
+        block_state::default_state("piston_head"),
+        "facing",
+        facing.name(),
+    );
+    let kind = if block_state::is(base, "sticky_piston") {
+        "sticky"
+    } else {
+        "normal"
+    };
     block_state::with_bool(block_state::with(head, "type", kind), "short", false)
 }
 
 fn moving_state(facing: Facing, sticky: bool) -> i32 {
-    let state = block_state::with(block_state::default_state("moving_piston"), "facing", facing.name());
+    let state = block_state::with(
+        block_state::default_state("moving_piston"),
+        "facing",
+        facing.name(),
+    );
     block_state::with(state, "type", if sticky { "sticky" } else { "normal" })
 }
 
-fn remember<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, moved_state: i32, facing: Facing, extending: bool, source: bool) {
+fn remember<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    moved_state: i32,
+    facing: Facing,
+    extending: bool,
+    source: bool,
+) {
     level.sim().moving_pistons.insert(
         position,
         MovingPiston {
@@ -283,7 +366,12 @@ fn remember<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, moved_s
 }
 
 /// `moveBlocks`: deja `moving_piston` en cada destino. El bloque real llega en `tick_moving`.
-fn move_blocks<L: BlockLevel + ?Sized>(level: &mut L, piston: BlockCoord, direction: Facing, extending: bool) -> bool {
+fn move_blocks<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    piston: BlockCoord,
+    direction: Facing,
+    extending: bool,
+) -> bool {
     let arm = direction.step(piston);
     if !extending && block_state::is(level.state(arm), "piston_head") {
         level.sim().moving_pistons.remove(&arm);
@@ -300,7 +388,11 @@ fn move_blocks<L: BlockLevel + ?Sized>(level: &mut L, piston: BlockCoord, direct
         level.sim().moving_pistons.remove(cell);
         level.destroy(*cell, true);
     }
-    let push = if extending { direction } else { direction.opposite() };
+    let push = if extending {
+        direction
+    } else {
+        direction.opposite()
+    };
     let mut clear: Vec<BlockCoord> = to_push.clone();
     for (index, origin) in to_push.iter().enumerate().rev() {
         let dest = push.step(*origin);
@@ -311,8 +403,18 @@ fn move_blocks<L: BlockLevel + ?Sized>(level: &mut L, piston: BlockCoord, direct
     if extending {
         let base = level.state(piston);
         clear.retain(|cell| *cell != arm);
-        level.set(arm, moving_state(direction, block_state::is(base, "sticky_piston")));
-        remember(level, arm, head_state(base, direction), direction, true, true);
+        level.set(
+            arm,
+            moving_state(direction, block_state::is(base, "sticky_piston")),
+        );
+        remember(
+            level,
+            arm,
+            head_state(base, direction),
+            direction,
+            true,
+            true,
+        );
     }
     for cell in clear {
         level.sim().moving_pistons.remove(&cell);
@@ -321,8 +423,22 @@ fn move_blocks<L: BlockLevel + ?Sized>(level: &mut L, piston: BlockCoord, direct
     true
 }
 
-fn can_pull<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, state: i32, direction: Facing) -> bool {
-    if state == BLOCK_STATE_AIR || !is_pushable(level, position, state, direction.opposite(), false, direction) {
+fn can_pull<L: BlockLevel + ?Sized>(
+    level: &L,
+    position: BlockCoord,
+    state: i32,
+    direction: Facing,
+) -> bool {
+    if state == BLOCK_STATE_AIR
+        || !is_pushable(
+            level,
+            position,
+            state,
+            direction.opposite(),
+            false,
+            direction,
+        )
+    {
         return false;
     }
     let reaction = block_state::block(state).map(|block| block.push_reaction());
@@ -345,7 +461,12 @@ fn finish<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, source_be
 }
 
 fn queue_event<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, id: i32) {
-    if level.sim().piston_events.iter().any(|&(cell, _)| cell == position) {
+    if level
+        .sim()
+        .piston_events
+        .iter()
+        .any(|&(cell, _)| cell == position)
+    {
         return;
     }
     level.sim().piston_events.push((position, id));
@@ -357,7 +478,9 @@ fn retract_event<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, facing
     let same_way = block_state::is(state, "moving_piston") && facing_of(state) == Some(facing);
     if same_way {
         if let Some(moving) = level.sim_ref().moving_pistons.get(&ahead) {
-            if moving.extending && (moving.progress < 0.5 || moving.last_ticked == level.game_time()) {
+            if moving.extending
+                && (moving.progress < 0.5 || moving.last_ticked == level.game_time())
+            {
                 return 2;
             }
         }
@@ -500,7 +623,9 @@ pub fn check_parts<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) 
             true
         }
         "piston" | "sticky_piston" => {
-            if block_state::get_bool(state, "extended") == Some(true) && !front_attached(level, position, facing) {
+            if block_state::get_bool(state, "extended") == Some(true)
+                && !front_attached(level, position, facing)
+            {
                 level.set(position, block_state::with_bool(state, "extended", false));
                 return true;
             }
@@ -527,9 +652,11 @@ mod tests {
 
     fn settle(level: &mut TestLevel) {
         for _ in 0..8 {
-            let pending = !level.sim.moving_pistons.is_empty() || !level.sim.piston_events.is_empty();
+            let pending =
+                !level.sim.moving_pistons.is_empty() || !level.sim.piston_events.is_empty();
             block_update::run_tick(level);
-            if !pending && level.sim.moving_pistons.is_empty() && level.sim.piston_events.is_empty() {
+            if !pending && level.sim.moving_pistons.is_empty() && level.sim.piston_events.is_empty()
+            {
                 break;
             }
         }
@@ -548,14 +675,23 @@ mod tests {
         assert!(block_state::is(level.state(at(1, 5, 0)), "moving_piston"));
         assert!(level.sim.moving_pistons.contains_key(&at(1, 5, 0)));
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(true));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(true)
+        );
         assert!(block_state::is(level.state(at(1, 5, 0)), "piston_head"));
         for x in 2..=4 {
-            assert!(block_state::is(level.state(at(x, 5, 0)), "cobblestone"), "x={x}");
+            assert!(
+                block_state::is(level.state(at(x, 5, 0)), "cobblestone"),
+                "x={x}"
+            );
         }
         level.set(at(0, 6, 0), BLOCK_STATE_AIR);
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(false));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(false)
+        );
         assert_eq!(level.state(at(1, 5, 0)), BLOCK_STATE_AIR);
         assert!(block_state::is(level.state(at(2, 5, 0)), "cobblestone"));
     }
@@ -570,7 +706,10 @@ mod tests {
         }
         level.set(at(0, 6, 0), block_state::default_state("redstone_block"));
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(false));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(false)
+        );
 
         let mut level = TestLevel::default();
         level.set(base, piston("piston", "east"));
@@ -578,7 +717,10 @@ mod tests {
         level.named(at(2, 5, 0), "obsidian");
         level.set(at(0, 6, 0), block_state::default_state("redstone_block"));
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(false));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(false)
+        );
 
         // Doce sí entran, y la antorcha del final se rompe y suelta su objeto.
         let mut level = TestLevel::default();
@@ -589,7 +731,10 @@ mod tests {
         let torch = level.named(at(13, 5, 0), "torch");
         level.set(at(0, 6, 0), block_state::default_state("redstone_block"));
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(true));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(true)
+        );
         assert!(block_state::is(level.state(at(13, 5, 0)), "stone"));
         assert!(level.sim.broken.contains(&(at(13, 5, 0), torch)));
     }
@@ -621,7 +766,10 @@ mod tests {
         level.set(at(0, 4, 0), BLOCK_STATE_AIR);
         level.set(at(1, 5, 0), BLOCK_STATE_AIR);
         settle(&mut level);
-        assert_eq!(block_state::get_bool(level.state(base), "extended"), Some(false));
+        assert_eq!(
+            block_state::get_bool(level.state(base), "extended"),
+            Some(false)
+        );
     }
 
     #[test]
@@ -644,7 +792,10 @@ mod tests {
         level.set(at(0, 4, 0), block_state::default_state("redstone_block"));
         settle(&mut level);
         assert!(block_state::is(level.state(at(2, 5, 0)), "slime_block"));
-        assert!(block_state::is(level.state(at(1, 6, 0)), "honey_block"), "la miel no se pega al slime");
+        assert!(
+            block_state::is(level.state(at(1, 6, 0)), "honey_block"),
+            "la miel no se pega al slime"
+        );
     }
 
     #[test]

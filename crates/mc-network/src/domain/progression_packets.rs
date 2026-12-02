@@ -157,9 +157,24 @@ pub enum ProgressionPacket {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum ProgressionServerbound {
-    RenameItem { name: String },
-    SeenAdvancements { opened: bool, tab: Option<String> },
-    RecipeBookChangeSettings { book: i32, open: bool, filtering: bool },
-    RecipeBookSeenRecipe { recipe: i32 },
-    PlaceRecipe { container_id: i32, recipe: i32, use_max: bool },
+    RenameItem {
+        name: String,
+    },
+    SeenAdvancements {
+        opened: bool,
+        tab: Option<String>,
+    },
+    RecipeBookChangeSettings {
+        book: i32,
+        open: bool,
+        filtering: bool,
+    },
+    RecipeBookSeenRecipe {
+        recipe: i32,
+    },
+    PlaceRecipe {
+        container_id: i32,
+        recipe: i32,
+        use_max: bool,
+    },
 }

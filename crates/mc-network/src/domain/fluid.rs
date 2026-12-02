@@ -123,7 +123,11 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
 
 /// Pérdida lateral aplicada tanto al emitir el flujo como al recalcular su destino.
 fn lateral_loss(source: i32) -> i32 {
-    if is_falling(source) { 1 } else { drop_off(source) }
+    if is_falling(source) {
+        1
+    } else {
+        drop_off(source)
+    }
 }
 
 /// La lava que toca agua por arriba o por un lado se apaga. Una fuente pasa a
@@ -137,7 +141,11 @@ pub fn lava_quenched(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     if !touches {
         return None;
     }
-    Some(if is_source(state) { OBSIDIAN } else { COBBLESTONE })
+    Some(if is_source(state) {
+        OBSIDIAN
+    } else {
+        COBBLESTONE
+    })
 }
 
 /// Hacia dónde se derrama un bloque de fluido: la celda de abajo y las
@@ -189,7 +197,10 @@ mod tests {
         let spread = spread(falling, BLOCK_STATE_STONE, [air; 4]);
         let lateral = with_level(LAVA, 7, false);
         assert!(spread.contains(&(1, lateral)));
-        assert_eq!(settle(lateral, air, [falling, air, air, air]), Some(lateral));
+        assert_eq!(
+            settle(lateral, air, [falling, air, air, air]),
+            Some(lateral)
+        );
     }
 
     #[test]
@@ -227,11 +238,20 @@ mod tests {
 
     #[test]
     fn a_flowing_block_next_to_a_source_settles_to_level_one() {
-        assert_eq!(settle(WATER + 3, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(WATER + 1));
-        assert_eq!(settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]), Some(LAVA + 2));
+        assert_eq!(
+            settle(WATER + 3, BLOCK_STATE_AIR, [WATER, 0, 0, 0]),
+            Some(WATER + 1)
+        );
+        assert_eq!(
+            settle(LAVA + 3, BLOCK_STATE_AIR, [0, LAVA, 0, 0]),
+            Some(LAVA + 2)
+        );
         // Bajo una fuente cae con nivel 0. Bajo agua que ya fluye, conserva el nivel.
         assert_eq!(settle(WATER + 3, WATER, [0, 0, 0, 0]), Some(WATER + 8));
-        assert_eq!(settle(WATER + 3, WATER + 4, [0, 0, 0, 0]), Some(WATER + 8 + 4));
+        assert_eq!(
+            settle(WATER + 3, WATER + 4, [0, 0, 0, 0]),
+            Some(WATER + 8 + 4)
+        );
     }
 
     #[test]
@@ -270,9 +290,15 @@ mod tests {
 
     #[test]
     fn lava_next_to_water_becomes_obsidian_or_cobble_and_falling_onto_it_becomes_stone() {
-        assert_eq!(lava_quenched(LAVA, BLOCK_STATE_AIR, [WATER, 0, 0, 0]), Some(OBSIDIAN));
+        assert_eq!(
+            lava_quenched(LAVA, BLOCK_STATE_AIR, [WATER, 0, 0, 0]),
+            Some(OBSIDIAN)
+        );
         assert_eq!(lava_quenched(LAVA, WATER, [0, 0, 0, 0]), Some(OBSIDIAN));
-        assert_eq!(lava_quenched(LAVA + 2, BLOCK_STATE_AIR, [0, WATER + 1, 0, 0]), Some(COBBLESTONE));
+        assert_eq!(
+            lava_quenched(LAVA + 2, BLOCK_STATE_AIR, [0, WATER + 1, 0, 0]),
+            Some(COBBLESTONE)
+        );
         // El agua de debajo no apaga la lava: la celda de abajo pasa a piedra.
         assert_eq!(lava_quenched(LAVA, BLOCK_STATE_AIR, [0, 0, 0, 0]), None);
         let onto_water = spread(LAVA, WATER, [0, 0, 0, 0]);
@@ -281,6 +307,8 @@ mod tests {
         let falling = spread(with_level(LAVA, 0, true), WATER, [0, 0, 0, 0]);
         assert_eq!(falling, vec![(0, BLOCK_STATE_STONE)]);
         // El agua no entra en la lava.
-        assert!(spread(WATER, 1, [LAVA, 1, 1, 1]).iter().all(|(index, _)| *index != 1));
+        assert!(spread(WATER, 1, [LAVA, 1, 1, 1])
+            .iter()
+            .all(|(index, _)| *index != 1));
     }
 }

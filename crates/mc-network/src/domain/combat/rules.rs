@@ -24,7 +24,8 @@ pub struct Attacker {
     pub weapon: WeaponStats,
     /// Daño extra de efectos (Fuerza suma 3 por nivel, Debilidad resta 4).
     pub effect_bonus: f32,
-    /// Filo (`enchantment/sharpness.json`), sumado al daño base antes de la barra.
+    /// Filo, y el daño extra de Castigo, Perdición, Empalar o Densidad.
+    /// Va en el daño base antes de la barra.
     pub enchant_bonus: f32,
     pub strength: f32,
     pub sprinting: bool,
@@ -54,7 +55,8 @@ const PLAYER_SPEED: f64 = 0.1;
 /// golpe de carrera y barrido. `None` si no hace daño.
 pub fn player_attack(attacker: &Attacker) -> Option<AttackOutcome> {
     let strength = attacker.strength;
-    let base = (attacker.weapon.attack_damage + attacker.effect_bonus + attacker.enchant_bonus).max(0.0);
+    let base =
+        (attacker.weapon.attack_damage + attacker.effect_bonus + attacker.enchant_bonus).max(0.0);
     let mut damage = base * (0.2 + strength * strength * 0.8);
     if damage <= 0.0 {
         return None;
@@ -81,13 +83,17 @@ pub fn player_attack(attacker: &Attacker) -> Option<AttackOutcome> {
         critical,
         sweep,
         full_strength,
-        knockback_bonus: if knockback_attack { SPRINT_KNOCKBACK } else { 0.0 },
+        knockback_bonus: if knockback_attack {
+            SPRINT_KNOCKBACK
+        } else {
+            0.0
+        },
     })
 }
 
-/// Daño del barrido a cada criatura cercana (`doSweepAttack` sin Filo arrasador).
-pub fn sweep_damage(_base: f32) -> f32 {
-    1.0
+/// Daño del barrido (`doSweepAttack`). Sin Filo arrasador el ratio es 0 y queda en 1.
+pub fn sweep_damage(attack_damage: f32, ratio: f32) -> f32 {
+    super::enchantments::sweeping_damage(attack_damage, ratio)
 }
 
 /// `CombatRules.getDamageAfterAbsorb`.
@@ -196,8 +202,8 @@ pub fn facing_push(yaw: f32) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::weapons::weapon_stats;
     use super::super::item;
+    use super::super::weapons::weapon_stats;
     use super::*;
 
     fn attacker(strength: f32) -> Attacker {

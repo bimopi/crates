@@ -89,8 +89,12 @@ pub fn random_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, 
         "bamboo" => grow_bamboo_stalk(level, position, state),
         "bamboo_sapling" => {
             let above = position.offset((0, 1, 0));
-            if level.random().next_int(3) == 0 && level.is_empty(above) && level.raw_brightness(above, 0) >= 9 {
-                let bamboo = block_state::with(block_state::default_state("bamboo"), "leaves", "small");
+            if level.random().next_int(3) == 0
+                && level.is_empty(above)
+                && level.raw_brightness(above, 0) >= 9
+            {
+                let bamboo =
+                    block_state::with(block_state::default_state("bamboo"), "leaves", "small");
                 level.set(above, bamboo);
             }
         }
@@ -109,7 +113,9 @@ pub fn random_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, 
         }
         "farmland" => tick_farmland(level, position, state),
         _ if name.ends_with("_sapling") => {
-            if level.max_local_raw_brightness(position.offset((0, 1, 0))) >= 9 && level.random().next_int(7) == 0 {
+            if level.max_local_raw_brightness(position.offset((0, 1, 0))) >= 9
+                && level.random().next_int(7) == 0
+            {
                 if block_state::get_int(state, "stage") == Some(0) {
                     level.set(position, block_state::with_int(state, "stage", 1));
                 } else {
@@ -142,7 +148,10 @@ fn grass_can_stay_alive<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord)
 }
 
 fn is_snowy_setting(state: i32) -> bool {
-    matches!(block_state::name(state), "snow" | "snow_block" | "powder_snow")
+    matches!(
+        block_state::name(state),
+        "snow" | "snow_block" | "powder_snow"
+    )
 }
 
 /// `SpreadingSnowyBlock.randomTick`.
@@ -167,7 +176,10 @@ fn spread_grass<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, sta
         if fluid::is_water(above) || block_state::get_bool(above, "waterlogged") == Some(true) {
             continue;
         }
-        level.set(target, block_state::with_bool(spread, "snowy", is_snowy_setting(above)));
+        level.set(
+            target,
+            block_state::with_bool(spread, "snowy", is_snowy_setting(above)),
+        );
     }
 }
 
@@ -193,10 +205,12 @@ pub fn growth_speed<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, nam
             speed += block_speed;
         }
     }
-    let is_same = |delta: (i32, i32, i32)| block_state::name(level.state(position.offset(delta))) == name;
+    let is_same =
+        |delta: (i32, i32, i32)| block_state::name(level.state(position.offset(delta))) == name;
     let horizontal = is_same((-1, 0, 0)) || is_same((1, 0, 0));
     let vertical = is_same((0, 0, -1)) || is_same((0, 0, 1));
-    let diagonal = is_same((-1, 0, -1)) || is_same((1, 0, -1)) || is_same((1, 0, 1)) || is_same((-1, 0, 1));
+    let diagonal =
+        is_same((-1, 0, -1)) || is_same((1, 0, -1)) || is_same((1, 0, 1)) || is_same((-1, 0, 1));
     if (horizontal && vertical) || diagonal {
         speed /= 2.0;
     }
@@ -238,24 +252,43 @@ fn grow_stem<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, state:
         return;
     }
     let (fruit, attached, support) = if name == "melon_stem" {
-        ("melon", "attached_melon_stem", tag::SUPPORTS_MELON_STEM_FRUIT)
+        (
+            "melon",
+            "attached_melon_stem",
+            tag::SUPPORTS_MELON_STEM_FRUIT,
+        )
     } else {
-        ("pumpkin", "attached_pumpkin_stem", tag::SUPPORTS_PUMPKIN_STEM_FRUIT)
+        (
+            "pumpkin",
+            "attached_pumpkin_stem",
+            tag::SUPPORTS_PUMPKIN_STEM_FRUIT,
+        )
     };
     let direction = Facing::HORIZONTAL[level.random().next_int(4) as usize];
     let target = direction.step(position);
     let below = level.state(target.offset((0, -1, 0)));
     if level.is_empty(target) && block_state::in_tag(below, support) {
         level.set(target, block_state::default_state(fruit));
-        let stem = block_state::with(block_state::default_state(attached), "facing", direction.name());
+        let stem = block_state::with(
+            block_state::default_state(attached),
+            "facing",
+            direction.name(),
+        );
         level.set(position, stem);
     }
 }
 
 /// Alto de la columna del mismo bloque por debajo de `position`, contándolo a él.
-fn column_height<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, name: &str, cap: i32) -> i32 {
+fn column_height<L: BlockLevel + ?Sized>(
+    level: &L,
+    position: BlockCoord,
+    name: &str,
+    cap: i32,
+) -> i32 {
     let mut height = 1;
-    while height < cap + 1 && block_state::name(level.state(position.offset((0, -height, 0)))) == name {
+    while height < cap + 1
+        && block_state::name(level.state(position.offset((0, -height, 0)))) == name
+    {
         height += 1;
     }
     height
@@ -264,7 +297,9 @@ fn column_height<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, name: 
 /// `SugarCaneBlock.randomTick`.
 fn grow_cane<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, state: i32) {
     let above = position.offset((0, 1, 0));
-    if !level.is_empty(above) || column_height(level, position, "sugar_cane", MAX_PLANT_HEIGHT) >= MAX_PLANT_HEIGHT {
+    if !level.is_empty(above)
+        || column_height(level, position, "sugar_cane", MAX_PLANT_HEIGHT) >= MAX_PLANT_HEIGHT
+    {
         return;
     }
     let age = block_state::get_int(state, "age").unwrap_or(0);
@@ -311,12 +346,18 @@ fn grow_bamboo_stalk<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord
         return;
     }
     let above = position.offset((0, 1, 0));
-    if level.random().next_int(3) != 0 || !level.is_empty(above) || level.raw_brightness(above, 0) < 9 {
+    if level.random().next_int(3) != 0
+        || !level.is_empty(above)
+        || level.raw_brightness(above, 0) < 9
+    {
         return;
     }
     let mut below_height = 0;
     while below_height < MAX_BAMBOO_HEIGHT
-        && block_state::is(level.state(position.offset((0, -(below_height + 1), 0))), "bamboo")
+        && block_state::is(
+            level.state(position.offset((0, -(below_height + 1), 0))),
+            "bamboo",
+        )
     {
         below_height += 1;
     }
@@ -337,22 +378,30 @@ fn grow_bamboo_stalk<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord
             leaves = "large";
             if block_state::is(two_below, "bamboo") {
                 level.set(below_pos, block_state::with(below, "leaves", "small"));
-                level.set(two_below_pos, block_state::with(two_below, "leaves", "none"));
+                level.set(
+                    two_below_pos,
+                    block_state::with(two_below, "leaves", "none"),
+                );
             }
         }
     }
-    let age = if block_state::get_int(state, "age") != Some(1) && !block_state::is(two_below, "bamboo") {
-        0
-    } else {
-        1
-    };
+    let age =
+        if block_state::get_int(state, "age") != Some(1) && !block_state::is(two_below, "bamboo") {
+            0
+        } else {
+            1
+        };
     let stage = if (height < 11 || level.random().next_float() >= 0.25) && height != 15 {
         0
     } else {
         1
     };
     let grown = block_state::with_int(
-        block_state::with(block_state::with_int(block_state::default_state("bamboo"), "age", age), "leaves", leaves),
+        block_state::with(
+            block_state::with_int(block_state::default_state("bamboo"), "age", age),
+            "leaves",
+            leaves,
+        ),
         "stage",
         stage,
     );
@@ -365,7 +414,9 @@ fn near_water<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> bool {
         for dy in 0..=1 {
             for dz in -4..=4 {
                 let state = level.state(position.offset((dx, dy, dz)));
-                if fluid::is_water(state) || block_state::get_bool(state, "waterlogged") == Some(true) {
+                if fluid::is_water(state)
+                    || block_state::get_bool(state, "waterlogged") == Some(true)
+                {
                     return true;
                 }
             }
@@ -380,7 +431,10 @@ fn tick_farmland<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, st
     let above = position.offset((0, 1, 0));
     if !near_water(level, position) && !level.raining_at(above) {
         if moisture > 0 {
-            level.set(position, block_state::with_int(state, "moisture", moisture - 1));
+            level.set(
+                position,
+                block_state::with_int(state, "moisture", moisture - 1),
+            );
         } else if !block_state::in_tag(level.state(above), tag::MAINTAINS_FARMLAND) {
             level.set(position, block_state::default_state("dirt"));
         }
@@ -490,12 +544,19 @@ fn cactus_can_survive<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -
 }
 
 fn bamboo_can_survive<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> bool {
-    block_state::in_tag(level.state(position.offset((0, -1, 0))), tag::SUPPORTS_BAMBOO)
+    block_state::in_tag(
+        level.state(position.offset((0, -1, 0))),
+        tag::SUPPORTS_BAMBOO,
+    )
 }
 
 /// Un vecino directo cambió: las hojas recalculan su distancia y las plantas sin
 /// apoyo se rompen. Devuelve `false` si el bloque no es de este módulo.
-pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, from: Option<BlockCoord>) -> bool {
+pub fn neighbor_changed<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    from: Option<BlockCoord>,
+) -> bool {
     let state = level.state(position);
     let name = block_state::name(state);
     let Some(from) = from else {
@@ -508,22 +569,38 @@ pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCo
             }
         }
         "attached_melon_stem" | "attached_pumpkin_stem" => {
-            let fruit = if name == "attached_melon_stem" { "melon" } else { "pumpkin" };
-            let stem = if name == "attached_melon_stem" { "melon_stem" } else { "pumpkin_stem" };
+            let fruit = if name == "attached_melon_stem" {
+                "melon"
+            } else {
+                "pumpkin"
+            };
+            let stem = if name == "attached_melon_stem" {
+                "melon_stem"
+            } else {
+                "pumpkin_stem"
+            };
             if let Some(facing) = facing_of(state) {
                 if facing.step(position) == from && !block_state::is(level.state(from), fruit) {
-                    level.set(position, block_state::with_int(block_state::default_state(stem), "age", 7));
+                    level.set(
+                        position,
+                        block_state::with_int(block_state::default_state(stem), "age", 7),
+                    );
                 }
             }
         }
         _ if name.ends_with("_sapling") => {
-            if !block_state::in_tag(level.state(position.offset((0, -1, 0))), tag::SUPPORTS_VEGETATION) {
+            if !block_state::in_tag(
+                level.state(position.offset((0, -1, 0))),
+                tag::SUPPORTS_VEGETATION,
+            ) {
                 level.destroy(position, true);
             }
         }
         _ if block_state::in_tag(state, tag::LEAVES) => {
             let through = leaf_distance_at(level.state(from)) + 1;
-            if (through != 1 || block_state::get_int(state, "distance") != Some(through)) && !level.is_scheduled(position) {
+            if (through != 1 || block_state::get_int(state, "distance") != Some(through))
+                && !level.is_scheduled(position)
+            {
                 level.schedule(position, 1, priority::NORMAL);
             }
         }
@@ -591,15 +668,24 @@ mod tests {
 
     #[test]
     fn only_growing_blocks_tick() {
-        assert!(is_randomly_ticking(block_state::default_state("grass_block")));
+        assert!(is_randomly_ticking(block_state::default_state(
+            "grass_block"
+        )));
         assert!(is_randomly_ticking(block_state::default_state("wheat")));
         let ripe = block_state::with_int(block_state::default_state("wheat"), "age", 7);
         assert!(!is_randomly_ticking(ripe));
         assert!(!is_randomly_ticking(block_state::default_state("stone")));
         assert!(!is_randomly_ticking(BLOCK_STATE_AIR));
         let leaves = block_state::default_state("oak_leaves");
-        assert!(is_randomly_ticking(leaves), "por defecto distancia 7 y no persistentes");
-        assert!(!is_randomly_ticking(block_state::with_bool(leaves, "persistent", true)));
+        assert!(
+            is_randomly_ticking(leaves),
+            "por defecto distancia 7 y no persistentes"
+        );
+        assert!(!is_randomly_ticking(block_state::with_bool(
+            leaves,
+            "persistent",
+            true
+        )));
         assert!(is_randomly_ticking(fluid::LAVA));
     }
 
@@ -618,7 +704,10 @@ mod tests {
             .count();
         assert!(converted >= 3, "se extendió a {converted}");
         // Sin luz no se extiende.
-        let mut dark = TestLevel { sky: 0, ..TestLevel::default() };
+        let mut dark = TestLevel {
+            sky: 0,
+            ..TestLevel::default()
+        };
         dark.named(grass, "grass_block");
         dark.named(at(1, 5, 0), "dirt");
         tick_times(&mut dark, grass, 200);
@@ -636,12 +725,18 @@ mod tests {
         let dry = block_state::default_state("farmland");
         level.put(at(0, 4, 0), wet);
         level.put(at(10, 4, 0), dry);
-        assert!(growth_speed(&level, at(0, 5, 0), "wheat") > growth_speed(&level, at(10, 5, 0), "wheat"));
+        assert!(
+            growth_speed(&level, at(0, 5, 0), "wheat")
+                > growth_speed(&level, at(10, 5, 0), "wheat")
+        );
         let wheat = at(0, 5, 0);
         level.named(wheat, "wheat");
         tick_times(&mut level, wheat, 400);
         assert_eq!(block_state::get_int(level.state(wheat), "age"), Some(7));
-        let mut dark = TestLevel { sky: 5, ..TestLevel::default() };
+        let mut dark = TestLevel {
+            sky: 5,
+            ..TestLevel::default()
+        };
         dark.put(at(0, 4, 0), wet);
         dark.named(wheat, "wheat");
         tick_times(&mut dark, wheat, 400);
@@ -650,10 +745,16 @@ mod tests {
 
     #[test]
     fn a_ripe_stem_places_its_fruit_and_reverts_when_it_is_taken() {
-        let mut level = TestLevel { floor: 5, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 5,
+            ..TestLevel::default()
+        };
         let stem = at(0, 5, 0);
         level.put(at(0, 4, 0), block_state::default_state("farmland"));
-        level.put(stem, block_state::with_int(block_state::default_state("pumpkin_stem"), "age", 7));
+        level.put(
+            stem,
+            block_state::with_int(block_state::default_state("pumpkin_stem"), "age", 7),
+        );
         for x in -1..=1 {
             for z in -1..=1 {
                 if (x, z) != (0, 0) {
@@ -663,7 +764,11 @@ mod tests {
         }
         tick_times(&mut level, stem, 600);
         let state = level.state(stem);
-        assert!(block_state::is(state, "attached_pumpkin_stem"), "{}", block_state::name(state));
+        assert!(
+            block_state::is(state, "attached_pumpkin_stem"),
+            "{}",
+            block_state::name(state)
+        );
         let facing = facing_of(state).unwrap();
         assert!(block_state::is(level.state(facing.step(stem)), "pumpkin"));
         level.set(facing.step(stem), BLOCK_STATE_AIR);
@@ -699,7 +804,10 @@ mod tests {
         // Crece o le sale una flor (a la edad 8, que corta el crecimiento como en vanilla).
         let second = level.state(at(0, 6, 0));
         assert!(block_state::is(second, "cactus") || block_state::is(second, "cactus_flower"));
-        assert!(!block_state::is(level.state(at(0, 8, 0)), "cactus"), "tres de alto como mucho");
+        assert!(
+            !block_state::is(level.state(at(0, 8, 0)), "cactus"),
+            "tres de alto como mucho"
+        );
         // La caña sin agua al lado se rompe.
         let mut dry = TestLevel::default();
         dry.named(at(0, 4, 0), "sand");
@@ -753,7 +861,8 @@ mod tests {
         assert_eq!(level.sim.broken.len(), 2);
         // Las del jugador (persistentes) no se pudren.
         let mut placed = TestLevel::default();
-        let leaves = block_state::with_bool(block_state::default_state("oak_leaves"), "persistent", true);
+        let leaves =
+            block_state::with_bool(block_state::default_state("oak_leaves"), "persistent", true);
         placed.set(near, leaves);
         tick_times(&mut placed, near, 5);
         assert_eq!(placed.state(near), leaves);
@@ -780,16 +889,25 @@ mod tests {
     fn farmland_dries_without_water_and_wets_with_it() {
         let mut level = TestLevel::default();
         let farmland = at(0, 5, 0);
-        level.put(farmland, block_state::with_int(block_state::default_state("farmland"), "moisture", 2));
+        level.put(
+            farmland,
+            block_state::with_int(block_state::default_state("farmland"), "moisture", 2),
+        );
         tick_times(&mut level, farmland, 2);
-        assert_eq!(block_state::get_int(level.state(farmland), "moisture"), Some(0));
+        assert_eq!(
+            block_state::get_int(level.state(farmland), "moisture"),
+            Some(0)
+        );
         tick_times(&mut level, farmland, 1);
         assert!(block_state::is(level.state(farmland), "dirt"));
         let mut wet = TestLevel::default();
         wet.named(farmland, "farmland");
         wet.put(at(3, 5, 0), fluid::WATER);
         tick_times(&mut wet, farmland, 1);
-        assert_eq!(block_state::get_int(wet.state(farmland), "moisture"), Some(7));
+        assert_eq!(
+            block_state::get_int(wet.state(farmland), "moisture"),
+            Some(7)
+        );
         // Con un cultivo encima no vuelve a tierra aunque se seque.
         let mut crop = TestLevel::default();
         crop.named(farmland, "farmland");
@@ -800,7 +918,10 @@ mod tests {
 
     #[test]
     fn saplings_grow_into_a_tree() {
-        let mut level = TestLevel { floor: 5, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 5,
+            ..TestLevel::default()
+        };
         let sapling = at(0, 5, 0);
         level.named(at(0, 4, 0), "dirt");
         level.named(sapling, "oak_sapling");

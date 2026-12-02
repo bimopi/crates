@@ -150,8 +150,9 @@ impl WorldgenRandom {
         self.set_seed(seed);
         let x_scale = self.next_long();
         let z_scale = self.next_long();
-        let result =
-            i64::from(chunk_x).wrapping_mul(x_scale) ^ i64::from(chunk_z).wrapping_mul(z_scale) ^ seed;
+        let result = i64::from(chunk_x).wrapping_mul(x_scale)
+            ^ i64::from(chunk_z).wrapping_mul(z_scale)
+            ^ seed;
         self.set_seed(result);
     }
 }

@@ -5,11 +5,11 @@ use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use super::player_nbt;
-use crate::ports::player_store::{StoredPlayer, StoredPosition};
-use crate::ports::PlayerStore;
 use crate::domain::dimensions::respawn::RespawnPoint;
 use crate::domain::dimensions::Dimension;
 use crate::domain::BlockCoord;
+use crate::ports::player_store::{StoredPlayer, StoredPosition};
+use crate::ports::PlayerStore;
 
 /// Cabecera de players.txt: los ids de objeto son los del registro de 26.3. Sin ella\r
 /// el archivo es del formato anterior, que sumaba 1 a cada id, y se migra al leer.
@@ -118,7 +118,10 @@ fn parse_item(token: &str) -> Option<((usize, i32, i32), Option<String>)> {
     if fields.next().is_some() {
         return None;
     }
-    Some(((slot, item, count), components.filter(|text| !text.is_empty())))
+    Some((
+        (slot, item, count),
+        components.filter(|text| !text.is_empty()),
+    ))
 }
 
 /// Formato de `players.txt` que escribían las versiones anteriores. Solo lo usan las
@@ -330,7 +333,10 @@ mod tests {
         let line = "Ana 1 64 2 0 0 0 20 20 5 0 36,1052,1,damage=12;repair_cost=1 37,1,64";
         let (_, player) = parse_line(line).expect("debe parsear");
         assert_eq!(player.items, vec![(36, 1052, 1), (37, 1, 64)]);
-        assert_eq!(player.item_components, vec![(36, "damage=12;repair_cost=1".to_owned())]);
+        assert_eq!(
+            player.item_components,
+            vec![(36, "damage=12;repair_cost=1".to_owned())]
+        );
         let (_, again) = parse_line(&format_line("Ana", &player)).expect("debe parsear");
         assert_eq!(again, player);
     }
@@ -357,7 +363,10 @@ mod tests {
     #[test]
     fn guardar_escribe_la_cabecera() {
         let mut text = format!("{FORMAT_HEADER}\n");
-        text.push_str(&format_line("Ana", &read_players("#v2\nAna 1 64 2 0 0 1 20 20 5 0 36,1,64\n")["Ana"]));
+        text.push_str(&format_line(
+            "Ana",
+            &read_players("#v2\nAna 1 64 2 0 0 1 20 20 5 0 36,1,64\n")["Ana"],
+        ));
         assert!(text.starts_with("#v2\n"));
         assert_eq!(read_players(&text)["Ana"].items, vec![(36, 1, 64)]);
     }

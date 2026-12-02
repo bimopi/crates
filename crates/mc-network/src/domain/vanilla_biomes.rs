@@ -151,7 +151,11 @@ impl Node {
 
     /// Búsqueda del subárbol: devuelve el índice de la hoja y su distancia al objetivo.
     /// `candidate` es la mejor hoja encontrada hasta ahora, con su distancia.
-    fn search(&self, target: &[i64; PARAMETER_COUNT], candidate: Option<(usize, i64)>) -> (usize, i64) {
+    fn search(
+        &self,
+        target: &[i64; PARAMETER_COUNT],
+        candidate: Option<(usize, i64)>,
+    ) -> (usize, i64) {
         match self {
             Node::Leaf { index, .. } => (*index, self.distance(target)),
             Node::SubTree { children, .. } => {
@@ -311,8 +315,10 @@ pub struct ParameterList {
 impl ParameterList {
     /// Construye la lista desde el JSON de `biome_parameters` del data pack.
     pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
         let entries = value
             .get("biomes")
             .and_then(serde_json::Value::as_array)
@@ -338,14 +344,14 @@ impl ParameterList {
                         Ok(Parameter::point(point))
                     }
                     serde_json::Value::Array(pair) => {
-                        let min = pair
-                            .first()
-                            .and_then(serde_json::Value::as_f64)
-                            .ok_or("intervalo sin mínimo")? as f32;
-                        let max = pair
-                            .get(1)
-                            .and_then(serde_json::Value::as_f64)
-                            .ok_or("intervalo sin máximo")? as f32;
+                        let min =
+                            pair.first()
+                                .and_then(serde_json::Value::as_f64)
+                                .ok_or("intervalo sin mínimo")? as f32;
+                        let max =
+                            pair.get(1)
+                                .and_then(serde_json::Value::as_f64)
+                                .ok_or("intervalo sin máximo")? as f32;
                         Ok(Parameter::span(min, max))
                     }
                     other => Err(format!("parámetro no válido: {other}")),
@@ -358,10 +364,7 @@ impl ParameterList {
                 field("erosion")?,
                 field("depth")?,
                 field("weirdness")?,
-                Parameter {
-                    min: 0,
-                    max: 0,
-                },
+                Parameter { min: 0, max: 0 },
             ];
             let offset = quantize(
                 parameters
@@ -371,11 +374,23 @@ impl ParameterList {
             );
             let point = ParameterPoint {
                 space: [
-                    space[0], space[1], space[2], space[3], space[4], space[5],
-                    Parameter { min: offset, max: offset },
+                    space[0],
+                    space[1],
+                    space[2],
+                    space[3],
+                    space[4],
+                    space[5],
+                    Parameter {
+                        min: offset,
+                        max: offset,
+                    },
                 ],
             };
-            leaves.push(Node::Leaf { point, biome, index });
+            leaves.push(Node::Leaf {
+                point,
+                biome,
+                index,
+            });
         }
         if leaves.is_empty() {
             return Err("la lista de biomas está vacía".to_owned());
@@ -395,7 +410,8 @@ impl ParameterList {
         let target_array = target.to_array();
         let candidate = self.last_result.borrow().and_then(|index| {
             // La distancia de la hoja candidata es fija: se recalcula igual que vanilla.
-            self.leaf(index).map(|leaf| (index, leaf.distance(&target_array)))
+            self.leaf(index)
+                .map(|leaf| (index, leaf.distance(&target_array)))
         });
         let (leaf_index, _) = self.root.search(&target_array, candidate);
         *self.last_result.borrow_mut() = Some(leaf_index);
@@ -411,7 +427,9 @@ impl ParameterList {
 impl ParameterList {
     /// La hoja con el índice dado, para el candidato inicial de vanilla.
     fn leaf(&self, index: usize) -> Option<&Node> {
-        self.by_index.get(index).filter(|leaf| leaf.index() == index)
+        self.by_index
+            .get(index)
+            .filter(|leaf| leaf.index() == index)
     }
 }
 
@@ -512,9 +530,8 @@ mod tests {
             super::super::vanilla_worldgen::VanillaWorldgen::load(&root, 12_345)
                 .expect("no se pudo cargar el generador de vanilla"),
         );
-        let router = std::sync::Arc::new(
-            Router::build(&world, "overworld").expect("router del overworld"),
-        );
+        let router =
+            std::sync::Arc::new(Router::build(&world, "overworld").expect("router del overworld"));
         let list = ParameterList::load(&root.join("worldgen/biome_parameters/overworld.json"))
             .expect("lista de biomas");
         let sampler = ClimateSampler::new(router);

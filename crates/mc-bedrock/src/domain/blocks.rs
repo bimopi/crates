@@ -2,7 +2,7 @@
 //!
 //! La tabla embebida (`tables/bedrock_blocks.bin`) la genera
 //! `tools/gen_bedrock_block_table.py` a partir de `work/geyser-mappings/blocks.nbt`
-//! (MIT, GeyserMC; Java 26.3 -> Bedrock 1.26.6x) y del data pack de `original/`.
+//! (MIT, GeyserMC; Java 26.3 -> Bedrock 1.26.6x) y de `data/minecraft`.
 //! Son 35 723 estados Java, uno por entrada; cada runtime id es el de la identidad
 //! Bedrock (nombre y propiedades) con la que se cruza el estado Java. El id de estado
 //! Java **nunca** se manda tal cual: para eso está este mapa.

@@ -27,7 +27,10 @@ pub enum TrunkKind {
     MegaJungle,
     DarkOak,
     Fancy,
-    Bending { min_height_for_leaves: i32, bend_length: IntProvider },
+    Bending {
+        min_height_for_leaves: i32,
+        bend_length: IntProvider,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -63,14 +66,31 @@ pub struct FoliagePlacer {
 
 #[derive(Debug, Clone)]
 pub enum FeatureSize {
-    Two { limit: i32, lower: i32, upper: i32, min_clipped: Option<i32> },
-    Three { limit: i32, upper_limit: i32, lower: i32, middle: i32, upper: i32, min_clipped: Option<i32> },
+    Two {
+        limit: i32,
+        lower: i32,
+        upper: i32,
+        min_clipped: Option<i32>,
+    },
+    Three {
+        limit: i32,
+        upper_limit: i32,
+        lower: i32,
+        middle: i32,
+        upper: i32,
+        min_clipped: Option<i32>,
+    },
 }
 
 #[derive(Debug, Clone)]
 pub enum TreeDecorator {
     Beehive(f32),
-    PlaceOnGround { tries: i32, radius: i32, height: i32, provider: StateProvider },
+    PlaceOnGround {
+        tries: i32,
+        radius: i32,
+        height: i32,
+        provider: StateProvider,
+    },
     LeaveVine(f32),
     TrunkVine,
     AlterGround(StateProvider),
@@ -92,11 +112,16 @@ pub struct TreeConfig {
 }
 
 fn get_i32(value: &Value, key: &str, default: i32) -> i32 {
-    value.get(key).and_then(Value::as_i64).map_or(default, |n| n as i32)
+    value
+        .get(key)
+        .and_then(Value::as_i64)
+        .map_or(default, |n| n as i32)
 }
 
 fn ints(value: &Value, key: &str, default: i32) -> IntProvider {
-    value.get(key).map_or(IntProvider::Constant(default), IntProvider::parse)
+    value
+        .get(key)
+        .map_or(IntProvider::Constant(default), IntProvider::parse)
 }
 
 impl TreeConfig {
@@ -109,7 +134,10 @@ impl TreeConfig {
         let foliage = provider(value.get("foliage_provider")?)?;
         let below_trunk = value.get("below_trunk_provider").and_then(provider);
         let trunk_value = value.get("trunk_placer")?;
-        let trunk_type = trunk_value.get("type")?.as_str()?.trim_start_matches("minecraft:");
+        let trunk_type = trunk_value
+            .get("type")?
+            .as_str()?
+            .trim_start_matches("minecraft:");
         let kind = match trunk_type {
             "forking_trunk_placer" => TrunkKind::Forking,
             "giant_trunk_placer" => TrunkKind::Giant,
@@ -129,12 +157,17 @@ impl TreeConfig {
             rand_b: get_i32(trunk_value, "height_rand_b", 0),
         };
         let foliage_value = value.get("foliage_placer")?;
-        let foliage_type = foliage_value.get("type")?.as_str()?.trim_start_matches("minecraft:");
+        let foliage_type = foliage_value
+            .get("type")?
+            .as_str()?
+            .trim_start_matches("minecraft:");
         let height = get_i32(foliage_value, "height", 3);
         let foliage_kind = match foliage_type {
             "spruce_foliage_placer" => FoliageKind::Spruce(ints(foliage_value, "trunk_height", 0)),
             "pine_foliage_placer" => FoliageKind::Pine(ints(foliage_value, "height", 3)),
-            "mega_pine_foliage_placer" => FoliageKind::MegaPine(ints(foliage_value, "crown_height", 13)),
+            "mega_pine_foliage_placer" => {
+                FoliageKind::MegaPine(ints(foliage_value, "crown_height", 13))
+            }
             "acacia_foliage_placer" => FoliageKind::Acacia,
             "fancy_foliage_placer" => FoliageKind::Fancy(height),
             "dark_oak_foliage_placer" => FoliageKind::DarkOak,
@@ -153,7 +186,10 @@ impl TreeConfig {
             offset: ints(foliage_value, "offset", 0),
         };
         let size_value = value.get("minimum_size").unwrap_or(&Value::Null);
-        let min_clipped = size_value.get("min_clipped_height").and_then(Value::as_i64).map(|n| n as i32);
+        let min_clipped = size_value
+            .get("min_clipped_height")
+            .and_then(Value::as_i64)
+            .map(|n| n as i32);
         let minimum_size = match size_value.get("type").and_then(Value::as_str) {
             Some("minecraft:three_layers_feature_size") => FeatureSize::Three {
                 limit: get_i32(size_value, "limit", 1),
@@ -176,8 +212,16 @@ impl TreeConfig {
             .into_iter()
             .flatten()
             .map(|decorator| {
-                let probability = decorator.get("probability").and_then(Value::as_f64).unwrap_or(0.0) as f32;
-                match decorator.get("type").and_then(Value::as_str).unwrap_or_default().trim_start_matches("minecraft:") {
+                let probability = decorator
+                    .get("probability")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32;
+                match decorator
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim_start_matches("minecraft:")
+                {
                     "beehive" => TreeDecorator::Beehive(probability),
                     "leave_vine" => TreeDecorator::LeaveVine(probability),
                     "trunk_vine" => TreeDecorator::TrunkVine,
@@ -189,11 +233,13 @@ impl TreeConfig {
                     "place_on_ground" => decorator
                         .get("block_state_provider")
                         .and_then(provider)
-                        .map_or(TreeDecorator::Other, |provider| TreeDecorator::PlaceOnGround {
-                            tries: get_i32(decorator, "tries", 128),
-                            radius: get_i32(decorator, "radius", 2),
-                            height: get_i32(decorator, "height", 1),
-                            provider,
+                        .map_or(TreeDecorator::Other, |provider| {
+                            TreeDecorator::PlaceOnGround {
+                                tries: get_i32(decorator, "tries", 128),
+                                radius: get_i32(decorator, "radius", 2),
+                                height: get_i32(decorator, "height", 1),
+                                provider,
+                            }
                         }),
                     _ => TreeDecorator::Other,
                 }
@@ -208,7 +254,10 @@ impl TreeConfig {
             foliage_placer,
             minimum_size,
             decorators,
-            ignore_vines: value.get("ignore_vines").and_then(Value::as_bool).unwrap_or(false),
+            ignore_vines: value
+                .get("ignore_vines")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
     }
 }
@@ -231,7 +280,12 @@ struct Attachment {
 
 impl Attachment {
     fn new(pos: Pos, radius_offset: i32, double_trunk: bool) -> Self {
-        Self { pos, radius_offset, height_offset: 0, double_trunk }
+        Self {
+            pos,
+            radius_offset,
+            height_offset: 0,
+            double_trunk,
+        }
     }
 }
 
@@ -242,7 +296,10 @@ fn valid_tree_pos(ctx: &Ctx<'_, '_>, pos: Pos) -> bool {
 }
 
 fn is_free(ctx: &Ctx<'_, '_>, pos: Pos) -> bool {
-    valid_tree_pos(ctx, pos) || ctx.blocks.in_tag(ctx.get(pos.0, pos.1, pos.2), "minecraft:logs")
+    valid_tree_pos(ctx, pos)
+        || ctx
+            .blocks
+            .in_tag(ctx.get(pos.0, pos.1, pos.2), "minecraft:logs")
 }
 
 fn is_air_or_leaves(ctx: &Ctx<'_, '_>, pos: Pos) -> bool {
@@ -254,7 +311,9 @@ impl TreeConfig {
     /// `TreeFeature.place`.
     pub fn place(&self, ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
         let mut placed = Placed::default();
-        if !self.do_place(ctx, origin, &mut placed) || (placed.trunks.is_empty() && placed.foliage.is_empty()) {
+        if !self.do_place(ctx, origin, &mut placed)
+            || (placed.trunks.is_empty() && placed.foliage.is_empty())
+        {
             return false;
         }
         let mut logs: Vec<Pos> = placed.trunks.iter().copied().collect();
@@ -281,7 +340,9 @@ impl TreeConfig {
             return false;
         }
         let min_clipped = match self.minimum_size {
-            FeatureSize::Two { min_clipped, .. } | FeatureSize::Three { min_clipped, .. } => min_clipped,
+            FeatureSize::Two { min_clipped, .. } | FeatureSize::Three { min_clipped, .. } => {
+                min_clipped
+            }
         };
         let clipped = self.max_free_tree_height(ctx, tree_height, origin);
         if clipped < tree_height && !min_clipped.is_some_and(|min| clipped >= min) {
@@ -296,14 +357,26 @@ impl TreeConfig {
 
     fn size_at_height(&self, tree_height: i32, y: i32) -> i32 {
         match self.minimum_size {
-            FeatureSize::Two { limit, lower, upper, .. } => {
+            FeatureSize::Two {
+                limit,
+                lower,
+                upper,
+                ..
+            } => {
                 if y < limit {
                     lower
                 } else {
                     upper
                 }
             }
-            FeatureSize::Three { limit, upper_limit, lower, middle, upper, .. } => {
+            FeatureSize::Three {
+                limit,
+                upper_limit,
+                lower,
+                middle,
+                upper,
+                ..
+            } => {
                 if y < limit {
                     lower
                 } else if y >= tree_height - upper_limit {
@@ -321,7 +394,10 @@ impl TreeConfig {
             for x in -r..=r {
                 for z in -r..=r {
                     let pos = (origin.0 + x, origin.1 + y, origin.2 + z);
-                    let vine = !self.ignore_vines && ctx.blocks.is(ctx.get(pos.0, pos.1, pos.2), "minecraft:vine");
+                    let vine = !self.ignore_vines
+                        && ctx
+                            .blocks
+                            .is(ctx.get(pos.0, pos.1, pos.2), "minecraft:vine");
                     if !is_free(ctx, pos) || vine {
                         return y - 2;
                     }
@@ -342,7 +418,13 @@ impl TreeConfig {
         }
     }
 
-    fn place_log_axis(&self, ctx: &mut Ctx<'_, '_>, pos: Pos, axis: Option<&str>, placed: &mut Placed) -> bool {
+    fn place_log_axis(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        pos: Pos,
+        axis: Option<&str>,
+        placed: &mut Placed,
+    ) -> bool {
         if !valid_tree_pos(ctx, pos) {
             return false;
         }
@@ -350,7 +432,10 @@ impl TreeConfig {
             return false;
         };
         if let Some(axis) = axis {
-            state = ctx.blocks.with_property(state, "axis", axis).unwrap_or(state);
+            state = ctx
+                .blocks
+                .with_property(state, "axis", axis)
+                .unwrap_or(state);
         }
         ctx.set(pos.0, pos.1, pos.2, state);
         placed.trunks.insert(pos);
@@ -367,7 +452,13 @@ impl TreeConfig {
         }
     }
 
-    fn place_trunk(&self, ctx: &mut Ctx<'_, '_>, height: i32, origin: Pos, placed: &mut Placed) -> Vec<Attachment> {
+    fn place_trunk(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        height: i32,
+        origin: Pos,
+        placed: &mut Placed,
+    ) -> Vec<Attachment> {
         let below = (origin.0, origin.1 - 1, origin.2);
         match &self.trunk_placer.kind {
             TrunkKind::Straight => {
@@ -375,7 +466,11 @@ impl TreeConfig {
                 for y in 0..height {
                     self.place_log(ctx, (origin.0, origin.1 + y, origin.2), placed);
                 }
-                vec![Attachment::new((origin.0, origin.1 + height, origin.2), 0, false)]
+                vec![Attachment::new(
+                    (origin.0, origin.1 + height, origin.2),
+                    0,
+                    false,
+                )]
             }
             TrunkKind::Forking => self.forking_trunk(ctx, height, origin, placed),
             TrunkKind::Giant => self.giant_trunk(ctx, height, origin, placed),
@@ -388,16 +483,27 @@ impl TreeConfig {
                     for b in 0..5 {
                         bx = (1.5 + angle.cos() * b as f32) as i32;
                         bz = (1.5 + angle.sin() * b as f32) as i32;
-                        self.place_log(ctx, (origin.0 + bx, origin.1 + branch - 3 + b / 2, origin.2 + bz), placed);
+                        self.place_log(
+                            ctx,
+                            (origin.0 + bx, origin.1 + branch - 3 + b / 2, origin.2 + bz),
+                            placed,
+                        );
                     }
-                    attachments.push(Attachment::new((origin.0 + bx, origin.1 + branch, origin.2 + bz), -2, false));
+                    attachments.push(Attachment::new(
+                        (origin.0 + bx, origin.1 + branch, origin.2 + bz),
+                        -2,
+                        false,
+                    ));
                     branch -= 2 + ctx.random.next_int_bounded(4);
                 }
                 attachments
             }
             TrunkKind::DarkOak => self.dark_oak_trunk(ctx, height, origin, placed),
             TrunkKind::Fancy => self.fancy_trunk(ctx, height, origin, placed),
-            TrunkKind::Bending { min_height_for_leaves, bend_length } => {
+            TrunkKind::Bending {
+                min_height_for_leaves,
+                bend_length,
+            } => {
                 let direction = HORIZONTAL[ctx.random.next_int_bounded(4) as usize];
                 let log_height = height - 1;
                 let mut pos = origin;
@@ -428,7 +534,13 @@ impl TreeConfig {
         }
     }
 
-    fn forking_trunk(&self, ctx: &mut Ctx<'_, '_>, height: i32, origin: Pos, placed: &mut Placed) -> Vec<Attachment> {
+    fn forking_trunk(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        height: i32,
+        origin: Pos,
+        placed: &mut Placed,
+    ) -> Vec<Attachment> {
         self.place_below_trunk(ctx, (origin.0, origin.1 - 1, origin.2), placed);
         let mut attachments = Vec::new();
         let lean = HORIZONTAL[ctx.random.next_int_bounded(4) as usize];
@@ -476,7 +588,13 @@ impl TreeConfig {
         attachments
     }
 
-    fn giant_trunk(&self, ctx: &mut Ctx<'_, '_>, height: i32, origin: Pos, placed: &mut Placed) -> Vec<Attachment> {
+    fn giant_trunk(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        height: i32,
+        origin: Pos,
+        placed: &mut Placed,
+    ) -> Vec<Attachment> {
         let below = (origin.0, origin.1 - 1, origin.2);
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             self.place_below_trunk(ctx, (below.0 + dx, below.1, below.2 + dz), placed);
@@ -489,10 +607,20 @@ impl TreeConfig {
                 self.place_log_if_free(ctx, (origin.0, origin.1 + hh, origin.2 + 1), placed);
             }
         }
-        vec![Attachment::new((origin.0, origin.1 + height, origin.2), 0, true)]
+        vec![Attachment::new(
+            (origin.0, origin.1 + height, origin.2),
+            0,
+            true,
+        )]
     }
 
-    fn dark_oak_trunk(&self, ctx: &mut Ctx<'_, '_>, height: i32, origin: Pos, placed: &mut Placed) -> Vec<Attachment> {
+    fn dark_oak_trunk(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        height: i32,
+        origin: Pos,
+        placed: &mut Placed,
+    ) -> Vec<Attachment> {
         let below = (origin.0, origin.1 - 1, origin.2);
         for (dx, dz) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             self.place_below_trunk(ctx, (below.0 + dx, below.1, below.2 + dz), placed);
@@ -519,7 +647,9 @@ impl TreeConfig {
         let mut attachments = vec![Attachment::new((tx, ey, tz), 0, true)];
         for ox in -1..=2 {
             for oz in -1..=2 {
-                if (!(0..=1).contains(&ox) || !(0..=1).contains(&oz)) && ctx.random.next_int_bounded(3) == 0 {
+                if (!(0..=1).contains(&ox) || !(0..=1).contains(&oz))
+                    && ctx.random.next_int_bounded(3) == 0
+                {
                     let length = ctx.random.next_int_bounded(3) + 2;
                     for branch_y in 0..length {
                         self.place_log(ctx, (x + ox, ey - branch_y - 1, z + oz), placed);
@@ -531,14 +661,21 @@ impl TreeConfig {
         attachments
     }
 
-    fn fancy_trunk(&self, ctx: &mut Ctx<'_, '_>, tree_height: i32, origin: Pos, placed: &mut Placed) -> Vec<Attachment> {
+    fn fancy_trunk(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        tree_height: i32,
+        origin: Pos,
+        placed: &mut Placed,
+    ) -> Vec<Attachment> {
         let height = tree_height + 2;
         let trunk_height = (f64::from(height) * 0.618).floor() as i32;
         self.place_below_trunk(ctx, (origin.0, origin.1 - 1, origin.2), placed);
         let clusters_per_y = 1.min((1.382 + (f64::from(height) / 13.0).powi(2)).floor() as i32);
         let trunk_top = origin.1 + trunk_height;
         let mut relative_y = height - 5;
-        let mut coords: Vec<(Pos, i32)> = vec![((origin.0, origin.1 + relative_y, origin.2), trunk_top)];
+        let mut coords: Vec<(Pos, i32)> =
+            vec![((origin.0, origin.1 + relative_y, origin.2), trunk_top)];
         while relative_y >= 0 {
             let shape = tree_shape(height, relative_y);
             if shape >= 0.0 {
@@ -547,13 +684,22 @@ impl TreeConfig {
                     let angle = f64::from(ctx.random.next_float() * 2.0) * std::f64::consts::PI;
                     let x = radius * angle.sin() + 0.5;
                     let z = radius * angle.cos() + 0.5;
-                    let start = (origin.0 + x.floor() as i32, origin.1 + relative_y - 1, origin.2 + z.floor() as i32);
+                    let start = (
+                        origin.0 + x.floor() as i32,
+                        origin.1 + relative_y - 1,
+                        origin.2 + z.floor() as i32,
+                    );
                     let end = (start.0, start.1 + 5, start.2);
                     if self.make_limb(ctx, start, end, false, placed) {
                         let dx = origin.0 - start.0;
                         let dz = origin.2 - start.2;
-                        let branch_height = f64::from(start.1) - f64::from(dx * dx + dz * dz).sqrt() * 0.381;
-                        let branch_top = if branch_height > f64::from(trunk_top) { trunk_top } else { branch_height as i32 };
+                        let branch_height =
+                            f64::from(start.1) - f64::from(dx * dx + dz * dz).sqrt() * 0.381;
+                        let branch_top = if branch_height > f64::from(trunk_top) {
+                            trunk_top
+                        } else {
+                            branch_height as i32
+                        };
                         let base = (origin.0, branch_top, origin.2);
                         if self.make_limb(ctx, base, start, false, placed) {
                             coords.push((start, base.1));
@@ -563,7 +709,13 @@ impl TreeConfig {
             }
             relative_y -= 1;
         }
-        self.make_limb(ctx, origin, (origin.0, origin.1 + trunk_height, origin.2), true, placed);
+        self.make_limb(
+            ctx,
+            origin,
+            (origin.0, origin.1 + trunk_height, origin.2),
+            true,
+            placed,
+        );
         let trim = |local_y: i32| f64::from(local_y) >= f64::from(height) * 0.2;
         for (end, branch_base) in &coords {
             let base = (origin.0, *branch_base, origin.2);
@@ -578,7 +730,14 @@ impl TreeConfig {
             .collect()
     }
 
-    fn make_limb(&self, ctx: &mut Ctx<'_, '_>, start: Pos, end: Pos, place: bool, placed: &mut Placed) -> bool {
+    fn make_limb(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        start: Pos,
+        end: Pos,
+        place: bool,
+        placed: &mut Placed,
+    ) -> bool {
         if !place && start == end {
             return true;
         }
@@ -590,7 +749,11 @@ impl TreeConfig {
             }
             return true;
         }
-        let (dx, dy, dz) = (delta.0 as f32 / steps as f32, delta.1 as f32 / steps as f32, delta.2 as f32 / steps as f32);
+        let (dx, dy, dz) = (
+            delta.0 as f32 / steps as f32,
+            delta.1 as f32 / steps as f32,
+            delta.2 as f32 / steps as f32,
+        );
         for i in 0..=steps {
             let pos = (
                 start.0 + (0.5 + i as f32 * dx).floor() as i32,
@@ -601,7 +764,15 @@ impl TreeConfig {
                 let xdiff = (pos.0 - start.0).abs();
                 let zdiff = (pos.2 - start.2).abs();
                 let max = xdiff.max(zdiff);
-                let axis = if max > 0 { if xdiff == max { "x" } else { "z" } } else { "y" };
+                let axis = if max > 0 {
+                    if xdiff == max {
+                        "x"
+                    } else {
+                        "z"
+                    }
+                } else {
+                    "y"
+                };
                 self.place_log_axis(ctx, pos, Some(axis), placed);
             } else if !is_free(ctx, pos) {
                 return false;
@@ -614,11 +785,17 @@ impl TreeConfig {
 
     fn foliage_height(&self, ctx: &mut Ctx<'_, '_>, tree_height: i32) -> i32 {
         match &self.foliage_placer.kind {
-            FoliageKind::Blob(height) | FoliageKind::Fancy(height) | FoliageKind::Bush(height) | FoliageKind::MegaJungle(height) => *height,
-            FoliageKind::Spruce(trunk_height) => 4.max(tree_height - trunk_height.sample(ctx.random)),
-            FoliageKind::Pine(height) | FoliageKind::MegaPine(height) | FoliageKind::RandomSpread(height, _) | FoliageKind::Cherry(height) => {
-                height.sample(ctx.random)
+            FoliageKind::Blob(height)
+            | FoliageKind::Fancy(height)
+            | FoliageKind::Bush(height)
+            | FoliageKind::MegaJungle(height) => *height,
+            FoliageKind::Spruce(trunk_height) => {
+                4.max(tree_height - trunk_height.sample(ctx.random))
             }
+            FoliageKind::Pine(height)
+            | FoliageKind::MegaPine(height)
+            | FoliageKind::RandomSpread(height, _)
+            | FoliageKind::Cherry(height) => height.sample(ctx.random),
             FoliageKind::Acacia => 0,
             FoliageKind::DarkOak => 4,
         }
@@ -632,11 +809,25 @@ impl TreeConfig {
         }
     }
 
-    fn should_skip(&self, ctx: &mut Ctx<'_, '_>, dx: i32, y: i32, dz: i32, radius: i32, double_trunk: bool) -> bool {
+    fn should_skip(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        dx: i32,
+        y: i32,
+        dz: i32,
+        radius: i32,
+        double_trunk: bool,
+    ) -> bool {
         match self.foliage_placer.kind {
-            FoliageKind::Blob(_) | FoliageKind::Cherry(_) => dx == radius && dz == radius && (ctx.random.next_int_bounded(2) == 0 || y == 0),
-            FoliageKind::Spruce(_) | FoliageKind::Pine(_) => dx == radius && dz == radius && radius > 0,
-            FoliageKind::MegaPine(_) | FoliageKind::MegaJungle(_) => dx + dz >= 7 || dx * dx + dz * dz > radius * radius,
+            FoliageKind::Blob(_) | FoliageKind::Cherry(_) => {
+                dx == radius && dz == radius && (ctx.random.next_int_bounded(2) == 0 || y == 0)
+            }
+            FoliageKind::Spruce(_) | FoliageKind::Pine(_) => {
+                dx == radius && dz == radius && radius > 0
+            }
+            FoliageKind::MegaPine(_) | FoliageKind::MegaJungle(_) => {
+                dx + dz >= 7 || dx * dx + dz * dz > radius * radius
+            }
             FoliageKind::Acacia => {
                 if y == 0 {
                     (dx > 1 || dz > 1) && dx != 0 && dz != 0
@@ -644,7 +835,9 @@ impl TreeConfig {
                     dx == radius && dz == radius && radius > 0
                 }
             }
-            FoliageKind::Fancy(_) => (dx as f32 + 0.5).powi(2) + (dz as f32 + 0.5).powi(2) > (radius * radius) as f32,
+            FoliageKind::Fancy(_) => {
+                (dx as f32 + 0.5).powi(2) + (dz as f32 + 0.5).powi(2) > (radius * radius) as f32
+            }
             FoliageKind::DarkOak => {
                 if y == -1 && !double_trunk {
                     dx == radius && dz == radius
@@ -652,12 +845,22 @@ impl TreeConfig {
                     y == 1 && dx + dz > radius * 2 - 2
                 }
             }
-            FoliageKind::Bush(_) => dx == radius && dz == radius && ctx.random.next_int_bounded(2) == 0,
+            FoliageKind::Bush(_) => {
+                dx == radius && dz == radius && ctx.random.next_int_bounded(2) == 0
+            }
             FoliageKind::RandomSpread(..) => false,
         }
     }
 
-    fn should_skip_signed(&self, ctx: &mut Ctx<'_, '_>, dx: i32, y: i32, dz: i32, radius: i32, double_trunk: bool) -> bool {
+    fn should_skip_signed(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        dx: i32,
+        y: i32,
+        dz: i32,
+        radius: i32,
+        double_trunk: bool,
+    ) -> bool {
         if matches!(self.foliage_placer.kind, FoliageKind::DarkOak)
             && y == 0
             && double_trunk
@@ -674,7 +877,15 @@ impl TreeConfig {
         self.should_skip(ctx, min_dx, y, min_dz, radius, double_trunk)
     }
 
-    fn place_leaves_row(&self, ctx: &mut Ctx<'_, '_>, origin: Pos, radius: i32, y: i32, double_trunk: bool, placed: &mut Placed) {
+    fn place_leaves_row(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        origin: Pos,
+        radius: i32,
+        y: i32,
+        double_trunk: bool,
+        placed: &mut Placed,
+    ) {
         let offset = i32::from(double_trunk);
         for dx in -radius..=radius + offset {
             for dz in -radius..=radius + offset {
@@ -696,15 +907,29 @@ impl TreeConfig {
             return false;
         };
         if ctx.blocks.property(state, "waterlogged").is_some() {
-            let water = if ctx.is_water_source(current) { "true" } else { "false" };
-            state = ctx.blocks.with_property(state, "waterlogged", water).unwrap_or(state);
+            let water = if ctx.is_water_source(current) {
+                "true"
+            } else {
+                "false"
+            };
+            state = ctx
+                .blocks
+                .with_property(state, "waterlogged", water)
+                .unwrap_or(state);
         }
         ctx.set(pos.0, pos.1, pos.2, state);
         placed.foliage.insert(pos);
         true
     }
 
-    fn create_foliage(&self, ctx: &mut Ctx<'_, '_>, at: Attachment, foliage_height: i32, leaf_radius: i32, placed: &mut Placed) {
+    fn create_foliage(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        at: Attachment,
+        foliage_height: i32,
+        leaf_radius: i32,
+        placed: &mut Placed,
+    ) {
         let offset = self.foliage_placer.offset.sample(ctx.random);
         let pos = at.pos;
         let double = at.double_trunk;
@@ -729,7 +954,8 @@ impl TreeConfig {
             FoliageKind::Fancy(_) => {
                 let mut yo = offset;
                 while yo >= offset - foliage_height {
-                    let radius = leaf_radius + i32::from(yo != offset && yo != offset - foliage_height);
+                    let radius =
+                        leaf_radius + i32::from(yo != offset && yo != offset - foliage_height);
                     self.place_leaves_row(ctx, pos, radius, yo, double, placed);
                     yo -= 1;
                 }
@@ -767,17 +993,37 @@ impl TreeConfig {
                 let mut previous = 0;
                 for yy in (pos.1 - with_offset + offset)..=(pos.1 + offset) {
                     let yo = pos.1 - yy;
-                    let smooth = leaf_radius + at.radius_offset + (yo as f32 / with_offset.max(1) as f32 * 3.5).floor() as i32;
-                    let jagged = if yo > 0 && smooth == previous && yy & 1 == 0 { smooth + 1 } else { smooth };
+                    let smooth = leaf_radius
+                        + at.radius_offset
+                        + (yo as f32 / with_offset.max(1) as f32 * 3.5).floor() as i32;
+                    let jagged = if yo > 0 && smooth == previous && yy & 1 == 0 {
+                        smooth + 1
+                    } else {
+                        smooth
+                    };
                     self.place_leaves_row(ctx, (pos.0, yy, pos.2), jagged, 0, double, placed);
                     previous = smooth;
                 }
             }
             FoliageKind::Acacia => {
                 let top = (pos.0, pos.1 + offset, pos.2);
-                self.place_leaves_row(ctx, top, leaf_radius + at.radius_offset, -1 - with_offset, double, placed);
+                self.place_leaves_row(
+                    ctx,
+                    top,
+                    leaf_radius + at.radius_offset,
+                    -1 - with_offset,
+                    double,
+                    placed,
+                );
                 self.place_leaves_row(ctx, top, leaf_radius - 1, -with_offset, double, placed);
-                self.place_leaves_row(ctx, top, leaf_radius + at.radius_offset - 1, 0, double, placed);
+                self.place_leaves_row(
+                    ctx,
+                    top,
+                    leaf_radius + at.radius_offset - 1,
+                    0,
+                    double,
+                    placed,
+                );
             }
             FoliageKind::DarkOak => {
                 let top = (pos.0, pos.1 + offset, pos.2);
@@ -794,7 +1040,11 @@ impl TreeConfig {
                 }
             }
             FoliageKind::MegaJungle(_) => {
-                let leaf_height = if double { foliage_height } else { 1 + ctx.random.next_int_bounded(2) } + at.height_offset;
+                let leaf_height = if double {
+                    foliage_height
+                } else {
+                    1 + ctx.random.next_int_bounded(2)
+                } + at.height_offset;
                 let mut yo = offset;
                 while yo >= offset - leaf_height {
                     let radius = leaf_radius + at.radius_offset + 1 - yo;
@@ -817,7 +1067,14 @@ impl TreeConfig {
 
     // ---- decoradores ------------------------------------------------------
 
-    fn decorate(&self, ctx: &mut Ctx<'_, '_>, decorator: &TreeDecorator, logs: &[Pos], leaves: &[Pos], placed: &mut Placed) {
+    fn decorate(
+        &self,
+        ctx: &mut Ctx<'_, '_>,
+        decorator: &TreeDecorator,
+        logs: &[Pos],
+        leaves: &[Pos],
+        placed: &mut Placed,
+    ) {
         let vine = |ctx: &Ctx<'_, '_>, side: &str| {
             ctx.blocks
                 .default_state("minecraft:vine")
@@ -829,7 +1086,12 @@ impl TreeConfig {
             placed.decorations.insert(pos);
         };
         // Lado de la enredadera que mira al bloque del que cuelga: oeste → `east`...
-        let sides = [((-1, 0), "east"), ((1, 0), "west"), ((0, -1), "south"), ((0, 1), "north")];
+        let sides = [
+            ((-1, 0), "east"),
+            ((1, 0), "west"),
+            ((0, -1), "south"),
+            ((0, 1), "north"),
+        ];
         match decorator {
             TreeDecorator::Beehive(probability) => {
                 // La colmena necesita una entidad de bloque con abejas: solo se gasta la
@@ -877,7 +1139,12 @@ impl TreeConfig {
                 }
                 let base_y = logs[0].1;
                 for log in logs.iter().filter(|log| log.1 - base_y <= 2) {
-                    for ((dx, dz), facing) in [((0, -1), "south"), ((1, 0), "west"), ((0, 1), "north"), ((-1, 0), "east")] {
+                    for ((dx, dz), facing) in [
+                        ((0, -1), "south"),
+                        ((1, 0), "west"),
+                        ((0, 1), "north"),
+                        ((-1, 0), "east"),
+                    ] {
                         if ctx.random.next_float() <= 0.25 {
                             let pos = (log.0 + dx, log.1, log.2 + dz);
                             if air(ctx, pos) {
@@ -886,7 +1153,9 @@ impl TreeConfig {
                                     .blocks
                                     .default_state("minecraft:cocoa")
                                     .and_then(|state| ctx.blocks.with_property(state, "age", &age))
-                                    .and_then(|state| ctx.blocks.with_property(state, "facing", facing))
+                                    .and_then(|state| {
+                                        ctx.blocks.with_property(state, "facing", facing)
+                                    })
                                 {
                                     set(ctx, pos, state, placed);
                                 }
@@ -902,23 +1171,39 @@ impl TreeConfig {
                 let bases: Vec<Pos> = logs.iter().filter(|log| log.1 == min_y).copied().collect();
                 for pos in bases {
                     for corner in [(-1, -1), (2, -1), (-1, 2), (2, 2)] {
-                        alter_circle(ctx, provider, (pos.0 + corner.0, pos.1, pos.2 + corner.1), placed);
+                        alter_circle(
+                            ctx,
+                            provider,
+                            (pos.0 + corner.0, pos.1, pos.2 + corner.1),
+                            placed,
+                        );
                     }
                     for _ in 0..5 {
                         let placement = ctx.random.next_int_bounded(64);
                         let (xx, zz) = (placement % 8, placement / 8);
                         if xx == 0 || xx == 7 || zz == 0 || zz == 7 {
-                            alter_circle(ctx, provider, (pos.0 - 3 + xx, pos.1, pos.2 - 3 + zz), placed);
+                            alter_circle(
+                                ctx,
+                                provider,
+                                (pos.0 - 3 + xx, pos.1, pos.2 - 3 + zz),
+                                placed,
+                            );
                         }
                     }
                 }
             }
-            TreeDecorator::PlaceOnGround { tries, radius, height, provider } => {
+            TreeDecorator::PlaceOnGround {
+                tries,
+                radius,
+                height,
+                provider,
+            } => {
                 let Some(first) = logs.first() else {
                     return;
                 };
                 let min_y = first.1;
-                let (mut min_x, mut max_x, mut min_z, mut max_z) = (first.0, first.0, first.2, first.2);
+                let (mut min_x, mut max_x, mut min_z, mut max_z) =
+                    (first.0, first.0, first.2, first.2);
                 for log in logs.iter().filter(|log| log.1 == min_y) {
                     min_x = min_x.min(log.0);
                     max_x = max_x.max(log.0);
@@ -932,10 +1217,16 @@ impl TreeConfig {
                     let above = ctx.get(x, y + 1, z);
                     let ground = ctx.get(x, y, z);
                     let open = ctx.is_air(above) || ctx.blocks.is(above, "minecraft:vine");
-                    let no_leaves = ctx
-                        .region
-                        .height_at(super::region::HeightmapKind::MotionBlockingNoLeaves, x, z);
-                    if open && ctx.is_solid(ground) && !ctx.blocks.in_tag(ground, "minecraft:leaves") && no_leaves <= y + 1 {
+                    let no_leaves = ctx.region.height_at(
+                        super::region::HeightmapKind::MotionBlockingNoLeaves,
+                        x,
+                        z,
+                    );
+                    if open
+                        && ctx.is_solid(ground)
+                        && !ctx.blocks.in_tag(ground, "minecraft:leaves")
+                        && no_leaves <= y + 1
+                    {
                         if let Some(state) = provider.state(ctx, x, y + 1, z) {
                             set(ctx, (x, y + 1, z), state, placed);
                         }
@@ -976,7 +1267,14 @@ fn update_leaves(ctx: &mut Ctx<'_, '_>, placed: &Placed) {
     for step in 1..7 {
         let mut next = Vec::new();
         for pos in frontier {
-            for (dx, dy, dz) in [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)] {
+            for (dx, dy, dz) in [
+                (1, 0, 0),
+                (-1, 0, 0),
+                (0, 1, 0),
+                (0, -1, 0),
+                (0, 0, 1),
+                (0, 0, -1),
+            ] {
                 let neighbor = (pos.0 + dx, pos.1 + dy, pos.2 + dz);
                 if distance.contains_key(&neighbor) || !placed.foliage.contains(&neighbor) {
                     continue;
@@ -992,7 +1290,10 @@ fn update_leaves(ctx: &mut Ctx<'_, '_>, placed: &Placed) {
             continue;
         }
         let state = ctx.get(pos.0, pos.1, pos.2);
-        if let Some(updated) = ctx.blocks.with_property(state, "distance", &step.to_string()) {
+        if let Some(updated) = ctx
+            .blocks
+            .with_property(state, "distance", &step.to_string())
+        {
             ctx.set(pos.0, pos.1, pos.2, updated);
         }
     }

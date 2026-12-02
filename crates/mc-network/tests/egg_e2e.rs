@@ -87,7 +87,9 @@ fn read_packet(stream: &mut TcpStream, compressed: bool) -> Option<(u32, Vec<u8>
             cursor.to_vec()
         } else {
             let mut out = Vec::with_capacity(data_length);
-            flate2::read::ZlibDecoder::new(cursor).read_to_end(&mut out).ok()?;
+            flate2::read::ZlibDecoder::new(cursor)
+                .read_to_end(&mut out)
+                .ok()?;
             out
         }
     } else {
@@ -123,7 +125,9 @@ fn wait_for(stream: &mut TcpStream, compressed: bool, id: u32) {
 fn join(name: &str) -> (TcpStream, bool) {
     let mut stream = TcpStream::connect("127.0.0.1:25565").unwrap();
     stream.set_nodelay(true).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let mut handshake = Vec::new();
     varint(&mut handshake, 777);
     string(&mut handshake, "localhost");
@@ -192,7 +196,9 @@ fn a_sheep_egg_pressed_on_the_floor_spawns_a_sheep() {
     varint(&mut use_on, 7);
     send(&mut stream, compressed, 0x42, &use_on);
 
-    stream.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(1)))
+        .unwrap();
     // AddEntity (0x01): id, uuid (16 bytes), tipo, x, y, z. Buscamos la oveja (114) en la casilla pulsada.
     let mut found = Vec::new();
     let mut ids = Vec::new();
@@ -210,10 +216,16 @@ fn a_sheep_egg_pressed_on_the_floor_spawns_a_sheep() {
         let z = f64::from_be_bytes(cursor[16..24].try_into().unwrap());
         found.push((entity_type, x, y, z));
     }
-    println!("EGG ids sin AddEntity: {:?}", ids.iter().filter(|id| **id != 0x01).collect::<Vec<_>>());
+    println!(
+        "EGG ids sin AddEntity: {:?}",
+        ids.iter().filter(|id| **id != 0x01).collect::<Vec<_>>()
+    );
     println!("EGG AddEntity: {found:?}");
     assert!(
-        found.iter().any(|&(kind, x, y, z)| kind == 114 && (x - 0.5).abs() < 0.01 && (y - 70.0).abs() < 0.01 && (z - 0.5).abs() < 0.01),
+        found.iter().any(|&(kind, x, y, z)| kind == 114
+            && (x - 0.5).abs() < 0.01
+            && (y - 70.0).abs() < 0.01
+            && (z - 0.5).abs() < 0.01),
         "no apareció la oveja en (0.5, 70, 0.5)"
     );
 }

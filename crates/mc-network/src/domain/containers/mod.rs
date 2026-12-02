@@ -19,7 +19,9 @@ pub enum MenuKind {
     /// `InventoryMenu`: el inventario propio, con la rejilla 2×2.
     Player,
     /// Cofre, barril, cofre de ender o cofre doble: `rows` filas de 9.
-    Generic { rows: usize },
+    Generic {
+        rows: usize,
+    },
     /// Dispensador y soltador.
     Generic3x3,
     Hopper,

@@ -1,5 +1,5 @@
 //! Códec de los paquetes de la fase 6 (`domain::progression_packets`). Ids de 26.3
-//! sacados del orden de `GameProtocols` (verificados contra `original/`).
+//! sacados del orden de `GameProtocols` de 26.3.
 
 use serde_json::Value;
 
@@ -68,7 +68,9 @@ fn write_nbt_payload(out: &mut Vec<u8>, value: &Value) {
         Value::Number(number) if number.is_i64() => {
             out.extend_from_slice(&(number.as_i64().unwrap_or(0) as i32).to_be_bytes())
         }
-        Value::Number(number) => out.extend_from_slice(&number.as_f64().unwrap_or(0.0).to_be_bytes()),
+        Value::Number(number) => {
+            out.extend_from_slice(&number.as_f64().unwrap_or(0.0).to_be_bytes())
+        }
         Value::String(text) => write_nbt_string(out, text),
         Value::Null => write_nbt_string(out, ""),
         Value::Array(values) => {
@@ -110,7 +112,8 @@ fn write_nbt_payload(out: &mut Vec<u8>, value: &Value) {
 
 /// Un texto en JSON (`{"translate": ...}` o una cadena) como NBT de red.
 pub fn text_nbt(json: &str) -> Vec<u8> {
-    let value: Value = serde_json::from_str(json).unwrap_or_else(|_| Value::String(json.to_owned()));
+    let value: Value =
+        serde_json::from_str(json).unwrap_or_else(|_| Value::String(json.to_owned()));
     let mut out = vec![nbt_kind(&value)];
     write_nbt_payload(&mut out, &value);
     out
@@ -167,7 +170,10 @@ fn write_holder_set(out: &mut Vec<u8>, items: &[i32]) {
 fn write_recipe_display(out: &mut Vec<u8>, entry: &RecipeDisplayWire, stations: &Stations) {
     varint::write(out, entry.id);
     match &entry.display {
-        RecipeDisplayKind::Shapeless { ingredients, result } => {
+        RecipeDisplayKind::Shapeless {
+            ingredients,
+            result,
+        } => {
             varint::write(out, 0);
             varint::write(out, ingredients.len() as i32);
             for ingredient in ingredients {
@@ -492,7 +498,10 @@ pub fn encode(out: &mut Vec<u8>, packet: &ProgressionPacket) {
 }
 
 /// Paquetes del cliente de la fase 6. `None` si el id no es de los suyos.
-pub fn decode(id: i32, reader: &mut Reader<'_>) -> Result<Option<ProgressionServerbound>, CodecError> {
+pub fn decode(
+    id: i32,
+    reader: &mut Reader<'_>,
+) -> Result<Option<ProgressionServerbound>, CodecError> {
     Ok(Some(match id {
         SERVERBOUND_RENAME_ITEM => ProgressionServerbound::RenameItem {
             name: reader.read_string(32767)?,
@@ -509,11 +518,13 @@ pub fn decode(id: i32, reader: &mut Reader<'_>) -> Result<Option<ProgressionServ
                 tab,
             }
         }
-        SERVERBOUND_RECIPE_BOOK_CHANGE_SETTINGS => ProgressionServerbound::RecipeBookChangeSettings {
-            book: reader.read_varint()?,
-            open: reader.read_bool()?,
-            filtering: reader.read_bool()?,
-        },
+        SERVERBOUND_RECIPE_BOOK_CHANGE_SETTINGS => {
+            ProgressionServerbound::RecipeBookChangeSettings {
+                book: reader.read_varint()?,
+                open: reader.read_bool()?,
+                filtering: reader.read_bool()?,
+            }
+        }
         SERVERBOUND_RECIPE_BOOK_SEEN_RECIPE => ProgressionServerbound::RecipeBookSeenRecipe {
             recipe: reader.read_varint()?,
         },

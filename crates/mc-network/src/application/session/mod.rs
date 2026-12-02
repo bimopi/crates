@@ -5,37 +5,37 @@ use std::sync::mpsc::Receiver;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use crate::application::dimensions::Dimensions;
 use crate::domain::block_interaction::{self, Interaction};
 use crate::domain::block_items;
-use crate::domain::block_ray::{self, RayHit};
 use crate::domain::block_palette;
+use crate::domain::block_ray::{self, RayHit};
+use crate::domain::dimensions::respawn::{self, RespawnPoint};
+use crate::domain::dimensions::{self, end_portal, nether_portal, Dimension};
 use crate::domain::direction::offset_for;
 use crate::domain::flat_world::{
     chunk_coord, chunks_around, BIOME_REGISTRY, BLOCK_STATE_AIR, DIMENSION_TYPE_REGISTRY,
     MAX_VIEW_DISTANCE,
 };
-use crate::domain::mobs::{self, MobKind};
 use crate::domain::fluid;
 use crate::domain::food_items;
 use crate::domain::game_version::GameVersion;
 use crate::domain::inventory::{self, ContainerInput, Inventory};
 use crate::domain::java_client_protocol::{route_for_server, JavaClientRoute};
+use crate::domain::mobs::{self, MobKind};
 use crate::domain::neighbor_updates;
 use crate::domain::redstone;
-use crate::domain::{fire, placement_rules};
 use crate::domain::survival::{self, Breath, Hazard, Vitals};
 use crate::domain::tnt;
 use crate::domain::world_rules::WorldRules;
-use crate::application::dimensions::Dimensions;
-use crate::domain::dimensions::respawn::{self, RespawnPoint};
-use crate::domain::dimensions::{self, end_portal, nether_portal, Dimension};
-use crate::domain::{heightmap, item_ids};
 use crate::domain::{
-    falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent, ClientboundPacket,
-    ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage,
+    falling_entity_uuid, is_valid_player_name, light_dependents, BlockCoord, ClientIntent,
+    ClientboundPacket, ConfigurationStage, GroundDrop, ItemStack, KnownPack, LoginStage,
     PlayerSnapshot, ProtocolState, RegistryCatalog, ServerboundPacket, Uuid, WorldState,
     FALLING_ENTITY_TYPE,
 };
+use crate::domain::{fire, placement_rules};
+use crate::domain::{heightmap, item_ids};
 use crate::ports::transport::Received;
 use crate::ports::{
     BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerRegistry, PlayerStore, ProfileResolver,
@@ -80,7 +80,10 @@ const PLAYER_ACTION_SWAP_ITEM_WITH_OFFHAND: i32 = 7;
 pub enum SessionError {
     Io(io::Error),
     Codec(CodecError),
-    MissingRegistryEntry { registry: String, entry: String },
+    MissingRegistryEntry {
+        registry: String,
+        entry: String,
+    },
     /// El generador de terreno de vanilla no se pudo cargar o falló.
     Worldgen(String),
 }

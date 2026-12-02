@@ -55,7 +55,10 @@ mod tests {
         assert_eq!(apple.len(), 2);
         assert_eq!(apple[0].effect.effect, Effect::REGENERATION);
         assert_eq!(apple[0].effect.amplifier, 1);
-        assert_eq!(food_effects("enchanted_golden_apple")[3].effect.amplifier, 3);
+        assert_eq!(
+            food_effects("enchanted_golden_apple")[3].effect.amplifier,
+            3
+        );
         assert_eq!(food_effects("rotten_flesh")[0].chance, 0.8);
         assert!(food_effects("bread").is_empty());
     }

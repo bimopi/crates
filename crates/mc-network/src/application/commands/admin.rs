@@ -9,7 +9,8 @@ use mc_commands::domain::error::{CommandError, CommandResult};
 use mc_commands::domain::text::Text;
 
 use super::{
-    display_name, name_list, ok, order, players, profiles, success, Host, LEVEL_ADMINS, LEVEL_OWNERS,
+    display_name, name_list, ok, order, players, profiles, success, Host, LEVEL_ADMINS,
+    LEVEL_OWNERS,
 };
 use crate::application::hub::{unix_now, uuid_value, PlayerOrder};
 
@@ -77,7 +78,10 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             .then(literal("on").executes(whitelist_on))
             .then(literal("off").executes(whitelist_off))
             .then(literal("list").executes(whitelist_list))
-            .then(literal("add").then(argument("targets", ArgumentType::GameProfile).executes(whitelist_add)))
+            .then(
+                literal("add")
+                    .then(argument("targets", ArgumentType::GameProfile).executes(whitelist_add)),
+            )
             .then(
                 literal("remove").then(
                     argument("targets", ArgumentType::GameProfile)
@@ -93,7 +97,11 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             .executes(save_all)
             .then(literal("flush").executes(save_all)),
     );
-    dispatcher.register(literal("save-off").requires(LEVEL_OWNERS).executes(save_off));
+    dispatcher.register(
+        literal("save-off")
+            .requires(LEVEL_OWNERS)
+            .executes(save_off),
+    );
     dispatcher.register(literal("save-on").requires(LEVEL_OWNERS).executes(save_on));
     dispatcher.register(literal("stop").requires(LEVEL_OWNERS).executes(stop));
 }
@@ -160,14 +168,19 @@ fn kick(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     for target in &targets {
         order(host, target.entity_id, PlayerOrder::Kick(reason.clone()));
         let name = display_name(host, &target.name);
-        success(host, Text::translatable("commands.kick.success", vec![name, reason.clone()]), true);
+        success(
+            host,
+            Text::translatable("commands.kick.success", vec![name, reason.clone()]),
+            true,
+        );
     }
     ok(targets.len())
 }
 
 fn ban(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let targets = profiles(host, context, "targets")?;
-    let (reason, reason_text) = reason_or_default(context, "multiplayer.disconnect.banned.reason.default");
+    let (reason, reason_text) =
+        reason_or_default(context, "multiplayer.disconnect.banned.reason.default");
     let source = host.source().name.clone();
     let mut count = 0;
     for (name, uuid) in targets {
@@ -187,11 +200,18 @@ fn ban(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         count += 1;
         success(
             host,
-            Text::translatable("commands.ban.success", vec![Text::literal(name.clone()), reason_text.clone()]),
+            Text::translatable(
+                "commands.ban.success",
+                vec![Text::literal(name.clone()), reason_text.clone()],
+            ),
             true,
         );
         if let Some(online) = host.hub().player_by_name(&name) {
-            order(host, online.entity_id, PlayerOrder::Kick(Text::key("multiplayer.disconnect.banned")));
+            order(
+                host,
+                online.entity_id,
+                PlayerOrder::Kick(Text::key("multiplayer.disconnect.banned")),
+            );
         }
     }
     if count == 0 {
@@ -206,12 +226,17 @@ fn ban_ip(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let ip = if target.parse::<std::net::IpAddr>().is_ok() {
         target
     } else {
-        match host.hub().player_by_name(&target).and_then(|player| player.address) {
+        match host
+            .hub()
+            .player_by_name(&target)
+            .and_then(|player| player.address)
+        {
             Some(address) => address,
             None => return Err(CommandError::translated("commands.banip.invalid", vec![])),
         }
     };
-    let (reason, reason_text) = reason_or_default(context, "multiplayer.disconnect.banned.reason.default");
+    let (reason, reason_text) =
+        reason_or_default(context, "multiplayer.disconnect.banned.reason.default");
     let entry = BanEntry {
         target: ip.clone(),
         created: format_date(unix_now()),
@@ -225,7 +250,10 @@ fn ban_ip(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     host.hub().save_access();
     success(
         host,
-        Text::translatable("commands.banip.success", vec![Text::literal(ip.clone()), reason_text]),
+        Text::translatable(
+            "commands.banip.success",
+            vec![Text::literal(ip.clone()), reason_text],
+        ),
         true,
     );
     let affected: Vec<_> = host
@@ -246,7 +274,11 @@ fn ban_ip(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         );
     }
     for player in &affected {
-        order(host, player.entity_id, PlayerOrder::Kick(Text::key("multiplayer.disconnect.ip_banned")));
+        order(
+            host,
+            player.entity_id,
+            PlayerOrder::Kick(Text::key("multiplayer.disconnect.ip_banned")),
+        );
     }
     ok(affected.len())
 }
@@ -266,20 +298,22 @@ fn banlist(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     {
         let access = host.hub().access();
         if show_players {
-            entries.extend(
-                access
-                    .banned_players
-                    .iter()
-                    .map(|entry| (entry.target.name.clone(), entry.source.clone(), entry.reason.clone())),
-            );
+            entries.extend(access.banned_players.iter().map(|entry| {
+                (
+                    entry.target.name.clone(),
+                    entry.source.clone(),
+                    entry.reason.clone(),
+                )
+            }));
         }
         if show_ips {
-            entries.extend(
-                access
-                    .banned_ips
-                    .iter()
-                    .map(|entry| (entry.target.clone(), entry.source.clone(), entry.reason.clone())),
-            );
+            entries.extend(access.banned_ips.iter().map(|entry| {
+                (
+                    entry.target.clone(),
+                    entry.source.clone(),
+                    entry.reason.clone(),
+                )
+            }));
         }
     }
     if entries.is_empty() {
@@ -288,7 +322,10 @@ fn banlist(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.banlist.list", vec![Text::literal(entries.len().to_string())]),
+        Text::translatable(
+            "commands.banlist.list",
+            vec![Text::literal(entries.len().to_string())],
+        ),
         false,
     );
     for (name, source, reason) in &entries {
@@ -300,7 +337,11 @@ fn banlist(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
             host,
             Text::translatable(
                 "commands.banlist.entry",
-                vec![Text::literal(name.clone()), Text::literal(source.clone()), reason],
+                vec![
+                    Text::literal(name.clone()),
+                    Text::literal(source.clone()),
+                    reason,
+                ],
             ),
             false,
         );
@@ -314,7 +355,11 @@ fn pardon(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     for (name, _) in targets {
         if host.hub().access().pardon_player(&name).is_some() {
             count += 1;
-            success(host, Text::translatable("commands.pardon.success", vec![Text::literal(name)]), true);
+            success(
+                host,
+                Text::translatable("commands.pardon.success", vec![Text::literal(name)]),
+                true,
+            );
         }
     }
     if count == 0 {
@@ -327,13 +372,20 @@ fn pardon(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 fn pardon_ip(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let ip = context.string("target")?;
     if ip.parse::<std::net::IpAddr>().is_err() {
-        return Err(CommandError::translated("commands.pardonip.invalid", vec![]));
+        return Err(CommandError::translated(
+            "commands.pardonip.invalid",
+            vec![],
+        ));
     }
     if !host.hub().access().pardon_ip(&ip) {
         return Err(CommandError::translated("commands.pardonip.failed", vec![]));
     }
     host.hub().save_access();
-    success(host, Text::translatable("commands.pardonip.success", vec![Text::literal(ip)]), true);
+    success(
+        host,
+        Text::translatable("commands.pardonip.success", vec![Text::literal(ip)]),
+        true,
+    );
     Ok(1)
 }
 
@@ -353,7 +405,11 @@ fn op(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         }) {
             count += 1;
             refresh(host, &name);
-            success(host, Text::translatable("commands.op.success", vec![Text::literal(name)]), true);
+            success(
+                host,
+                Text::translatable("commands.op.success", vec![Text::literal(name)]),
+                true,
+            );
         }
     }
     if count == 0 {
@@ -369,7 +425,11 @@ fn deop(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         if host.hub().access().remove_op(uuid_value(uuid)) {
             count += 1;
             refresh(host, &name);
-            success(host, Text::translatable("commands.deop.success", vec![Text::literal(name)]), true);
+            success(
+                host,
+                Text::translatable("commands.deop.success", vec![Text::literal(name)]),
+                true,
+            );
         }
     }
     if count == 0 {
@@ -388,17 +448,25 @@ fn kick_unlisted(host: &mut Host<'_>) {
     for player in players {
         let allowed = {
             let access = host.hub().access();
-            access.is_whitelisted(uuid_value(player.uuid), &player.name) || access.op(uuid_value(player.uuid)).is_some()
+            access.is_whitelisted(uuid_value(player.uuid), &player.name)
+                || access.op(uuid_value(player.uuid)).is_some()
         };
         if !allowed {
-            order(host, player.entity_id, PlayerOrder::Kick(Text::key("multiplayer.disconnect.not_whitelisted")));
+            order(
+                host,
+                player.entity_id,
+                PlayerOrder::Kick(Text::key("multiplayer.disconnect.not_whitelisted")),
+            );
         }
     }
 }
 
 fn whitelist_on(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
     if host.hub().whitelist_enabled() {
-        return Err(CommandError::translated("commands.whitelist.alreadyOn", vec![]));
+        return Err(CommandError::translated(
+            "commands.whitelist.alreadyOn",
+            vec![],
+        ));
     }
     host.hub().set_whitelist_enabled(true);
     success(host, Text::key("commands.whitelist.enabled"), true);
@@ -408,7 +476,10 @@ fn whitelist_on(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
 
 fn whitelist_off(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
     if !host.hub().whitelist_enabled() {
-        return Err(CommandError::translated("commands.whitelist.alreadyOff", vec![]));
+        return Err(CommandError::translated(
+            "commands.whitelist.alreadyOff",
+            vec![],
+        ));
     }
     host.hub().set_whitelist_enabled(false);
     success(host, Text::key("commands.whitelist.disabled"), true);
@@ -416,7 +487,13 @@ fn whitelist_off(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
 }
 
 fn whitelist_list(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
-    let names: Vec<String> = host.hub().access().whitelist.iter().map(|entry| entry.name.clone()).collect();
+    let names: Vec<String> = host
+        .hub()
+        .access()
+        .whitelist
+        .iter()
+        .map(|entry| entry.name.clone())
+        .collect();
     if names.is_empty() {
         success(host, Text::key("commands.whitelist.none"), false);
     } else {
@@ -424,7 +501,10 @@ fn whitelist_list(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
             host,
             Text::translatable(
                 "commands.whitelist.list",
-                vec![Text::literal(names.len().to_string()), Text::literal(names.join(", "))],
+                vec![
+                    Text::literal(names.len().to_string()),
+                    Text::literal(names.join(", ")),
+                ],
             ),
             false,
         );
@@ -441,11 +521,18 @@ fn whitelist_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult
             name: name.clone(),
         }) {
             count += 1;
-            success(host, Text::translatable("commands.whitelist.add.success", vec![Text::literal(name)]), true);
+            success(
+                host,
+                Text::translatable("commands.whitelist.add.success", vec![Text::literal(name)]),
+                true,
+            );
         }
     }
     if count == 0 {
-        return Err(CommandError::translated("commands.whitelist.add.failed", vec![]));
+        return Err(CommandError::translated(
+            "commands.whitelist.add.failed",
+            vec![],
+        ));
     }
     host.hub().save_access();
     Ok(count)
@@ -457,11 +544,21 @@ fn whitelist_remove(host: &mut Host<'_>, context: &CommandContext) -> CommandRes
     for (name, _) in targets {
         if host.hub().access().remove_whitelist(&name).is_some() {
             count += 1;
-            success(host, Text::translatable("commands.whitelist.remove.success", vec![Text::literal(name)]), true);
+            success(
+                host,
+                Text::translatable(
+                    "commands.whitelist.remove.success",
+                    vec![Text::literal(name)],
+                ),
+                true,
+            );
         }
     }
     if count == 0 {
-        return Err(CommandError::translated("commands.whitelist.remove.failed", vec![]));
+        return Err(CommandError::translated(
+            "commands.whitelist.remove.failed",
+            vec![],
+        ));
     }
     host.hub().save_access();
     kick_unlisted(host);

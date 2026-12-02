@@ -27,8 +27,14 @@ pub struct QueryInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum QueryRequest {
-    Handshake { session: i32 },
-    Stat { session: i32, challenge: i32, full: bool },
+    Handshake {
+        session: i32,
+    },
+    Stat {
+        session: i32,
+        challenge: i32,
+        full: bool,
+    },
 }
 
 pub fn parse_request(packet: &[u8]) -> Option<QueryRequest> {
@@ -114,8 +120,12 @@ pub struct Challenges {
 
 impl Challenges {
     pub fn issue(&mut self, peer: SocketAddr, now: Instant) -> i32 {
-        self.issued.retain(|_, (_, at)| now.duration_since(*at) < CHALLENGE_LIFETIME);
-        self.seed = self.seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407)
+        self.issued
+            .retain(|_, (_, at)| now.duration_since(*at) < CHALLENGE_LIFETIME);
+        self.seed = self
+            .seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407)
             ^ u64::from(now.elapsed().subsec_nanos());
         let challenge = ((self.seed >> 33) as i32) & 0x00ff_ffff;
         self.issued.insert(peer, (challenge, now));
@@ -123,9 +133,9 @@ impl Challenges {
     }
 
     pub fn valid(&self, peer: SocketAddr, challenge: i32, now: Instant) -> bool {
-        self.issued
-            .get(&peer)
-            .is_some_and(|(issued, at)| *issued == challenge && now.duration_since(*at) < CHALLENGE_LIFETIME)
+        self.issued.get(&peer).is_some_and(|(issued, at)| {
+            *issued == challenge && now.duration_since(*at) < CHALLENGE_LIFETIME
+        })
     }
 }
 
@@ -141,14 +151,27 @@ pub fn serve(
     while !stop() {
         let (read, peer) = match socket.recv_from(&mut buffer) {
             Ok(received) => received,
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
             // Windows avisa con un error de "conexión restablecida" si el otro cerró.
             Err(_) => continue,
         };
         let now = Instant::now();
         let response = match parse_request(&buffer[..read]) {
-            Some(QueryRequest::Handshake { session }) => handshake_response(session, challenges.issue(peer, now)),
-            Some(QueryRequest::Stat { session, challenge, full }) if challenges.valid(peer, challenge, now) => {
+            Some(QueryRequest::Handshake { session }) => {
+                handshake_response(session, challenges.issue(peer, now))
+            }
+            Some(QueryRequest::Stat {
+                session,
+                challenge,
+                full,
+            }) if challenges.valid(peer, challenge, now) => {
                 if full {
                     full_response(session, &info())
                 } else {
@@ -187,12 +210,21 @@ mod tests {
         );
         assert_eq!(
             parse_request(&[0xfe, 0xfd, 0, 0, 0, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0]),
-            Some(QueryRequest::Stat { session: 1, challenge: 5, full: true })
+            Some(QueryRequest::Stat {
+                session: 1,
+                challenge: 5,
+                full: true
+            })
         );
         assert_eq!(parse_request(&[0, 0, 9, 0, 0, 0, 1]), None);
-        assert_eq!(handshake_response(1, 42), vec![9, 0, 0, 0, 1, b'4', b'2', 0]);
+        assert_eq!(
+            handshake_response(1, 42),
+            vec![9, 0, 0, 0, 1, b'4', b'2', 0]
+        );
         let basic = basic_response(1, &info());
-        assert!(basic.ends_with(&[0xdd, 0x63, b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1', 0]));
+        assert!(
+            basic.ends_with(&[0xdd, 0x63, b'1', b'2', b'7', b'.', b'0', b'.', b'0', b'.', b'1', 0])
+        );
         let full = full_response(1, &info());
         assert!(full.windows(9).any(|window| window == b"MINECRAFT"));
         assert!(full.ends_with(b"\x01player_\0\0Steve\0\0"));
@@ -207,11 +239,18 @@ mod tests {
         std::thread::scope(|scope| {
             scope.spawn(|| serve(socket, &info, &stop).unwrap());
             let client = UdpSocket::bind("127.0.0.1:0").unwrap();
-            client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-            client.send_to(&[0xfe, 0xfd, 9, 0, 0, 0, 7], address).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            client
+                .send_to(&[0xfe, 0xfd, 9, 0, 0, 0, 7], address)
+                .unwrap();
             let mut buffer = [0u8; 1460];
             let (read, _) = client.recv_from(&mut buffer).unwrap();
-            let token: i32 = std::str::from_utf8(&buffer[5..read - 1]).unwrap().parse().unwrap();
+            let token: i32 = std::str::from_utf8(&buffer[5..read - 1])
+                .unwrap()
+                .parse()
+                .unwrap();
             let mut stat = vec![0xfe, 0xfd, 0, 0, 0, 0, 7];
             stat.extend_from_slice(&token.to_be_bytes());
             client.send_to(&stat, address).unwrap();

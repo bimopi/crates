@@ -36,7 +36,8 @@ Thumbs.db
 .env
 .env.*
 
-# original/: referencia para transcribir a Rust.
+# original/: referencia para leer cómo está hecho. El servidor no la abre.
+# Los datos de ejecución están en data/minecraft.
 # Se versiona el fuente descompilado y los datos del juego (original/src y los
 # listados de META-INF). No se sube el bytecode, los jars ni las librerías.
 /original/libraries/

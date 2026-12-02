@@ -101,9 +101,17 @@ pub fn place_pillar(
         if let Some(state) = block.state(ctx, pos.0, pos.1, pos.2) {
             ctx.set(pos.0, pos.1, pos.2, state);
         }
-        pos = (pos.0 + direction.0, pos.1 + direction.1, pos.2 + direction.2);
+        pos = (
+            pos.0 + direction.0,
+            pos.1 + direction.1,
+            pos.2 + direction.2,
+        );
     }
-    pos = (pos.0 - direction.0, pos.1 - direction.1, pos.2 - direction.2);
+    pos = (
+        pos.0 - direction.0,
+        pos.1 - direction.1,
+        pos.2 - direction.2,
+    );
     if let Some(cap) = cap {
         super::features::place_placed(ctx, cap, pos, false);
     }
@@ -144,14 +152,20 @@ pub fn place_huge_mushroom(
     }
     let place = |ctx: &mut Ctx<'_, '_>, pos: Pos, state: i32| {
         let current = ctx.get(pos.0, pos.1, pos.2);
-        if ctx.is_air(current) || ctx.blocks.in_tag(current, "minecraft:replaceable_by_mushrooms") {
+        if ctx.is_air(current)
+            || ctx
+                .blocks
+                .in_tag(current, "minecraft:replaceable_by_mushrooms")
+        {
             ctx.set(pos.0, pos.1, pos.2, state);
         }
     };
     let flag = |value: bool| if value { "true" } else { "false" };
     let with = |ctx: &Ctx<'_, '_>, state: i32, props: &[(&str, bool)]| {
         props.iter().fold(state, |state, (key, value)| {
-            ctx.blocks.with_property(state, key, flag(*value)).unwrap_or(state)
+            ctx.blocks
+                .with_property(state, key, flag(*value))
+                .unwrap_or(state)
         })
     };
     if red {
@@ -185,7 +199,8 @@ pub fn place_huge_mushroom(
     } else {
         for dx in -radius..=radius {
             for dz in -radius..=radius {
-                let (min_x, max_x, min_z, max_z) = (dx == -radius, dx == radius, dz == -radius, dz == radius);
+                let (min_x, max_x, min_z, max_z) =
+                    (dx == -radius, dx == radius, dz == -radius, dz == radius);
                 let x_edge = min_x || max_x;
                 let z_edge = min_z || max_z;
                 if x_edge && z_edge {
@@ -204,7 +219,11 @@ pub fn place_huge_mushroom(
                         ("south", max_z || x_edge && dz == radius - 1),
                     ],
                 );
-                place(ctx, (origin.0 + dx, origin.1 + height, origin.2 + dz), state);
+                place(
+                    ctx,
+                    (origin.0 + dx, origin.1 + height, origin.2 + dz),
+                    state,
+                );
             }
         }
     }
@@ -278,7 +297,11 @@ pub fn place_multiface(ctx: &mut Ctx<'_, '_>, config: &MultifaceConfig, origin: 
         shuffle(&mut placement, ctx.random);
         for _ in 0..config.search_range {
             // Vanilla vuelve a poner siempre el origen más un paso (`setWithOffset(origin)`).
-            let pos = (origin.0 + search.0, origin.1 + search.1, origin.2 + search.2);
+            let pos = (
+                origin.0 + search.0,
+                origin.1 + search.1,
+                origin.2 + search.2,
+            );
             let state = ctx.get(pos.0, pos.1, pos.2);
             if !air_or_water(ctx, state) && !ctx.blocks.is(state, ctx.blocks.name(config.block)) {
                 break;
@@ -291,19 +314,35 @@ pub fn place_multiface(ctx: &mut Ctx<'_, '_>, config: &MultifaceConfig, origin: 
     false
 }
 
-fn grow(ctx: &mut Ctx<'_, '_>, config: &MultifaceConfig, pos: Pos, directions: &[(i32, i32, i32, &str)]) -> bool {
+fn grow(
+    ctx: &mut Ctx<'_, '_>,
+    config: &MultifaceConfig,
+    pos: Pos,
+    directions: &[(i32, i32, i32, &str)],
+) -> bool {
     for (dx, dy, dz, face) in directions {
         let neighbor = ctx.get(pos.0 + dx, pos.1 + dy, pos.2 + dz);
         if !config.can_be_placed_on.contains(neighbor, ctx.blocks) {
             continue;
         }
         let current = ctx.get(pos.0, pos.1, pos.2);
-        let base = if ctx.blocks.is(current, ctx.blocks.name(config.block)) { current } else { config.block };
+        let base = if ctx.blocks.is(current, ctx.blocks.name(config.block)) {
+            current
+        } else {
+            config.block
+        };
         let Some(mut state) = ctx.blocks.with_property(base, face, "true") else {
             return false;
         };
-        let water = if ctx.blocks.is(current, "minecraft:water") { "true" } else { "false" };
-        state = ctx.blocks.with_property(state, "waterlogged", water).unwrap_or(state);
+        let water = if ctx.blocks.is(current, "minecraft:water") {
+            "true"
+        } else {
+            "false"
+        };
+        state = ctx
+            .blocks
+            .with_property(state, "waterlogged", water)
+            .unwrap_or(state);
         ctx.set(pos.0, pos.1, pos.2, state);
         // La expansión (`spreadFromFaceTowardRandomDirection`) solo gasta su tirada.
         let _ = ctx.random.next_float() < config.spreading_chance;
@@ -340,7 +379,8 @@ pub fn place_huge_fungus(ctx: &mut Ctx<'_, '_>, config: &FungusConfig, origin: P
     let huge = !config.planted && ctx.random.next_float() < 0.06;
     ctx.set(origin.0, origin.1, origin.2, 0);
     let replaceable = |ctx: &Ctx<'_, '_>, pos: Pos, plants: bool| {
-        ctx.is_replaceable(ctx.get(pos.0, pos.1, pos.2)) || plants && config.replaceable.test(ctx, pos.0, pos.1, pos.2)
+        ctx.is_replaceable(ctx.get(pos.0, pos.1, pos.2))
+            || plants && config.replaceable.test(ctx, pos.0, pos.1, pos.2)
     };
     let stem_radius = i32::from(huge);
     for dx in -stem_radius..=stem_radius {
@@ -358,7 +398,11 @@ pub fn place_huge_fungus(ctx: &mut Ctx<'_, '_>, config: &FungusConfig, origin: P
     let hat_height = (ctx.random.next_int_bounded(1 + height / 3) + 5).min(height);
     let start = height - hat_height;
     for dy in start..=height {
-        let mut radius = if dy < height - ctx.random.next_int_bounded(3) { 2 } else { 1 };
+        let mut radius = if dy < height - ctx.random.next_int_bounded(3) {
+            2
+        } else {
+            1
+        };
         if hat_height > 8 && dy < start + 4 {
             radius = 3;
         }
@@ -420,8 +464,14 @@ fn weeping_vines(ctx: &mut Ctx<'_, '_>, hat: Pos) {
     if ctx.random.next_int_bounded(7) == 0 {
         goal *= 2;
     }
-    let head = ctx.blocks.default_state("minecraft:weeping_vines").unwrap_or(0);
-    let plant = ctx.blocks.default_state("minecraft:weeping_vines_plant").unwrap_or(0);
+    let head = ctx
+        .blocks
+        .default_state("minecraft:weeping_vines")
+        .unwrap_or(0);
+    let plant = ctx
+        .blocks
+        .default_state("minecraft:weeping_vines_plant")
+        .unwrap_or(0);
     for height in 0..=goal {
         if !ctx.is_air(ctx.get(pos.0, pos.1, pos.2)) {
             break;
@@ -510,7 +560,10 @@ pub fn place_end_spikes(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
                                 ("west", z_edge && dx != -2),
                                 ("east", z_edge && dx != 2),
                             ] {
-                                state = ctx.blocks.with_property(state, key, flag(value)).unwrap_or(state);
+                                state = ctx
+                                    .blocks
+                                    .with_property(state, key, flag(value))
+                                    .unwrap_or(state);
                             }
                             ctx.set(spike.x + dx, spike.height + dy, spike.z + dz, state);
                         }
@@ -536,13 +589,20 @@ mod tests {
         assert_eq!(spikes.len(), 10);
         let mut heights: Vec<i32> = spikes.iter().map(|spike| spike.height).collect();
         heights.sort_unstable();
-        assert_eq!(heights, (0..10).map(|size| 76 + size * 3).collect::<Vec<_>>());
+        assert_eq!(
+            heights,
+            (0..10).map(|size| 76 + size * 3).collect::<Vec<_>>()
+        );
         for spike in &spikes {
             let distance = f64::from(spike.x * spike.x + spike.z * spike.z).sqrt();
             assert!((40.0..=43.0).contains(&distance), "pilar fuera del círculo");
         }
         assert_eq!(spikes.iter().filter(|spike| spike.guarded).count(), 2);
-        assert_eq!(spikes, end_spikes(12_345), "la misma semilla da los mismos pilares");
+        assert_eq!(
+            spikes,
+            end_spikes(12_345),
+            "la misma semilla da los mismos pilares"
+        );
     }
 
     #[test]
@@ -561,7 +621,11 @@ mod tests {
 #[derive(Debug)]
 pub enum LogDecorator {
     TrunkVine,
-    AttachedToLogs { probability: f32, directions: Vec<Pos>, provider: StateProvider },
+    AttachedToLogs {
+        probability: f32,
+        directions: Vec<Pos>,
+        provider: StateProvider,
+    },
 }
 
 /// La configuración de `fallen_tree`.
@@ -588,11 +652,18 @@ fn decorate_logs(ctx: &mut Ctx<'_, '_>, logs: &[Pos], decorators: &[LogDecorator
         match decorator {
             LogDecorator::TrunkVine => {
                 for log in logs {
-                    for ((dx, dz), side) in [((-1, 0), "east"), ((1, 0), "west"), ((0, -1), "south"), ((0, 1), "north")] {
+                    for ((dx, dz), side) in [
+                        ((-1, 0), "east"),
+                        ((1, 0), "west"),
+                        ((0, -1), "south"),
+                        ((0, 1), "north"),
+                    ] {
                         if ctx.random.next_int_bounded(3) > 0 {
                             let pos = (log.0 + dx, log.1, log.2 + dz);
                             if ctx.is_air(ctx.get(pos.0, pos.1, pos.2)) {
-                                if let Some(state) = vine.and_then(|vine| ctx.blocks.with_property(vine, side, "true")) {
+                                if let Some(state) = vine
+                                    .and_then(|vine| ctx.blocks.with_property(vine, side, "true"))
+                                {
                                     ctx.set(pos.0, pos.1, pos.2, state);
                                 }
                             }
@@ -600,16 +671,27 @@ fn decorate_logs(ctx: &mut Ctx<'_, '_>, logs: &[Pos], decorators: &[LogDecorator
                     }
                 }
             }
-            LogDecorator::AttachedToLogs { probability, directions, provider } => {
+            LogDecorator::AttachedToLogs {
+                probability,
+                directions,
+                provider,
+            } => {
                 let mut shuffled = logs.to_vec();
                 shuffle(&mut shuffled, ctx.random);
                 for log in shuffled {
                     if directions.is_empty() {
                         break;
                     }
-                    let direction = directions[ctx.random.next_int_bounded(directions.len() as i32) as usize];
-                    let pos = (log.0 + direction.0, log.1 + direction.1, log.2 + direction.2);
-                    if ctx.random.next_float() <= *probability && ctx.is_air(ctx.get(pos.0, pos.1, pos.2)) {
+                    let direction =
+                        directions[ctx.random.next_int_bounded(directions.len() as i32) as usize];
+                    let pos = (
+                        log.0 + direction.0,
+                        log.1 + direction.1,
+                        log.2 + direction.2,
+                    );
+                    if ctx.random.next_float() <= *probability
+                        && ctx.is_air(ctx.get(pos.0, pos.1, pos.2))
+                    {
                         if let Some(state) = provider.state(ctx, pos.0, pos.1, pos.2) {
                             ctx.set(pos.0, pos.1, pos.2, state);
                         }
@@ -631,7 +713,11 @@ pub fn place_fallen_tree(ctx: &mut Ctx<'_, '_>, config: &FallenTreeConfig, origi
     let (dx, dz, axis) = horizontal[ctx.random.next_int_bounded(4) as usize];
     let length = config.log_length.sample(ctx.random) - 2;
     let distance = 2 + ctx.random.next_int_bounded(2);
-    let mut start = (origin.0 + dx * distance, origin.1 + 1, origin.2 + dz * distance);
+    let mut start = (
+        origin.0 + dx * distance,
+        origin.1 + 1,
+        origin.2 + dz * distance,
+    );
     for _ in 0..6 {
         if valid_tree_pos(ctx, start) && over_solid_ground(ctx, start) {
             break;
@@ -658,7 +744,10 @@ pub fn place_fallen_tree(ctx: &mut Ctx<'_, '_>, config: &FallenTreeConfig, origi
     let mut cursor = start;
     for _ in 0..length {
         if let Some(state) = config.trunk.state(ctx, cursor.0, cursor.1, cursor.2) {
-            let sideways = ctx.blocks.with_property(state, "axis", axis).unwrap_or(state);
+            let sideways = ctx
+                .blocks
+                .with_property(state, "axis", axis)
+                .unwrap_or(state);
             ctx.set(cursor.0, cursor.1, cursor.2, sideways);
         }
         logs.push(cursor);

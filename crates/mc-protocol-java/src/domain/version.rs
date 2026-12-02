@@ -1,3 +1,4 @@
+use super::argument_types::{ARGUMENT_TYPES_26_1, ARGUMENT_TYPES_26_2};
 use super::generated::{v775, v776};
 use super::id_map::IdRuns;
 use super::packet_names::{
@@ -96,6 +97,14 @@ impl JavaTarget {
         match self {
             Self::V26_2 => &["26.2"],
             Self::V26_1 => &["26.1", "26.1.1", "26.1.2"],
+        }
+    }
+
+    /// Orden de `command_argument_type` en este cliente.
+    pub fn argument_types(self) -> &'static [&'static str] {
+        match self {
+            Self::V26_2 => ARGUMENT_TYPES_26_2,
+            Self::V26_1 => ARGUMENT_TYPES_26_1,
         }
     }
 

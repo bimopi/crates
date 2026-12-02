@@ -71,7 +71,11 @@ pub fn server_threads() -> usize {
 }
 
 /// El grupo de la dimensión, creado la primera vez con `server_threads` hilos.
-pub fn pool_for(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Arc<WorldgenPool>, String> {
+pub fn pool_for(
+    data_root: &Path,
+    seed: i64,
+    dimension: Dimension,
+) -> Result<Arc<WorldgenPool>, String> {
     let mut pools = POOLS.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some((_, pool)) = pools
         .iter()
@@ -80,8 +84,13 @@ pub fn pool_for(data_root: &Path, seed: i64, dimension: Dimension) -> Result<Arc
         return Ok(Arc::clone(pool));
     }
     let threads = server_threads();
-    let pool = Arc::new(WorldgenPool::start_dimension(data_root, seed, dimension, threads)?);
-    pools.push(((data_root.to_path_buf(), seed, dimension), Arc::clone(&pool)));
+    let pool = Arc::new(WorldgenPool::start_dimension(
+        data_root, seed, dimension, threads,
+    )?);
+    pools.push((
+        (data_root.to_path_buf(), seed, dimension),
+        Arc::clone(&pool),
+    ));
     Ok(pool)
 }
 
@@ -93,7 +102,12 @@ impl WorldgenPool {
 
     /// Arranca `threads` hilos con su generador de la dimensión. El primero lee el data
     /// pack; si falla, el error sale aquí y no se crea ningún hilo.
-    pub fn start_dimension(data_root: &Path, seed: i64, dimension: Dimension, threads: usize) -> Result<Self, String> {
+    pub fn start_dimension(
+        data_root: &Path,
+        seed: i64,
+        dimension: Dimension,
+        threads: usize,
+    ) -> Result<Self, String> {
         let threads = threads.max(1);
         let mut generators = Vec::with_capacity(threads);
         for _ in 0..threads {
@@ -111,7 +125,9 @@ impl WorldgenPool {
                 .spawn(move || worker(&shared, generator))
                 .map_err(|error| format!("no se pudo crear un hilo de generación: {error}"))?;
         }
-        println!("[mundo] generador de terreno de {dimension:?} listo con {threads} hilos compartidos");
+        println!(
+            "[mundo] generador de terreno de {dimension:?} listo con {threads} hilos compartidos"
+        );
         Ok(Self { shared, threads })
     }
 
@@ -123,7 +139,11 @@ impl WorldgenPool {
     /// Genera los chunks pedidos (con prioridad) y los devuelve cuando están todos.
     /// Lo que ya estuviera hecho de fondo se entrega al momento.
     pub fn generate(&self, chunks: &[Coord]) -> Result<Vec<(Coord, GeneratedChunk)>, String> {
-        let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut wanted: Vec<Coord> = Vec::with_capacity(chunks.len());
         let mut seen = HashSet::with_capacity(chunks.len());
         let mut queued = false;
@@ -138,7 +158,8 @@ impl WorldgenPool {
             }
             if state.in_flight.contains(&chunk) {
                 // Si esperaba de fondo, pasa a la cola urgente.
-                if let Some(position) = state.background.iter().position(|&queued| queued == chunk) {
+                if let Some(position) = state.background.iter().position(|&queued| queued == chunk)
+                {
                     state.background.remove(position);
                     state.urgent.push_back(chunk);
                     queued = true;
@@ -153,7 +174,11 @@ impl WorldgenPool {
             self.shared.work.notify_all();
         }
         while !wanted.iter().all(|chunk| state.ready.contains_key(chunk)) {
-            state = self.shared.done.wait(state).unwrap_or_else(PoisonError::into_inner);
+            state = self
+                .shared
+                .done
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner);
         }
         let mut out = Vec::with_capacity(wanted.len());
         let mut failure = None;
@@ -167,7 +192,11 @@ impl WorldgenPool {
                 state.ready.remove(&chunk).expect("el chunk está listo")
             } else {
                 // Otra sesión también lo espera: se queda una copia para ella.
-                state.ready.get(&chunk).cloned().expect("el chunk está listo")
+                state
+                    .ready
+                    .get(&chunk)
+                    .cloned()
+                    .expect("el chunk está listo")
             };
             match outcome {
                 Ok(generated) => out.push((chunk, generated)),
@@ -182,7 +211,11 @@ impl WorldgenPool {
 
     /// Encola chunks de fondo, si no están ya en cola ni hechos. No espera.
     pub fn prefetch(&self, chunks: &[Coord]) {
-        let mut state = self.shared.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut queued = false;
         for &chunk in chunks {
             if state.in_flight.contains(&chunk) || state.ready.contains_key(&chunk) {
@@ -204,10 +237,17 @@ fn worker(shared: &Shared, mut generator: DimensionGen) {
         let chunk = {
             let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
             loop {
-                if let Some(chunk) = state.urgent.pop_front().or_else(|| state.background.pop_front()) {
+                if let Some(chunk) = state
+                    .urgent
+                    .pop_front()
+                    .or_else(|| state.background.pop_front())
+                {
                     break chunk;
                 }
-                state = shared.work.wait(state).unwrap_or_else(PoisonError::into_inner);
+                state = shared
+                    .work
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner);
             }
         };
         // Un fallo del generador no debe dejar colgadas a las sesiones que esperan.
@@ -217,7 +257,7 @@ fn worker(shared: &Shared, mut generator: DimensionGen) {
             generator.clear_caches();
             generated
         }))
-            .unwrap_or_else(|_| Err(format!("el generador falló en el chunk {chunk:?}")));
+        .unwrap_or_else(|_| Err(format!("el generador falló en el chunk {chunk:?}")));
         let mut state = shared.state.lock().unwrap_or_else(PoisonError::into_inner);
         state.in_flight.remove(&chunk);
         if !state.waiters.contains_key(&chunk) {
@@ -258,7 +298,11 @@ mod tests {
         assert_eq!(generated.len(), 4, "los repetidos se piden una vez");
         let mut alone = VanillaChunkGen::new(&root, WORLD_SEED).expect("generador");
         for (chunk, from_pool) in &generated {
-            assert_eq!(*from_pool, alone.generate(chunk.0, chunk.1).unwrap(), "chunk {chunk:?}");
+            assert_eq!(
+                *from_pool,
+                alone.generate(chunk.0, chunk.1).unwrap(),
+                "chunk {chunk:?}"
+            );
         }
         // Lo de fondo también se entrega después.
         let late = pool.generate(&[(5, 5)]).expect("chunk de fondo");
@@ -275,7 +319,9 @@ mod tests {
         let handles: Vec<_> = (0..3)
             .map(|_| {
                 let pool = Arc::clone(&pool);
-                std::thread::spawn(move || pool.generate(&[(7, -3), (8, -3)]).expect("chunks").len())
+                std::thread::spawn(move || {
+                    pool.generate(&[(7, -3), (8, -3)]).expect("chunks").len()
+                })
             })
             .collect();
         for handle in handles {

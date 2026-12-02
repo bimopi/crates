@@ -52,9 +52,7 @@ impl Placeable {
                     *bottom
                 }
             }
-            Orientation::Facing(states) => {
-                states[((player_facing(yaw) + 2) % 4) as usize]
-            }
+            Orientation::Facing(states) => states[((player_facing(yaw) + 2) % 4) as usize],
             Orientation::Torch { floor, wall } => match face_facing(face) {
                 Some(index) => wall[index as usize],
                 None => *floor,

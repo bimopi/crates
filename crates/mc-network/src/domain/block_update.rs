@@ -37,17 +37,36 @@ fn reacts(state: i32) -> bool {
         }
         table
     });
-    block_state::block(state).is_some_and(|block| table.get(block.index()).copied().unwrap_or(false))
+    block_state::block(state)
+        .is_some_and(|block| table.get(block.index()).copied().unwrap_or(false))
 }
 
 fn block_reacts(block: &BlockDef) -> bool {
     let state = block.default;
     matches!(
         block.name,
-        "redstone_lamp" | "redstone_torch" | "redstone_wall_torch" | "repeater" | "comparator"
-            | "redstone_wire" | "observer" | "lever" | "tnt" | "dispenser" | "dropper" | "piston" | "sticky_piston"
-            | "piston_head" | "fire" | "soul_fire" | "sugar_cane" | "cactus" | "bamboo"
-            | "bamboo_sapling" | "attached_melon_stem" | "attached_pumpkin_stem"
+        "redstone_lamp"
+            | "redstone_torch"
+            | "redstone_wall_torch"
+            | "repeater"
+            | "comparator"
+            | "redstone_wire"
+            | "observer"
+            | "lever"
+            | "tnt"
+            | "dispenser"
+            | "dropper"
+            | "piston"
+            | "sticky_piston"
+            | "piston_head"
+            | "fire"
+            | "soul_fire"
+            | "sugar_cane"
+            | "cactus"
+            | "bamboo"
+            | "bamboo_sapling"
+            | "attached_melon_stem"
+            | "attached_pumpkin_stem"
     ) || block.name.ends_with("_sapling")
         || [
             tag::BUTTONS,
@@ -74,7 +93,11 @@ pub fn placed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) {
 }
 
 /// Un vecino de `position` cambió. `from` es el vecino directo, si lo es.
-pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, from: Option<BlockCoord>) {
+pub fn neighbor_changed<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    from: Option<BlockCoord>,
+) {
     let state = level.state(position);
     if state == BLOCK_STATE_AIR || !reacts(state) {
         return;
@@ -129,7 +152,10 @@ pub fn process_changes<L: BlockLevel + ?Sized>(level: &mut L) {
                         continue;
                     }
                     let far = second.step(near);
-                    let direct = far.x.abs_diff(position.x) + far.y.abs_diff(position.y) + far.z.abs_diff(position.z) == 1;
+                    let direct = far.x.abs_diff(position.x)
+                        + far.y.abs_diff(position.y)
+                        + far.z.abs_diff(position.z)
+                        == 1;
                     if !direct && distant.insert(far) {
                         neighbor_changed(level, far, None);
                     }
@@ -150,10 +176,12 @@ pub fn run_tick<L: BlockLevel + ?Sized>(level: &mut L) {
         // Lejos de todo jugador el tick espera. Se reprograma un segundo después
         // para no vaciar la cola ni recorrerla entera cada tic.
         if !level.simulates(position) {
-            level
-                .sim()
-                .ticks
-                .schedule(position, block, now.saturating_add(20), super::scheduled_ticks::priority::NORMAL);
+            level.sim().ticks.schedule(
+                position,
+                block,
+                now.saturating_add(20),
+                super::scheduled_ticks::priority::NORMAL,
+            );
             continue;
         }
         // Como vanilla: solo corre si en la casilla sigue el mismo bloque.

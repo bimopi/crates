@@ -151,8 +151,14 @@ pub fn pack(heights: &[i32; 256], min_y: i32, world_height: usize) -> Vec<i64> {
 pub fn client_maps(block_states: &[i32]) -> [(i32, Vec<i64>); 3] {
     let maps = compute(block_states);
     [
-        (WORLD_SURFACE_ID, pack(&maps.world_surface, MIN_Y, WORLD_HEIGHT)),
-        (MOTION_BLOCKING_ID, pack(&maps.motion_blocking, MIN_Y, WORLD_HEIGHT)),
+        (
+            WORLD_SURFACE_ID,
+            pack(&maps.world_surface, MIN_Y, WORLD_HEIGHT),
+        ),
+        (
+            MOTION_BLOCKING_ID,
+            pack(&maps.motion_blocking, MIN_Y, WORLD_HEIGHT),
+        ),
         (
             MOTION_BLOCKING_NO_LEAVES_ID,
             pack(&maps.motion_blocking_no_leaves, MIN_Y, WORLD_HEIGHT),

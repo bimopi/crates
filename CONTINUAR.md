@@ -1,6 +1,6 @@
 # Cómo continuar el port
 
-Guía para quien retome el proyecto: cómo está montado después de juntar las ramas del roadmap (`integracion/roadmap`), qué decisiones de integración hay que conocer, cómo se prueba y se mide, y el método para seguir portando sistemas desde `original/`. El estado por sistemas está en [ROADMAP.md](ROADMAP.md); el detalle de cada ronda, en `docs/rondas/`:
+Guía para quien retome el proyecto: cómo está montado después de juntar las ramas del roadmap (`integracion/roadmap`), qué decisiones de integración hay que conocer, cómo se prueba y se mide, y el método para seguir portando sistemas. El estado por sistemas está en [ROADMAP.md](ROADMAP.md); el detalle de cada ronda, en `docs/rondas/`:
 
 | Ronda | Archivo |
 |---|---|
@@ -17,7 +17,7 @@ Guía para quien retome el proyecto: cómo está montado después de juntar las 
 ## Primer arranque
 
 ```powershell
-$env:MC_DATA_DIR = "original/src/data/minecraft"; cargo run --release -p mc-server
+cargo run --release -p mc-server
 ```
 
 En la consola del servidor: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, `/tp`, `/give`... (nivel 2). Pon `server-ip=127.0.0.1` en `server.properties` para no escuchar en todas las interfaces mientras pruebas.
@@ -32,7 +32,7 @@ En la consola del servidor: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, 
 
 Lo que no está en las notas de cada rama porque salió al juntarlas.
 
-- **Generación**: se quedó el programa compilado de `perf/worldgen-rapida`. Los acuíferos de la fase 4 evalúan sus seis funciones con ese mismo programa (`AquiferEval`, `CompiledAquifer` en `vanilla_chunk.rs`) y la densidad de cada bloque se guarda al rellenar la piedra; el intérprete de árbol (`VanillaWorldgen::eval`) no es seguro entre hilos y solo lo usan las pruebas y el generador del Nether/End (cada uno con su copia). El grupo de hilos es uno por datos, semilla y dimensión (`worldgen_pool::pool_for`), con `DimensionGen` por hilo. `Session::generators` y `return_generators` se borraron.
+- **Generación**: se quedó el programa compilado de `perf/worldgen-rapida`. Los acuíferos de la fase 4 evalúan sus seis funciones con ese mismo programa (`AquiferEval`, `CompiledAquifer` en `vanilla_chunk.rs`) y la densidad de cada bloque se guarda al rellenar la piedra. El Nether y el End usan el mismo programa (`NoiseDimensionGen`): las islas exteriores son el nodo `EndIslands`. El intérprete de árbol (`VanillaWorldgen::eval`) no es seguro entre hilos y solo lo usan las pruebas, para comparar bit a bit. El grupo de hilos es uno por datos, semilla y dimensión (`worldgen_pool::pool_for`), con `DimensionGen` por hilo. `Session::generators` y `return_generators` se borraron.
 - **Hilos**: generación y decoración usan un hilo por núcleo menos uno (`worldgen_pool::server_threads`), para dejarle un núcleo al tic.
 - **Decoración en paralelo** (`world_state/decoration.rs`): los centros se reparten en nueve clases por `(x mod 3, z mod 3)`; dentro de una clase las regiones de 3×3 no se tocan y se decoran a la vez. Mismo resultado que decorarlos de uno en uno en ese orden, con cualquier número de hilos. Sigue con el mundo bloqueado.
 - **Difusión entre dimensiones**: los ids de conexión de `LocalChat` son únicos en el proceso, así que un `send_to` se puede repartir entre los tres difusores. `AllDimensions` es un difusor que llega a todos (consola y RCON); `commands::world_scoped` decide qué va solo a la dimensión del mundo (bloques, luz, entidades) y qué a todos (chat, lista, marcadores, títulos, hora). Al viajar, la sesión apunta su id nuevo en el hub (`ServerHub::set_subscription`).
@@ -47,7 +47,7 @@ Lo que no está en las notas de cada rama porque salió al juntarlas.
 
 ```bash
 cargo build --workspace --release
-cargo test --workspace                      # ~650 pruebas; las del data pack se saltan sin original/
+cargo test --workspace                      # ~650 pruebas; las del data pack se saltan sin data/minecraft
 cargo clippy --workspace --all-targets      # sin avisos
 cargo test -p mc-network --lib decoration_tests -- --ignored   # decoración real y determinista
 ```
@@ -57,23 +57,22 @@ Pruebas ignoradas contra un servidor en marcha: `join_e2e` y `egg_e2e` (puerto 2
 Rendimiento (en `--release`; el perfil tiene `lto = "fat"`):
 
 ```bash
-MC_DATA_DIR=original/src/data/minecraft cargo run --release -p mc-network --example worldgen_bench -- 10 16
-cargo run --release -p mc-network --example join_bench -- original/src/data/minecraft 10
+cargo run --release -p mc-network --example worldgen_bench -- 10 16
+cargo run --release -p mc-network --example join_bench -- data/minecraft 10
 ```
 
 Referencias: `worldgen_bench` da el hash total `7c41f7edf83eae47` con cualquier número de hilos y `join_bench` el de los bloques decorados `db8eac2c37baf361`. Cifras de este equipo en el ROADMAP (unos 15 ms/chunk con un hilo, ~2 ms/chunk de pared con 16; entrada de 441 chunks: ~0,8 s de generar y ~0,6 s de decorar).
 
 ## Siguientes pasos recomendados
 
-1. **Traductor Java**: el chat de jugador (`DisguisedChat`) ya llega a 26.2 y 26.1, con el tipo de chat remapeado. Sigue faltando el árbol de comandos (formato casi igual, cambian ids de registro).
-2. **Nether y End compilados**: pasar `NoiseDimensionGen` al `DensityProgram` del overworld (hoy usa el intérprete por bloque; las islas del End necesitan un nodo propio en el compilador).
-3. **Encantamientos en combate** (Filo, Protección, Irrompibilidad) ahora que la pila los lleva.
-4. **Fase 8**: mudar mundo y ticks a `mc-world`, pruebas de sesión con un transporte de memoria.
-5. **Guardar los ticks programados**: un pistón a medias se pierde al reiniciar. Las entidades de bloque ya se guardan en las tres dimensiones.
+El chat de jugador (`DisguisedChat`) y el árbol de comandos ya llegan a 26.2 y 26.1. Ningún cliente de esas versiones se ha conectado de verdad. El Nether y el End ya generan con el programa de densidad compilado. Los encantamientos del data pack ya tienen su número: los que el juego simula (golpe, armadura, minado, aire, arco, reparación y muerte) se aplican; pesca, ballesta, tridente, hielo escarchado, rayos y las velocidades de agua o sigilo quedan solo como fórmula.
 
-## Método para portar un sistema desde `original/`
+1. **Fase 8**: mudar mundo y ticks a `mc-world`, pruebas de sesión con un transporte de memoria.
+2. **Guardar los ticks programados**: un pistón a medias se pierde al reiniciar. Las entidades de bloque ya se guardan en las tres dimensiones.
 
-1. Localiza el paquete Java (`original/src/net/minecraft/...`) y los datos que usa (`original/src/data/minecraft/...`).
+## Método para portar un sistema
+
+1. Mira el comportamiento en el árbol de referencia, sin enlazar el servidor a esa carpeta, y anota los datos que ya están en `data/minecraft`.
 2. Decide el crate: si es un contexto nuevo con datos propios, un crate nuevo pequeño (como `mc-loot`); si no, el que corresponda según el README.
 3. `domain/`: tipos puros y la lógica que no toca E/S, con tests unitarios. Copia las fórmulas del Java (y cita la clase en un comentario).
 4. `ports/`: traits de lo que necesita de fuera (aleatoriedad, mundo, disco).
@@ -82,11 +81,11 @@ Referencias: `worldgen_bench` da el hash total `7c41f7edf83eae47` con cualquier 
 7. Para enchufarlo al juego: define un puerto en `mc-network/src/ports/` con lo mínimo que la sesión necesita, implementa el adaptador en `mc-server` y conéctalo en `main.rs`. Si es algo que dispara un comando, implementa un gancho (`CommandHooks`) en vez de tocar `commands/`.
 8. Si el sistema tiene estado por dimensión, ponlo en `WorldState` (cada dimensión tiene el suyo) y no en algo global.
 9. Si corriges un bug de vanilla, déjalo comentado en el código y apuntado en el ROADMAP.
-10. Tests contra el data pack real (que se salten si falta `original/`), `cargo test --workspace` y `cargo clippy --workspace --all-targets` antes de abrir la PR. Si tocas la generación, compara los hashes de los dos benchmarks.
+10. Tests contra `data/minecraft` (que se salten si falta), `cargo test --workspace` y `cargo clippy --workspace --all-targets` antes de abrir la PR. Si tocas la generación, compara los hashes de los dos benchmarks.
 
 ## Entorno de este PC
 
 - Toolchain `stable` (GNU) en `~/.cargo/bin` (`export PATH="$HOME/.cargo/bin:$PATH"` en Git Bash).
-- Los datos del juego se buscan en `MC_DATA_DIR` y, si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba: `server/minecraft-<versión>/data/minecraft`, `original/src/data/minecraft`, `data/minecraft`.
+- Los datos del juego se buscan en `MC_DATA_DIR` y, si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba: `server/minecraft-<versión>/data/minecraft` y `data/minecraft`. El árbol de referencia no entra en esa búsqueda.
 - Otros procesos de este equipo cambian los tiempos de los benchmarks hasta 3×: mide varias veces y quédate con el mínimo.
 - Pendiente de decidir desde `c599bdc1`: `work/*` son submódulos sin `.gitmodules` y `telemetri.tl.txt` es un registro de una partida con la ruta del usuario.

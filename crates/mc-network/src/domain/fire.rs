@@ -67,7 +67,13 @@ pub fn fire_state_for(state_at: &impl Fn(BlockCoord) -> i32, position: BlockCoor
     }
     let mut fire = block_state::default_state("fire");
     if !can_burn(below) && !is_sturdy_top(below) {
-        for dir in [Facing::North, Facing::East, Facing::South, Facing::West, Facing::Up] {
+        for dir in [
+            Facing::North,
+            Facing::East,
+            Facing::South,
+            Facing::West,
+            Facing::Up,
+        ] {
             fire = block_state::with_bool(fire, dir.name(), can_burn(state_at(dir.step(position))));
         }
     }
@@ -84,7 +90,11 @@ fn state_with_age(state_at: &impl Fn(BlockCoord) -> i32, position: BlockCoord, a
 }
 
 /// ¿Aguanta el fuego `state` en la casilla? (`canSurvive`)
-pub fn can_survive(state_at: &impl Fn(BlockCoord) -> i32, position: BlockCoord, state: i32) -> bool {
+pub fn can_survive(
+    state_at: &impl Fn(BlockCoord) -> i32,
+    position: BlockCoord,
+    state: i32,
+) -> bool {
     let below = state_at(position.offset((0, -1, 0)));
     if block_state::is(state, "soul_fire") {
         return block_state::in_tag(below, tag::SOUL_FIRE_BASE_BLOCKS);
@@ -122,7 +132,11 @@ pub fn placed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) -> bo
 
 /// Un vecino cambió (`updateShape`): el fuego sin apoyo se apaga y el que sigue
 /// recoloca sus lados.
-pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, from: Option<BlockCoord>) -> bool {
+pub fn neighbor_changed<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    from: Option<BlockCoord>,
+) -> bool {
     let state = level.state(position);
     if !is_fire(state) {
         return false;
@@ -162,7 +176,12 @@ fn ignite_odds_at<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> i3
 }
 
 /// `checkBurnOut`: el vecino se consume (y a veces prende); el TNT se enciende.
-fn check_burn_out<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, chance: i32, age: i32) {
+fn check_burn_out<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    chance: i32,
+    age: i32,
+) {
     let old = level.state(position);
     let odds = burn_odds(old);
     if level.random().next_int(chance) >= odds {
@@ -291,11 +310,17 @@ mod tests {
 
     #[test]
     fn fire_needs_a_floor_or_something_that_burns() {
-        let level = TestLevel { floor: 1, ..TestLevel::default() };
+        let level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let state_at = |cell: BlockCoord| level.state(cell);
         assert!(placement(&state_at, at(0, 1, 0)).is_some(), "sobre piedra");
         assert!(placement(&state_at, at(0, 5, 0)).is_none(), "en el aire");
-        assert!(placement(&state_at, at(0, 0, 0)).is_none(), "dentro de la piedra");
+        assert!(
+            placement(&state_at, at(0, 0, 0)).is_none(),
+            "dentro de la piedra"
+        );
         let mut level = TestLevel::default();
         level.named(at(1, 5, 0), "oak_planks");
         let state_at = |cell: BlockCoord| level.state(cell);
@@ -305,12 +330,18 @@ mod tests {
         let mut level = TestLevel::default();
         level.named(at(0, 4, 0), "soul_sand");
         let state_at = |cell: BlockCoord| level.state(cell);
-        assert!(block_state::is(placement(&state_at, at(0, 5, 0)).unwrap(), "soul_fire"));
+        assert!(block_state::is(
+            placement(&state_at, at(0, 5, 0)).unwrap(),
+            "soul_fire"
+        ));
     }
 
     #[test]
     fn fire_spreads_through_planks_and_burns_them_away() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         for x in -3..=3 {
             for z in -3..=3 {
                 level.named(at(x, 1, z), "oak_planks");
@@ -327,7 +358,10 @@ mod tests {
             .flat_map(|x| (-3..=3).map(move |z| (x, z)))
             .filter(|&(x, z)| block_state::is(level.state(at(x, 1, z)), "oak_planks"))
             .count();
-        assert!(planks_left < 49, "el fuego consumió madera: quedan {planks_left}");
+        assert!(
+            planks_left < 49,
+            "el fuego consumió madera: quedan {planks_left}"
+        );
         let spread = level
             .writes
             .iter()
@@ -338,7 +372,11 @@ mod tests {
 
     #[test]
     fn rain_puts_out_fire_and_stone_does_not_burn() {
-        let mut level = TestLevel { floor: 1, raining: true, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            raining: true,
+            ..TestLevel::default()
+        };
         let start = at(0, 1, 0);
         let state_at = |cell: BlockCoord| level.state(cell);
         let fire = placement(&state_at, start).unwrap();

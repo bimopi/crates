@@ -8,7 +8,8 @@ use crate::domain::combat::durability;
 use crate::domain::combat::packets::{self as combat_packets, CombatAction, CombatPacket, DataValue, SoundSource};
 use crate::domain::combat::rules::{self as combat_rules, Attacker, HurtCooldown, HurtVerdict};
 use crate::domain::combat::shield;
-use crate::domain::combat::weapons::{self, WeaponStats};
+use crate::domain::combat::enchantments::{self, ArmorEnchants};
+use crate::domain::combat::weapons::{self, WeaponClass, WeaponStats};
 use crate::domain::effects::{self, ActiveEffects, Effect, EffectInstance};
 use crate::domain::experience::{self as xp, Experience};
 use crate::domain::food_effects;
@@ -194,12 +195,26 @@ where
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .body_in_water(feet.0, feet.1, feet.2);
+        let held = self.inventory.held();
+        let mut enchant_bonus = enchantments::sharpness_bonus(held.enchantment_level("sharpness"));
+        if let Some(mob) = mob.as_ref() {
+            if mob.kind.sensitive_to_smite() {
+                enchant_bonus += enchantments::species_bonus(held.enchantment_level("smite"));
+            }
+            if mob.kind.sensitive_to_bane() {
+                enchant_bonus += enchantments::species_bonus(held.enchantment_level("bane_of_arthropods"));
+            }
+            if mob.kind.sensitive_to_impaling() {
+                enchant_bonus += enchantments::species_bonus(held.enchantment_level("impaling"));
+            }
+        }
+        if weapon.class == WeaponClass::Mace {
+            enchant_bonus += enchantments::density_bonus(held.enchantment_level("density"), self.fall_distance);
+        }
         let attacker = Attacker {
             weapon,
             effect_bonus: self.combat.effects.attack_bonus(),
-            enchant_bonus: crate::domain::combat::enchantments::sharpness_bonus(
-                self.inventory.held().enchantment_level("sharpness"),
-            ),
+            enchant_bonus,
             strength,
             sprinting: self.combat.sprinting,
             on_ground: self.sent_on_ground,
@@ -210,8 +225,12 @@ where
         let Some(outcome) = combat_rules::player_attack(&attacker) else {
             return Ok(());
         };
-        let push = (outcome.knockback_bonus > 0.0)
-            .then(|| (f64::from(outcome.knockback_bonus), combat_rules::facing_push(self.sent_yaw)));
+        let push_power = f64::from(outcome.knockback_bonus)
+            + enchantments::knockback_power(held.enchantment_level("knockback"));
+        let push = (push_power > 0.0).then(|| (push_power, combat_rules::facing_push(self.sent_yaw)));
+        let ignite = enchantments::fire_aspect_ticks(held.enchantment_level("fire_aspect"));
+        let breach = enchantments::breach_amount(held.enchantment_level("breach"));
+        let sweep_ratio = enchantments::sweeping_ratio(held.enchantment_level("sweeping_edge"));
         let landed = if let Some(mob) = mob {
             let Some(amount) = self.damage_event(mob.entity_id, Some(self.entity_id), outcome.damage) else {
                 return self.sound_here("minecraft:entity.player.attack.nodamage", SoundSource::Players, 1.0);
@@ -220,6 +239,7 @@ where
             hit.player = Some(self.entity_id);
             hit.source = Some(feet);
             hit.extra_push = push;
+            hit.ignite_ticks = ignite;
             let hurt = self
                 .world
                 .lock()
@@ -229,7 +249,7 @@ where
                 Some(hurt) if hurt.dealt > 0.0 || hurt.full => {
                     self.announce_mob_hurt(&hurt, DamageKind::PlayerAttack, Some(self.entity_id))?;
                     if outcome.sweep {
-                        self.sweep_around(&mob)?;
+                        self.sweep_around(&mob, outcome.damage, sweep_ratio)?;
                     }
                     if hurt.dealt > 2.0 {
                         let center = hurt.mob.center();
@@ -256,6 +276,8 @@ where
                 damage.source = Some(feet);
                 damage.extra_push = push;
                 damage.disables_shield_seconds = weapon.disables_shield_seconds;
+                damage.breach = breach;
+                damage.ignite_ticks = ignite;
                 self.entities.enqueue_damage(other.entity_id, damage);
                 true
             } else {
@@ -294,8 +316,8 @@ where
         self.note_exhaustion(0.1)
     }
 
-    /// `Player.doSweepAttack`: las criaturas junto al golpeado reciben 1 y un empujón.
-    fn sweep_around(&mut self, target: &Mob) -> Result<(), SessionError> {
+    /// `Player.doSweepAttack`: las criaturas junto al golpeado reciben el barrido y un empujón.
+    fn sweep_around(&mut self, target: &Mob, attack_damage: f32, ratio: f32) -> Result<(), SessionError> {
         let Some(feet) = self.feet() else {
             return Ok(());
         };
@@ -309,7 +331,11 @@ where
                 .collect()
         };
         for mob in around {
-            let Some(amount) = self.damage_event(mob.entity_id, Some(self.entity_id), combat_rules::sweep_damage(1.0))
+            let Some(amount) = self.damage_event(
+                mob.entity_id,
+                Some(self.entity_id),
+                combat_rules::sweep_damage(attack_damage, ratio),
+            )
             else {
                 continue;
             };
@@ -459,12 +485,13 @@ where
                 self.inventory.armor(2),
                 self.inventory.armor(3),
             ];
-            let totals = armor::totals(&pieces);
+            let mut totals = armor::totals(&pieces);
+            totals.defense *= enchantments::armor_effectiveness(damage.breach);
             self.wear_armor(dealt)?;
             dealt = combat_rules::after_armor(dealt, &totals);
         }
         if damage.kind != DamageKind::OutOfWorld {
-            dealt = crate::domain::combat::enchantments::after_protection(dealt, self.protection_points());
+            dealt = enchantments::after_protection(dealt, self.protection_points(damage.kind));
         }
         if !damage.kind.bypasses_resistance() {
             dealt = combat_rules::after_resistance(dealt, self.combat.effects.amplifier(Effect::RESISTANCE));
@@ -475,6 +502,17 @@ where
             self.send_absorption()?;
         }
         self.vitals.health = (self.vitals.health - dealt).max(0.0);
+        if matches!(
+            damage.kind,
+            DamageKind::PlayerAttack | DamageKind::MobAttack | DamageKind::Arrow | DamageKind::Thrown
+        ) {
+            if let Some(attacker) = damage.attacker {
+                self.apply_thorns(attacker)?;
+            }
+        }
+        if damage.ignite_ticks > 0 {
+            self.breath.fire_ticks = self.breath.fire_ticks.max(damage.ignite_ticks);
+        }
         if full {
             let damage_type = self.damage_type_id(damage.kind);
             self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::DamageEvent {
@@ -504,7 +542,13 @@ where
             self.inventory.armor(2),
             self.inventory.armor(3),
         ];
-        let resistance = f64::from(armor::totals(&pieces).knockback_resistance);
+        let mut resistance = f64::from(armor::totals(&pieces).knockback_resistance);
+        if damage.kind.is_explosion() {
+            resistance += f64::from(enchantments::blast_knockback_resistance(
+                self.armor_enchants().blast_protection,
+            ));
+            resistance = resistance.clamp(0.0, 1.0);
+        }
         let (xd, zd) = match damage.source {
             Some((sx, _, sz)) => (sx - feet.0, sz - feet.2),
             None => (0.0, 0.0),
@@ -548,11 +592,79 @@ where
         Ok(())
     }
 
-    /// Puntos de Protección de la armadura puesta (`damage_protection` del data pack).
-    fn protection_points(&self) -> i32 {
-        (0..4)
-            .map(|index| self.inventory.armor(index).enchantment_level("protection"))
-            .sum()
+    /// Niveles de protección de la armadura puesta, sumados por tipo.
+    fn armor_enchants(&self) -> ArmorEnchants {
+        let mut armor = ArmorEnchants::default();
+        for index in 0..4 {
+            let stack = self.inventory.armor(index);
+            armor.protection += stack.enchantment_level("protection");
+            armor.fire_protection += stack.enchantment_level("fire_protection");
+            armor.blast_protection += stack.enchantment_level("blast_protection");
+            armor.projectile_protection += stack.enchantment_level("projectile_protection");
+            armor.feather_falling += stack.enchantment_level("feather_falling");
+        }
+        armor
+    }
+
+    /// Puntos de `damage_protection` para este tipo de daño, antes del tope de 20.
+    fn protection_points(&self, kind: DamageKind) -> i32 {
+        enchantments::protection_points(kind, self.armor_enchants())
+    }
+
+    /// Espinas: cada pieza tira su dado. Si sale, daña al atacante y gasta 2 de la pieza.
+    fn apply_thorns(&mut self, attacker: i32) -> Result<(), SessionError> {
+        if attacker == self.entity_id {
+            return Ok(());
+        }
+        let events = [
+            combat_packets::EVENT_FEET_BREAK,
+            combat_packets::EVENT_LEGS_BREAK,
+            combat_packets::EVENT_CHEST_BREAK,
+            combat_packets::EVENT_HEAD_BREAK,
+        ];
+        for (index, event) in events.into_iter().enumerate() {
+            let level = self.inventory.armor(index).enchantment_level("thorns");
+            if level <= 0 || self.durability_roll() >= enchantments::thorns_chance(level) {
+                continue;
+            }
+            let amount = enchantments::thorns_damage(self.durability_roll());
+            self.reflect_thorns(attacker, amount)?;
+            self.wear_slot(8 - index, 2, event)?;
+        }
+        Ok(())
+    }
+
+    /// El daño de Espinas es `minecraft:thorns`, que aquí viaja como magia (atraviesa armadura).
+    fn reflect_thorns(&mut self, attacker: i32, amount: f32) -> Result<(), SessionError> {
+        let mob = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.mob(attacker)
+        };
+        if mob.is_some() {
+            let mut hit = MobHit::new(amount, DamageKind::Magic);
+            hit.player = Some(self.entity_id);
+            hit.source = self.feet();
+            let hurt = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .hurt_mob(attacker, hit);
+            if let Some(hurt) = hurt {
+                self.announce_mob_hurt(&hurt, DamageKind::Magic, Some(self.entity_id))?;
+            }
+            return Ok(());
+        }
+        let name = self
+            .entities
+            .get(attacker)
+            .map(|player| player.name)
+            .unwrap_or_else(|| "alguien".into());
+        let mut damage = PlayerDamage::new(amount, format!("{name} fue asesinado por espinas"))
+            .with_kind(DamageKind::Magic);
+        damage.attacker = Some(self.entity_id);
+        damage.source = self.feet();
+        self.entities.enqueue_damage(attacker, damage);
+        Ok(())
     }
 
     /// Tiro en `[0, 1)` para Irrompibilidad.
@@ -952,14 +1064,22 @@ where
         let base = projectiles::launch_velocity(self.sent_yaw, self.sent_pitch, 1.0);
         let gaussians = self.gaussians();
         let velocity = projectiles::aimed_velocity(base, f64::from(power) * 3.0, 1.0, gaussians);
+        let bow = self.inventory.slot(bow_slot);
         let entity_id = self.entities.allocate_entity_id();
         let mut arrow = Projectile::new(entity_id, ProjectileKind::Arrow, Shooter::Player(self.entity_id), from, velocity);
         arrow.critical = power >= 1.0;
         arrow.pickup = !self.creative;
+        arrow.enchant_damage = enchantments::power_bonus(bow.enchantment_level("power"));
+        arrow.punch = bow.enchantment_level("punch");
+        arrow.ignite_ticks = enchantments::flame_ticks(bow.enchantment_level("flame"));
+        let saves_arrow = enchantments::infinity_saves_arrow(bow.enchantment_level("infinity"));
         self.launch(arrow)?;
         if !self.creative {
             if let Some(slot) = arrows {
-                self.consume_slot(slot)?;
+                // `find_arrows` solo ve `minecraft:arrow`. Infinidad no gasta esa flecha.
+                if !saves_arrow {
+                    self.consume_slot(slot)?;
+                }
             }
             let event = combat_packets::EVENT_MAINHAND_BREAK;
             self.wear_slot(bow_slot, 1, event)?;
@@ -1018,6 +1138,51 @@ where
 
     // ---------- Experiencia ----------
 
+    /// Reparación: la pieza con Reparación más gastada (empate: la primera de
+    /// armadura, mano secundaria, barra e inventario). Vanilla elige al azar.
+    /// Devuelve la experiencia que aún se convierte en niveles.
+    fn mend_with_experience(&mut self, xp: i32) -> Result<i32, SessionError> {
+        if xp <= 0 {
+            return Ok(xp.max(0));
+        }
+        let mut order = Vec::with_capacity(41);
+        order.extend(5..=8);
+        order.push(inventory::OFFHAND_MENU_SLOT);
+        order.extend(inventory::HOTBAR_MENU_START..inventory::HOTBAR_MENU_START + inventory::HOTBAR_SIZE);
+        order.extend(inventory::MAIN_MENU_START..inventory::HOTBAR_MENU_START);
+        let mut best: Option<(usize, i32)> = None;
+        for slot in order {
+            let stack = self.inventory.slot(slot);
+            if stack.is_empty() || stack.enchantment_level("mending") <= 0 {
+                continue;
+            }
+            let missing = stack.damage();
+            if missing <= 0 {
+                continue;
+            }
+            if best.is_none_or(|(_, damage)| missing > damage) {
+                best = Some((slot, missing));
+            }
+        }
+        let Some((slot, missing)) = best else {
+            return Ok(xp);
+        };
+        let (repaired, spent) = enchantments::mending_repair(xp, missing);
+        if repaired <= 0 {
+            return Ok(xp);
+        }
+        let stack = self.inventory.slot(slot).with_damage(missing - repaired);
+        self.inventory.set_slot(slot, stack);
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: slot as i16,
+            item: stack,
+        })?;
+        self.sync_equipment()?;
+        Ok(xp - spent)
+    }
+
     /// Suma puntos (de un orbe) con su sonido y el de subir de nivel cada cinco.
     fn add_experience(&mut self, points: i32) -> Result<(), SessionError> {
         // Una sola experiencia: la del progreso de la fase 6, que se guarda con el jugador.
@@ -1053,7 +1218,8 @@ where
             })?;
             self.broadcast_packet(&ClientboundPacket::RemoveEntities { ids: vec![orb.entity_id] })?;
             self.sound_here("minecraft:entity.experience_orb.pickup", SoundSource::Players, 1.0)?;
-            self.add_experience(orb.value)?;
+            let left = self.mend_with_experience(orb.value)?;
+            self.add_experience(left)?;
         }
         for arrow in arrows {
             let stack = ItemStack::one(item_id_of("arrow"));
@@ -1145,7 +1311,7 @@ where
         if self.creative {
             return Ok(());
         }
-        let instant = survival::break_time(state, held_item).is_some_and(|time| time.is_zero());
+        let instant = survival::break_time_of(state, self.dig()).is_some_and(|time| time.is_zero());
         if let Some(item) = held_item {
             let wear = weapons::weapon_stats(item).wear_per_block;
             if wear > 0 && !instant {

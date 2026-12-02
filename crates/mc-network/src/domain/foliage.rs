@@ -194,12 +194,18 @@ fn is_plant(state: i32) -> bool {
 fn is_double(state: i32) -> bool {
     matches!(
         state,
-        TALL_GRASS | TALL_GRASS_TOP
-            | LARGE_FERN | LARGE_FERN_TOP
-            | SUNFLOWER | SUNFLOWER_TOP
-            | LILAC | LILAC_TOP
-            | ROSE_BUSH | ROSE_BUSH_TOP
-            | PEONY | PEONY_TOP
+        TALL_GRASS
+            | TALL_GRASS_TOP
+            | LARGE_FERN
+            | LARGE_FERN_TOP
+            | SUNFLOWER
+            | SUNFLOWER_TOP
+            | LILAC
+            | LILAC_TOP
+            | ROSE_BUSH
+            | ROSE_BUSH_TOP
+            | PEONY
+            | PEONY_TOP
     )
 }
 
@@ -212,14 +218,26 @@ struct Feature {
 
 #[derive(Clone, Copy)]
 enum Shape {
-    Blob { log: i32, leaves: i32, min: i32, extra: i32 },
-    Cone { log: i32, leaves: i32, min: i32, extra: i32 },
+    Blob {
+        log: i32,
+        leaves: i32,
+        min: i32,
+        extra: i32,
+    },
+    Cone {
+        log: i32,
+        leaves: i32,
+        min: i32,
+        extra: i32,
+    },
     Acacia,
     Jungle,
     DarkOak,
     Mangrove,
     Pale,
-    Mushroom { cap: i32 },
+    Mushroom {
+        cap: i32,
+    },
     Cactus,
     Bamboo,
     IceSpike,
@@ -267,7 +285,8 @@ fn grow_features(canvas: &mut Canvas) {
             let column = (canvas.columns)(x, z);
             let roll = terrain::mix(x, z, 40);
             for feature in features(column.biome).into_iter().flatten() {
-                if is_origin(x, z, feature.spacing, feature.salt) && grounded(canvas, x, z, column) {
+                if is_origin(x, z, feature.spacing, feature.salt) && grounded(canvas, x, z, column)
+                {
                     stamp(canvas, x, z, column, feature.shape, roll);
                 }
             }
@@ -276,53 +295,154 @@ fn grow_features(canvas: &mut Canvas) {
 }
 
 fn features(biome: Biome) -> [Option<Feature>; 2] {
-    let one = |spacing, salt, shape| [Some(Feature { spacing, salt, shape }), None];
+    let one = |spacing, salt, shape| {
+        [
+            Some(Feature {
+                spacing,
+                salt,
+                shape,
+            }),
+            None,
+        ]
+    };
     match biome {
-        Biome::Plains | Biome::SunflowerPlains | Biome::Meadow => {
-            one(24, 1, Shape::Blob { log: OAK_LOG, leaves: OAK_LEAVES, min: 4, extra: 2 })
-        }
-        Biome::Forest | Biome::WindsweptForest => {
-            one(8, 2, Shape::Blob { log: OAK_LOG, leaves: OAK_LEAVES, min: 4, extra: 2 })
-        }
-        Biome::FlowerForest => {
-            one(14, 3, Shape::Blob { log: OAK_LOG, leaves: OAK_LEAVES, min: 4, extra: 2 })
-        }
-        Biome::BirchForest => {
-            one(8, 4, Shape::Blob { log: BIRCH_LOG, leaves: BIRCH_LEAVES, min: 5, extra: 2 })
-        }
-        Biome::OldGrowthBirchForest => {
-            one(7, 5, Shape::Blob { log: BIRCH_LOG, leaves: BIRCH_LEAVES, min: 7, extra: 3 })
-        }
+        Biome::Plains | Biome::SunflowerPlains | Biome::Meadow => one(
+            24,
+            1,
+            Shape::Blob {
+                log: OAK_LOG,
+                leaves: OAK_LEAVES,
+                min: 4,
+                extra: 2,
+            },
+        ),
+        Biome::Forest | Biome::WindsweptForest => one(
+            8,
+            2,
+            Shape::Blob {
+                log: OAK_LOG,
+                leaves: OAK_LEAVES,
+                min: 4,
+                extra: 2,
+            },
+        ),
+        Biome::FlowerForest => one(
+            14,
+            3,
+            Shape::Blob {
+                log: OAK_LOG,
+                leaves: OAK_LEAVES,
+                min: 4,
+                extra: 2,
+            },
+        ),
+        Biome::BirchForest => one(
+            8,
+            4,
+            Shape::Blob {
+                log: BIRCH_LOG,
+                leaves: BIRCH_LEAVES,
+                min: 5,
+                extra: 2,
+            },
+        ),
+        Biome::OldGrowthBirchForest => one(
+            7,
+            5,
+            Shape::Blob {
+                log: BIRCH_LOG,
+                leaves: BIRCH_LEAVES,
+                min: 7,
+                extra: 3,
+            },
+        ),
         Biome::DarkForest => one(7, 6, Shape::DarkOak),
         Biome::PaleGarden => one(11, 7, Shape::Pale),
-        Biome::CherryGrove => {
-            one(9, 8, Shape::Blob { log: CHERRY_LOG, leaves: CHERRY_LEAVES, min: 5, extra: 2 })
+        Biome::CherryGrove => one(
+            9,
+            8,
+            Shape::Blob {
+                log: CHERRY_LOG,
+                leaves: CHERRY_LEAVES,
+                min: 5,
+                extra: 2,
+            },
+        ),
+        Biome::Savanna | Biome::SavannaPlateau | Biome::WindsweptSavanna => {
+            one(15, 9, Shape::Acacia)
         }
-        Biome::Savanna | Biome::SavannaPlateau | Biome::WindsweptSavanna => one(15, 9, Shape::Acacia),
         Biome::Jungle => one(10, 10, Shape::Jungle),
         Biome::SparseJungle => one(16, 11, Shape::Jungle),
         Biome::BambooJungle => [
-            Some(Feature { spacing: 5, salt: 12, shape: Shape::Bamboo }),
-            Some(Feature { spacing: 18, salt: 13, shape: Shape::Jungle }),
+            Some(Feature {
+                spacing: 5,
+                salt: 12,
+                shape: Shape::Bamboo,
+            }),
+            Some(Feature {
+                spacing: 18,
+                salt: 13,
+                shape: Shape::Jungle,
+            }),
         ],
-        Biome::Taiga | Biome::SnowyTaiga | Biome::Grove | Biome::SnowySlopes => {
-            one(9, 14, Shape::Cone { log: SPRUCE_LOG, leaves: SPRUCE_LEAVES, min: 6, extra: 3 })
-        }
-        Biome::OldGrowthSpruceTaiga | Biome::OldGrowthPineTaiga => {
-            one(8, 15, Shape::Cone { log: SPRUCE_LOG, leaves: SPRUCE_LEAVES, min: 10, extra: 6 })
-        }
-        Biome::Swamp => {
-            one(13, 16, Shape::Blob { log: OAK_LOG, leaves: OAK_LEAVES, min: 5, extra: 2 })
-        }
+        Biome::Taiga | Biome::SnowyTaiga | Biome::Grove | Biome::SnowySlopes => one(
+            9,
+            14,
+            Shape::Cone {
+                log: SPRUCE_LOG,
+                leaves: SPRUCE_LEAVES,
+                min: 6,
+                extra: 3,
+            },
+        ),
+        Biome::OldGrowthSpruceTaiga | Biome::OldGrowthPineTaiga => one(
+            8,
+            15,
+            Shape::Cone {
+                log: SPRUCE_LOG,
+                leaves: SPRUCE_LEAVES,
+                min: 10,
+                extra: 6,
+            },
+        ),
+        Biome::Swamp => one(
+            13,
+            16,
+            Shape::Blob {
+                log: OAK_LOG,
+                leaves: OAK_LEAVES,
+                min: 5,
+                extra: 2,
+            },
+        ),
         Biome::MangroveSwamp => one(8, 17, Shape::Mangrove),
-        Biome::WoodedBadlands => {
-            one(12, 18, Shape::Blob { log: OAK_LOG, leaves: OAK_LEAVES, min: 4, extra: 2 })
-        }
+        Biome::WoodedBadlands => one(
+            12,
+            18,
+            Shape::Blob {
+                log: OAK_LOG,
+                leaves: OAK_LEAVES,
+                min: 4,
+                extra: 2,
+            },
+        ),
         Biome::Desert => one(9, 19, Shape::Cactus),
         Biome::IceSpikes => one(8, 20, Shape::IceSpike),
         Biome::MushroomFields => [
-            Some(Feature { spacing: 9, salt: 21, shape: Shape::Mushroom { cap: RED_MUSHROOM_BLOCK } }),
-            Some(Feature { spacing: 11, salt: 22, shape: Shape::Mushroom { cap: BROWN_MUSHROOM_BLOCK } }),
+            Some(Feature {
+                spacing: 9,
+                salt: 21,
+                shape: Shape::Mushroom {
+                    cap: RED_MUSHROOM_BLOCK,
+                },
+            }),
+            Some(Feature {
+                spacing: 11,
+                salt: 22,
+                shape: Shape::Mushroom {
+                    cap: BROWN_MUSHROOM_BLOCK,
+                },
+            }),
         ],
         _ => [None, None],
     }
@@ -358,23 +478,25 @@ fn clearing(x: i32, z: i32) -> bool {
     x * x + z * z <= CLEARING
 }
 
-fn stamp(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    column: Column,
-    shape: Shape,
-    roll: u64,
-    
-) {
+fn stamp(canvas: &mut Canvas, x: i32, z: i32, column: Column, shape: Shape, roll: u64) {
     let floor = column.height;
     match shape {
-        Shape::Blob { log, leaves, min, extra } => {
+        Shape::Blob {
+            log,
+            leaves,
+            min,
+            extra,
+        } => {
             let height = min + (roll % (extra as u64 + 1)) as i32;
             trunk(canvas, x, z, floor, height, log);
             blob(canvas, x, z, floor + height, 2, leaves);
         }
-        Shape::Cone { log, leaves, min, extra } => {
+        Shape::Cone {
+            log,
+            leaves,
+            min,
+            extra,
+        } => {
             let height = min + (roll % (extra as u64 + 1)) as i32;
             trunk(canvas, x, z, floor, height, log);
             cone(canvas, x, z, floor, height, leaves);
@@ -402,29 +524,13 @@ fn stamp(
     }
 }
 
-fn trunk(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    height: i32,
-    state: i32,
-    
-) {
+fn trunk(canvas: &mut Canvas, x: i32, z: i32, floor: i32, height: i32, state: i32) {
     for dy in 1..=height {
         put(canvas, x, floor + dy, z, state, true);
     }
 }
 
-fn blob(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    top: i32,
-    radius: i32,
-    leaves: i32,
-    
-) {
+fn blob(canvas: &mut Canvas, x: i32, z: i32, top: i32, radius: i32, leaves: i32) {
     for dy in -2..=1 {
         let reach = if dy >= 1 { 1 } else { radius };
         for dx in -reach..=reach {
@@ -441,15 +547,7 @@ fn blob(
     }
 }
 
-fn cone(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    height: i32,
-    leaves: i32,
-    
-) {
+fn cone(canvas: &mut Canvas, x: i32, z: i32, floor: i32, height: i32, leaves: i32) {
     let mut radius: i32 = 0;
     for dy in (1..=height).rev() {
         for dx in -radius..=radius {
@@ -470,16 +568,7 @@ fn cone(
     put(canvas, x, floor + height + 1, z, leaves, false);
 }
 
-fn canopy(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    top: i32,
-    radius: i32,
-    depth: i32,
-    leaves: i32,
-    
-) {
+fn canopy(canvas: &mut Canvas, x: i32, z: i32, top: i32, radius: i32, depth: i32, leaves: i32) {
     for dy in 0..depth {
         let reach = if dy == 0 { radius - 1 } else { radius };
         for dx in -reach..=reach {
@@ -496,14 +585,7 @@ fn canopy(
     }
 }
 
-fn acacia(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    roll: u64,
-    
-) {
+fn acacia(canvas: &mut Canvas, x: i32, z: i32, floor: i32, roll: u64) {
     let dx: i32 = if roll & 1 == 0 { 2 } else { -2 };
     let dz: i32 = if roll & 2 == 0 { 1 } else { -1 };
     trunk(canvas, x, z, floor, 4, ACACIA_LOG);
@@ -512,13 +594,7 @@ fn acacia(
     canopy(canvas, x + dx, z + dz, floor + 6, 3, 2, ACACIA_LEAVES);
 }
 
-fn dark_oak(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    
-) {
+fn dark_oak(canvas: &mut Canvas, x: i32, z: i32, floor: i32) {
     for dx in 0..2 {
         for dz in 0..2 {
             trunk(canvas, x + dx, z + dz, floor, 6, DARK_OAK_LOG);
@@ -528,14 +604,7 @@ fn dark_oak(
     canopy(canvas, x + 1, z + 1, floor + 7, 3, 3, DARK_OAK_LEAVES);
 }
 
-fn mangrove(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    roll: u64,
-    
-) {
+fn mangrove(canvas: &mut Canvas, x: i32, z: i32, floor: i32, roll: u64) {
     let height = 4 + (roll % 3) as i32;
     trunk(canvas, x, z, floor, height, MANGROVE_LOG);
     for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -544,15 +613,7 @@ fn mangrove(
     blob(canvas, x, z, floor + height, 2, MANGROVE_LEAVES);
 }
 
-fn mushroom(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    cap: i32,
-    roll: u64,
-    
-) {
+fn mushroom(canvas: &mut Canvas, x: i32, z: i32, floor: i32, cap: i32, roll: u64) {
     let height = 4 + (roll % 3) as i32;
     trunk(canvas, x, z, floor, height, MUSHROOM_STEM);
     for dx in -2i32..=2 {
@@ -568,14 +629,7 @@ fn mushroom(
     }
 }
 
-fn cactus(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    column: Column,
-    roll: u64,
-    
-) {
+fn cactus(canvas: &mut Canvas, x: i32, z: i32, column: Column, roll: u64) {
     if column.biome != Biome::Desert {
         return;
     }
@@ -593,17 +647,14 @@ fn cactus(
     }
 }
 
-fn ice_spike(
-    canvas: &mut Canvas,
-    x: i32,
-    z: i32,
-    floor: i32,
-    roll: u64,
-    
-) {
+fn ice_spike(canvas: &mut Canvas, x: i32, z: i32, floor: i32, roll: u64) {
     let height = 8 + (roll % 10) as i32;
     for dy in 1..=height {
-        let state = if dy > height - 3 { PACKED_ICE } else { BLUE_ICE };
+        let state = if dy > height - 3 {
+            PACKED_ICE
+        } else {
+            BLUE_ICE
+        };
         put(canvas, x, floor + dy, z, state, true);
         if dy < height / 2 {
             put(canvas, x + 1, floor + dy, z, PACKED_ICE, true);
@@ -613,15 +664,7 @@ fn ice_spike(
 }
 
 /// `solid` sustituye agua (raíces, tronco). Las hojas solo ocupan aire y no tapan un tronco.
-fn put(
-    canvas: &mut Canvas,
-    x: i32,
-    y: i32,
-    z: i32,
-    state: i32,
-    solid: bool,
-    
-) {
+fn put(canvas: &mut Canvas, x: i32, y: i32, z: i32, state: i32, solid: bool) {
     if !(MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y) {
         return;
     }
@@ -650,11 +693,7 @@ fn put(
     }
 }
 
-fn grow_cover(
-    canvas: &mut Canvas,
-    columns: &[Column; 256],
-    
-) {
+fn grow_cover(canvas: &mut Canvas, columns: &[Column; 256]) {
     for (index, &column) in columns.iter().enumerate() {
         let x = canvas.chunk_x * 16 + (index % 16) as i32;
         let z = canvas.chunk_z * 16 + (index / 16) as i32;
@@ -688,7 +727,8 @@ fn grow_cover(
                 let cell_y = y + dy;
                 // Una hoja o un tronco ya puestos no se sustituyen. El pasto sí:
                 // la caña crece en la misma celda.
-                if canvas.blocks
+                if canvas
+                    .blocks
                     .get(&(index as u8, cell_y))
                     .is_some_and(|state| !is_plant(*state))
                 {
@@ -815,10 +855,12 @@ fn cane_spot(canvas: &Canvas, x: i32, z: i32, column: Column) -> bool {
     if column.height < SEA_LEVEL - 2 || column.biome.submerged() {
         return false;
     }
-    [(1, 0), (-1, 0), (0, 1), (0, -1)].into_iter().any(|(dx, dz)| {
-        let beside = (canvas.columns)(x + dx, z + dz);
-        beside.biome.submerged() && beside.height < SEA_LEVEL
-    })
+    [(1, 0), (-1, 0), (0, 1), (0, -1)]
+        .into_iter()
+        .any(|(dx, dz)| {
+            let beside = (canvas.columns)(x + dx, z + dz);
+            beside.biome.submerged() && beside.height < SEA_LEVEL
+        })
 }
 
 #[cfg(test)]

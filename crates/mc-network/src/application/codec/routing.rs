@@ -37,7 +37,9 @@ mod tests {
     #[test]
     fn block_light_and_section_packets_name_their_chunk() {
         let mut block = vec![BLOCK_UPDATE as u8];
-        block.extend_from_slice(&position::pack(crate::domain::BlockCoord::new(-1, 64, 33)).to_be_bytes());
+        block.extend_from_slice(
+            &position::pack(crate::domain::BlockCoord::new(-1, 64, 33)).to_be_bytes(),
+        );
         block.push(1);
         assert_eq!(chunk_of(&frame::encode(&block)), Some((-1, 2)));
 

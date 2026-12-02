@@ -5,8 +5,8 @@ use mc_commands::application::{argument, literal, CommandContext, CommandDispatc
 use mc_commands::domain::arguments::{ArgValue, ArgumentType};
 use mc_commands::domain::error::{CommandError, CommandResult};
 use mc_commands::domain::scoreboard::{
-    color_index, display_slot, RenderType, ScoreboardChange, Team, COLLISION_NAMES, SIMPLE_CRITERIA,
-    VISIBILITY_NAMES,
+    color_index, display_slot, RenderType, ScoreboardChange, Team, COLLISION_NAMES,
+    SIMPLE_CRITERIA, VISIBILITY_NAMES,
 };
 use mc_commands::domain::text::{Text, NAMED_COLORS};
 
@@ -15,7 +15,8 @@ use crate::domain::server_packets::{ServerPacket, TeamAction, TeamParameters};
 use crate::domain::ClientboundPacket;
 
 pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
-    let holders = |name: &str, multiple: bool| argument(name, ArgumentType::ScoreHolder { multiple });
+    let holders =
+        |name: &str, multiple: bool| argument(name, ArgumentType::ScoreHolder { multiple });
     let objective = || argument("objective", ArgumentType::Objective).suggests(suggest_objectives);
     dispatcher.register(
         literal("scoreboard")
@@ -29,7 +30,10 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                                 argument("criteria", ArgumentType::ObjectiveCriteria)
                                     .suggests(suggest_criteria)
                                     .executes(objectives_add)
-                                    .then(argument("displayName", ArgumentType::Component).executes(objectives_add)),
+                                    .then(
+                                        argument("displayName", ArgumentType::Component)
+                                            .executes(objectives_add),
+                                    ),
                             ),
                         ),
                     )
@@ -45,8 +49,10 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                         literal("modify").then(
                             objective()
                                 .then(
-                                    literal("displayname")
-                                        .then(argument("displayName", ArgumentType::Component).executes(objectives_modify)),
+                                    literal("displayname").then(
+                                        argument("displayName", ArgumentType::Component)
+                                            .executes(objectives_modify),
+                                    ),
                                 )
                                 .then(
                                     literal("rendertype")
@@ -63,15 +69,26 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                             .executes(players_list)
                             .then(holders("target", false).executes(players_list)),
                     )
-                    .then(literal("set").then(holders("targets", true).then(objective().then(
-                        argument("score", ArgumentType::integer()).executes(players_set),
-                    ))))
-                    .then(literal("add").then(holders("targets", true).then(objective().then(
-                        argument("score", ArgumentType::integer_min(0)).executes(players_add),
-                    ))))
-                    .then(literal("remove").then(holders("targets", true).then(objective().then(
-                        argument("score", ArgumentType::integer_min(0)).executes(players_remove),
-                    ))))
+                    .then(literal("set").then(
+                        holders("targets", true).then(objective().then(
+                            argument("score", ArgumentType::integer()).executes(players_set),
+                        )),
+                    ))
+                    .then(
+                        literal("add").then(holders("targets", true).then(objective().then(
+                            argument("score", ArgumentType::integer_min(0)).executes(players_add),
+                        ))),
+                    )
+                    .then(
+                        literal("remove").then(
+                            holders("targets", true).then(
+                                objective().then(
+                                    argument("score", ArgumentType::integer_min(0))
+                                        .executes(players_remove),
+                                ),
+                            ),
+                        ),
+                    )
                     .then(
                         literal("reset").then(
                             holders("targets", true)
@@ -79,20 +96,34 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                                 .then(objective().executes(players_reset)),
                         ),
                     )
-                    .then(literal("get").then(holders("target", false).then(objective().executes(players_get))))
-                    .then(literal("enable").then(holders("targets", true).then(objective().executes(players_enable))))
                     .then(
-                        literal("operation").then(holders("targets", true).then(
-                            argument("targetObjective", ArgumentType::Objective).suggests(suggest_objectives).then(
-                                argument("operation", ArgumentType::Operation).then(
-                                    holders("source", true).then(
-                                        argument("sourceObjective", ArgumentType::Objective)
-                                            .suggests(suggest_objectives)
-                                            .executes(players_operation),
+                        literal("get")
+                            .then(holders("target", false).then(objective().executes(players_get))),
+                    )
+                    .then(
+                        literal("enable").then(
+                            holders("targets", true).then(objective().executes(players_enable)),
+                        ),
+                    )
+                    .then(
+                        literal("operation").then(
+                            holders("targets", true).then(
+                                argument("targetObjective", ArgumentType::Objective)
+                                    .suggests(suggest_objectives)
+                                    .then(
+                                        argument("operation", ArgumentType::Operation).then(
+                                            holders("source", true).then(
+                                                argument(
+                                                    "sourceObjective",
+                                                    ArgumentType::Objective,
+                                                )
+                                                .suggests(suggest_objectives)
+                                                .executes(players_operation),
+                                            ),
+                                        ),
                                     ),
-                                ),
                             ),
-                        )),
+                        ),
                     ),
             ),
     );
@@ -107,7 +138,11 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
     dispatcher.register(
         literal("team")
             .requires(LEVEL_GAMEMASTERS)
-            .then(literal("list").executes(team_list).then(team().executes(team_list)))
+            .then(
+                literal("list")
+                    .executes(team_list)
+                    .then(team().executes(team_list)),
+            )
             .then(
                 literal("add").then(
                     argument("team", ArgumentType::word())
@@ -119,45 +154,74 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             .then(literal("empty").then(team().executes(team_empty)))
             .then(
                 literal("join").then(
-                    team()
-                        .executes(team_join)
-                        .then(argument("members", ArgumentType::ScoreHolder { multiple: true }).executes(team_join)),
+                    team().executes(team_join).then(
+                        argument("members", ArgumentType::ScoreHolder { multiple: true })
+                            .executes(team_join),
+                    ),
                 ),
             )
-            .then(literal("leave").then(argument("members", ArgumentType::ScoreHolder { multiple: true }).executes(team_leave)))
+            .then(
+                literal("leave").then(
+                    argument("members", ArgumentType::ScoreHolder { multiple: true })
+                        .executes(team_leave),
+                ),
+            )
             .then(
                 literal("modify").then(
                     team()
-                        .then(literal("displayName").then(argument("displayName", ArgumentType::Component).executes(team_modify)))
+                        .then(literal("displayName").then(
+                            argument("displayName", ArgumentType::Component).executes(team_modify),
+                        ))
                         .then(
-                            literal("color")
-                                .then(argument("value", ArgumentType::TeamColor).executes(team_modify)),
+                            literal("color").then(
+                                argument("value", ArgumentType::TeamColor).executes(team_modify),
+                            ),
                         )
-                        .then(literal("friendlyFire").then(argument("allowed", ArgumentType::Bool).executes(team_modify)))
                         .then(
-                            literal("seeFriendlyInvisibles")
-                                .then(argument("allowed", ArgumentType::Bool).executes(team_modify)),
+                            literal("friendlyFire").then(
+                                argument("allowed", ArgumentType::Bool).executes(team_modify),
+                            ),
+                        )
+                        .then(
+                            literal("seeFriendlyInvisibles").then(
+                                argument("allowed", ArgumentType::Bool).executes(team_modify),
+                            ),
                         )
                         .then(options("nametagVisibility", &VISIBILITY_NAMES))
                         .then(options("deathMessageVisibility", &VISIBILITY_NAMES))
                         .then(options("collisionRule", &COLLISION_NAMES))
-                        .then(literal("prefix").then(argument("prefix", ArgumentType::Component).executes(team_modify)))
-                        .then(literal("suffix").then(argument("suffix", ArgumentType::Component).executes(team_modify))),
+                        .then(literal("prefix").then(
+                            argument("prefix", ArgumentType::Component).executes(team_modify),
+                        ))
+                        .then(literal("suffix").then(
+                            argument("suffix", ArgumentType::Component).executes(team_modify),
+                        )),
                 ),
             ),
     );
 }
 
 fn suggest_objectives(host: &Host<'_>, _: &CommandContext) -> Vec<String> {
-    host.hub().scoreboard().objectives().map(|objective| objective.name.clone()).collect()
+    host.hub()
+        .scoreboard()
+        .objectives()
+        .map(|objective| objective.name.clone())
+        .collect()
 }
 
 fn suggest_teams(host: &Host<'_>, _: &CommandContext) -> Vec<String> {
-    host.hub().scoreboard().teams().map(|team| team.name.clone()).collect()
+    host.hub()
+        .scoreboard()
+        .teams()
+        .map(|team| team.name.clone())
+        .collect()
 }
 
 fn suggest_criteria(_: &Host<'_>, _: &CommandContext) -> Vec<String> {
-    SIMPLE_CRITERIA.iter().map(|name| (*name).to_owned()).collect()
+    SIMPLE_CRITERIA
+        .iter()
+        .map(|name| (*name).to_owned())
+        .collect()
 }
 
 pub fn team_parameters(team: &Team) -> TeamParameters {
@@ -175,14 +239,13 @@ pub fn team_parameters(team: &Team) -> TeamParameters {
 /// El paquete que anuncia un cambio del marcador.
 pub fn change_packet(change: ScoreboardChange) -> ServerPacket {
     match change {
-        ScoreboardChange::ObjectiveAdded(objective) | ScoreboardChange::ObjectiveUpdated(objective) => {
-            ServerPacket::SetObjective {
-                method: 0,
-                name: objective.name,
-                display_name: objective.display_name,
-                hearts: objective.render_type == RenderType::Hearts,
-            }
-        }
+        ScoreboardChange::ObjectiveAdded(objective)
+        | ScoreboardChange::ObjectiveUpdated(objective) => ServerPacket::SetObjective {
+            method: 0,
+            name: objective.name,
+            display_name: objective.display_name,
+            hearts: objective.render_type == RenderType::Hearts,
+        },
         ScoreboardChange::ObjectiveRemoved(name) => ServerPacket::SetObjective {
             name,
             method: 1,
@@ -193,8 +256,18 @@ pub fn change_packet(change: ScoreboardChange) -> ServerPacket {
             slot: i32::from(slot),
             objective,
         },
-        ScoreboardChange::Score { holder, objective, value } => ServerPacket::SetScore { holder, objective, value },
-        ScoreboardChange::ScoreReset { holder, objective } => ServerPacket::ResetScore { holder, objective },
+        ScoreboardChange::Score {
+            holder,
+            objective,
+            value,
+        } => ServerPacket::SetScore {
+            holder,
+            objective,
+            value,
+        },
+        ScoreboardChange::ScoreReset { holder, objective } => {
+            ServerPacket::ResetScore { holder, objective }
+        }
         ScoreboardChange::TeamAdded(team) => ServerPacket::SetPlayerTeam {
             name: team.name.clone(),
             action: TeamAction::Add {
@@ -233,10 +306,17 @@ fn announce(host: &mut Host<'_>, changes: Vec<ScoreboardChange>) {
     }
 }
 
-fn objective_name(context: &CommandContext, name: &str, host: &Host<'_>) -> Result<String, CommandError> {
+fn objective_name(
+    context: &CommandContext,
+    name: &str,
+    host: &Host<'_>,
+) -> Result<String, CommandError> {
     let objective = context.string(name)?;
     if host.hub().scoreboard().objective(&objective).is_none() {
-        return Err(CommandError::translated("arguments.objective.notFound", vec![Text::literal(objective)]));
+        return Err(CommandError::translated(
+            "arguments.objective.notFound",
+            vec![Text::literal(objective)],
+        ));
     }
     Ok(objective)
 }
@@ -255,9 +335,18 @@ fn objective_display(host: &Host<'_>, name: &str) -> Text {
 }
 
 fn objectives_list(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
-    let names: Vec<String> = host.hub().scoreboard().objectives().map(|objective| objective.name.clone()).collect();
+    let names: Vec<String> = host
+        .hub()
+        .scoreboard()
+        .objectives()
+        .map(|objective| objective.name.clone())
+        .collect();
     if names.is_empty() {
-        success(host, Text::key("commands.scoreboard.objectives.list.empty"), false);
+        success(
+            host,
+            Text::key("commands.scoreboard.objectives.list.empty"),
+            false,
+        );
         return Ok(0);
     }
     let mut list = Text::empty();
@@ -269,7 +358,10 @@ fn objectives_list(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.scoreboard.objectives.list.success", vec![Text::literal(names.len().to_string()), list]),
+        Text::translatable(
+            "commands.scoreboard.objectives.list.success",
+            vec![Text::literal(names.len().to_string()), list],
+        ),
         false,
     );
     ok(names.len())
@@ -279,16 +371,29 @@ fn objectives_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResul
     let name = context.string("objective")?;
     let criteria = context.string("criteria")?;
     if !SIMPLE_CRITERIA.contains(&criteria.as_str()) && !criteria.contains(':') {
-        return Err(CommandError::translated("argument.criteria.invalid", vec![Text::literal(criteria)]));
+        return Err(CommandError::translated(
+            "argument.criteria.invalid",
+            vec![Text::literal(criteria)],
+        ));
     }
     let display = context.text("displayName").ok();
-    let change = host.hub().scoreboard().add_objective(&name, &criteria, display);
+    let change = host
+        .hub()
+        .scoreboard()
+        .add_objective(&name, &criteria, display);
     let Some(change) = change else {
-        return Err(CommandError::translated("commands.scoreboard.objectives.add.duplicate", vec![]));
+        return Err(CommandError::translated(
+            "commands.scoreboard.objectives.add.duplicate",
+            vec![],
+        ));
     };
     announce(host, vec![change]);
     let shown = objective_display(host, &name);
-    success(host, Text::translatable("commands.scoreboard.objectives.add.success", vec![shown]), true);
+    success(
+        host,
+        Text::translatable("commands.scoreboard.objectives.add.success", vec![shown]),
+        true,
+    );
     Ok(host.hub().scoreboard().objectives().count() as i32)
 }
 
@@ -297,7 +402,11 @@ fn objectives_remove(host: &mut Host<'_>, context: &CommandContext) -> CommandRe
     let shown = objective_display(host, &name);
     let changes = host.hub().scoreboard().remove_objective(&name);
     announce(host, changes);
-    success(host, Text::translatable("commands.scoreboard.objectives.remove.success", vec![shown]), true);
+    success(
+        host,
+        Text::translatable("commands.scoreboard.objectives.remove.success", vec![shown]),
+        true,
+    );
     Ok(host.hub().scoreboard().objectives().count() as i32)
 }
 
@@ -308,24 +417,36 @@ fn objectives_setdisplay(host: &mut Host<'_>, context: &CommandContext) -> Comma
         let name = objective_name(context, "objective", host)?;
         let change = host.hub().scoreboard().set_display(slot, Some(&name));
         let Some(change) = change else {
-            return Err(CommandError::translated("commands.scoreboard.objectives.display.alreadySet", vec![]));
+            return Err(CommandError::translated(
+                "commands.scoreboard.objectives.display.alreadySet",
+                vec![],
+            ));
         };
         announce(host, vec![change]);
         let shown = objective_display(host, &name);
         success(
             host,
-            Text::translatable("commands.scoreboard.objectives.display.set", vec![Text::literal(slot_name), shown]),
+            Text::translatable(
+                "commands.scoreboard.objectives.display.set",
+                vec![Text::literal(slot_name), shown],
+            ),
             true,
         );
     } else {
         let change = host.hub().scoreboard().set_display(slot, None);
         let Some(change) = change else {
-            return Err(CommandError::translated("commands.scoreboard.objectives.display.alreadyEmpty", vec![]));
+            return Err(CommandError::translated(
+                "commands.scoreboard.objectives.display.alreadyEmpty",
+                vec![],
+            ));
         };
         announce(host, vec![change]);
         success(
             host,
-            Text::translatable("commands.scoreboard.objectives.display.cleared", vec![Text::literal(slot_name)]),
+            Text::translatable(
+                "commands.scoreboard.objectives.display.cleared",
+                vec![Text::literal(slot_name)],
+            ),
             true,
         );
     }
@@ -335,27 +456,51 @@ fn objectives_setdisplay(host: &mut Host<'_>, context: &CommandContext) -> Comma
 fn objectives_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let name = objective_name(context, "objective", host)?;
     if let Ok(display) = context.text("displayName") {
-        let change = host.hub().scoreboard().modify_objective(&name, Some(display.clone()), None);
+        let change = host
+            .hub()
+            .scoreboard()
+            .modify_objective(&name, Some(display.clone()), None);
         announce(host, change.into_iter().collect());
         let shown = objective_display(host, &name);
         success(
             host,
-            Text::translatable("commands.scoreboard.objectives.modify.displayname", vec![Text::literal(name), shown]),
+            Text::translatable(
+                "commands.scoreboard.objectives.modify.displayname",
+                vec![Text::literal(name), shown],
+            ),
             true,
         );
         return Ok(0);
     }
     let hearts = context.used_literal("hearts");
-    let render = if hearts { RenderType::Hearts } else { RenderType::Integer };
-    let change = host.hub().scoreboard().modify_objective(&name, None, Some(render));
+    let render = if hearts {
+        RenderType::Hearts
+    } else {
+        RenderType::Integer
+    };
+    let change = host
+        .hub()
+        .scoreboard()
+        .modify_objective(&name, None, Some(render));
     announce(host, change.into_iter().collect());
     let shown = objective_display(host, &name);
-    success(host, Text::translatable("commands.scoreboard.objectives.modify.rendertype", vec![shown]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.scoreboard.objectives.modify.rendertype",
+            vec![shown],
+        ),
+        true,
+    );
     Ok(0)
 }
 
 /// `ScoreHolderArgument.getNames`: un nombre, `*` (todos los que tienen puntuación) o un selector.
-fn holders(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Vec<String>, CommandError> {
+fn holders(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Vec<String>, CommandError> {
     let found = match context.get(name) {
         Some(ArgValue::String(holder)) if holder == "*" => host.hub().scoreboard().holders(),
         Some(ArgValue::String(holder)) => vec![holder.clone()],
@@ -372,7 +517,10 @@ fn holders(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Vec<
         _ => Vec::new(),
     };
     if found.is_empty() {
-        return Err(CommandError::translated("argument.scoreHolder.empty", vec![]));
+        return Err(CommandError::translated(
+            "argument.scoreHolder.empty",
+            vec![],
+        ));
     }
     Ok(found)
 }
@@ -384,7 +532,10 @@ fn players_list(host: &mut Host<'_>, context: &CommandContext) -> CommandResult 
         if scores.is_empty() {
             success(
                 host,
-                Text::translatable("commands.scoreboard.players.list.entity.empty", vec![Text::literal(holder)]),
+                Text::translatable(
+                    "commands.scoreboard.players.list.entity.empty",
+                    vec![Text::literal(holder)],
+                ),
                 false,
             );
             return Ok(0);
@@ -393,7 +544,10 @@ fn players_list(host: &mut Host<'_>, context: &CommandContext) -> CommandResult 
             host,
             Text::translatable(
                 "commands.scoreboard.players.list.entity.success",
-                vec![Text::literal(holder), Text::literal(scores.len().to_string())],
+                vec![
+                    Text::literal(holder),
+                    Text::literal(scores.len().to_string()),
+                ],
             ),
             false,
         );
@@ -412,7 +566,11 @@ fn players_list(host: &mut Host<'_>, context: &CommandContext) -> CommandResult 
     }
     let all = host.hub().scoreboard().holders();
     if all.is_empty() {
-        success(host, Text::key("commands.scoreboard.players.list.empty"), false);
+        success(
+            host,
+            Text::key("commands.scoreboard.players.list.empty"),
+            false,
+        );
         return Ok(0);
     }
     success(
@@ -452,10 +610,18 @@ fn change_scores(
             "commands.scoreboard.players.set.success.single",
             vec![shown, Text::literal(targets[0].clone()), amount_text],
         ),
-        ("set", _) => Text::translatable("commands.scoreboard.players.set.success.multiple", vec![shown, count, amount_text]),
+        ("set", _) => Text::translatable(
+            "commands.scoreboard.players.set.success.multiple",
+            vec![shown, count, amount_text],
+        ),
         (_, 1) => Text::translatable(
             format!("commands.scoreboard.players.{key}.success.single"),
-            vec![amount_text, shown, Text::literal(targets[0].clone()), Text::literal(last.to_string())],
+            vec![
+                amount_text,
+                shown,
+                Text::literal(targets[0].clone()),
+                Text::literal(last.to_string()),
+            ],
         ),
         (_, _) => Text::translatable(
             format!("commands.scoreboard.players.{key}.success.multiple"),
@@ -463,7 +629,11 @@ fn change_scores(
         ),
     };
     success(host, message, true);
-    Ok(if targets.len() == 1 { last } else { amount.wrapping_mul(targets.len() as i32) })
+    Ok(if targets.len() == 1 {
+        last
+    } else {
+        amount.wrapping_mul(targets.len() as i32)
+    })
 }
 
 fn players_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
@@ -471,11 +641,15 @@ fn players_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 }
 
 fn players_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
-    change_scores(host, context, "add", |current, amount| current.unwrap_or(0).wrapping_add(amount))
+    change_scores(host, context, "add", |current, amount| {
+        current.unwrap_or(0).wrapping_add(amount)
+    })
 }
 
 fn players_remove(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
-    change_scores(host, context, "remove", |current, amount| current.unwrap_or(0).wrapping_sub(amount))
+    change_scores(host, context, "remove", |current, amount| {
+        current.unwrap_or(0).wrapping_sub(amount)
+    })
 }
 
 fn players_reset(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
@@ -496,14 +670,26 @@ fn players_reset(host: &mut Host<'_>, context: &CommandContext) -> CommandResult
     let message = match (&objective, targets.len()) {
         (Some(objective), 1) => Text::translatable(
             "commands.scoreboard.players.reset.specific.single",
-            vec![objective_display(host, objective), Text::literal(targets[0].clone())],
+            vec![
+                objective_display(host, objective),
+                Text::literal(targets[0].clone()),
+            ],
         ),
         (Some(objective), count) => Text::translatable(
             "commands.scoreboard.players.reset.specific.multiple",
-            vec![objective_display(host, objective), Text::literal(count.to_string())],
+            vec![
+                objective_display(host, objective),
+                Text::literal(count.to_string()),
+            ],
         ),
-        (None, 1) => Text::translatable("commands.scoreboard.players.reset.all.single", vec![Text::literal(targets[0].clone())]),
-        (None, count) => Text::translatable("commands.scoreboard.players.reset.all.multiple", vec![Text::literal(count.to_string())]),
+        (None, 1) => Text::translatable(
+            "commands.scoreboard.players.reset.all.single",
+            vec![Text::literal(targets[0].clone())],
+        ),
+        (None, count) => Text::translatable(
+            "commands.scoreboard.players.reset.all.multiple",
+            vec![Text::literal(count.to_string())],
+        ),
     };
     success(host, message, true);
     ok(targets.len())
@@ -524,7 +710,11 @@ fn players_get(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         host,
         Text::translatable(
             "commands.scoreboard.players.get.success",
-            vec![Text::literal(holder), Text::literal(value.to_string()), shown],
+            vec![
+                Text::literal(holder),
+                Text::literal(value.to_string()),
+                shown,
+            ],
         ),
         false,
     );
@@ -540,7 +730,10 @@ fn players_enable(host: &mut Host<'_>, context: &CommandContext) -> CommandResul
         .objective(&objective)
         .is_some_and(|candidate| candidate.criteria == "trigger");
     if !is_trigger {
-        return Err(CommandError::translated("commands.scoreboard.players.enable.invalid", vec![]));
+        return Err(CommandError::translated(
+            "commands.scoreboard.players.enable.invalid",
+            vec![],
+        ));
     }
     let mut changes = Vec::new();
     for holder in &targets {
@@ -550,13 +743,19 @@ fn players_enable(host: &mut Host<'_>, context: &CommandContext) -> CommandResul
         }
     }
     if changes.is_empty() {
-        return Err(CommandError::translated("commands.scoreboard.players.enable.failed", vec![]));
+        return Err(CommandError::translated(
+            "commands.scoreboard.players.enable.failed",
+            vec![],
+        ));
     }
     let count = changes.len();
     announce(host, changes);
     let shown = objective_display(host, &objective);
     let message = if targets.len() == 1 {
-        Text::translatable("commands.scoreboard.players.enable.success.single", vec![shown, Text::literal(targets[0].clone())])
+        Text::translatable(
+            "commands.scoreboard.players.enable.success.single",
+            vec![shown, Text::literal(targets[0].clone())],
+        )
     } else {
         Text::translatable(
             "commands.scoreboard.players.enable.success.multiple",
@@ -590,7 +789,12 @@ fn operate(operation: &str, target: i32, source: i32) -> Result<(i32, i32), Comm
         "<" => (target.min(source), source),
         ">" => (target.max(source), source),
         "><" => (source, target),
-        _ => return Err(CommandError::translated("arguments.operation.invalid", vec![])),
+        _ => {
+            return Err(CommandError::translated(
+                "arguments.operation.invalid",
+                vec![],
+            ))
+        }
     })
 }
 
@@ -620,7 +824,11 @@ fn players_operation(host: &mut Host<'_>, context: &CommandContext) -> CommandRe
     let message = if targets.len() == 1 {
         Text::translatable(
             "commands.scoreboard.players.operation.success.single",
-            vec![shown, Text::literal(targets[0].clone()), Text::literal(result.to_string())],
+            vec![
+                shown,
+                Text::literal(targets[0].clone()),
+                Text::literal(result.to_string()),
+            ],
         )
     } else {
         Text::translatable(
@@ -635,7 +843,10 @@ fn players_operation(host: &mut Host<'_>, context: &CommandContext) -> CommandRe
 fn team_name(host: &Host<'_>, context: &CommandContext) -> Result<String, CommandError> {
     let name = context.string("team")?;
     if host.hub().scoreboard().team(&name).is_none() {
-        return Err(CommandError::translated("team.notFound", vec![Text::literal(name)]));
+        return Err(CommandError::translated(
+            "team.notFound",
+            vec![Text::literal(name)],
+        ));
     }
     Ok(name)
 }
@@ -651,23 +862,41 @@ fn team_display(host: &Host<'_>, name: &str) -> Text {
 fn team_list(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     if context.has("team") {
         let name = team_name(host, context)?;
-        let members = host.hub().scoreboard().team(&name).map(|team| team.members.clone()).unwrap_or_default();
+        let members = host
+            .hub()
+            .scoreboard()
+            .team(&name)
+            .map(|team| team.members.clone())
+            .unwrap_or_default();
         let shown = team_display(host, &name);
         if members.is_empty() {
-            success(host, Text::translatable("commands.team.list.members.empty", vec![shown]), false);
+            success(
+                host,
+                Text::translatable("commands.team.list.members.empty", vec![shown]),
+                false,
+            );
         } else {
             success(
                 host,
                 Text::translatable(
                     "commands.team.list.members.success",
-                    vec![shown, Text::literal(members.len().to_string()), super::name_list(&members)],
+                    vec![
+                        shown,
+                        Text::literal(members.len().to_string()),
+                        super::name_list(&members),
+                    ],
                 ),
                 false,
             );
         }
         return ok(members.len());
     }
-    let names: Vec<String> = host.hub().scoreboard().teams().map(|team| team.name.clone()).collect();
+    let names: Vec<String> = host
+        .hub()
+        .scoreboard()
+        .teams()
+        .map(|team| team.name.clone())
+        .collect();
     if names.is_empty() {
         success(host, Text::key("commands.team.list.teams.empty"), false);
         return Ok(0);
@@ -681,7 +910,10 @@ fn team_list(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.team.list.teams.success", vec![Text::literal(names.len().to_string()), list]),
+        Text::translatable(
+            "commands.team.list.teams.success",
+            vec![Text::literal(names.len().to_string()), list],
+        ),
         false,
     );
     ok(names.len())
@@ -692,11 +924,18 @@ fn team_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let display = context.text("displayName").ok();
     let change = host.hub().scoreboard().add_team(&name, display);
     let Some(change) = change else {
-        return Err(CommandError::translated("commands.team.add.duplicate", vec![]));
+        return Err(CommandError::translated(
+            "commands.team.add.duplicate",
+            vec![],
+        ));
     };
     announce(host, vec![change]);
     let shown = team_display(host, &name);
-    success(host, Text::translatable("commands.team.add.success", vec![shown]), true);
+    success(
+        host,
+        Text::translatable("commands.team.add.success", vec![shown]),
+        true,
+    );
     Ok(host.hub().scoreboard().teams().count() as i32)
 }
 
@@ -705,22 +944,37 @@ fn team_remove(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let shown = team_display(host, &name);
     let change = host.hub().scoreboard().remove_team(&name);
     announce(host, change.into_iter().collect());
-    success(host, Text::translatable("commands.team.remove.success", vec![shown]), true);
+    success(
+        host,
+        Text::translatable("commands.team.remove.success", vec![shown]),
+        true,
+    );
     Ok(host.hub().scoreboard().teams().count() as i32)
 }
 
 fn team_empty(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let name = team_name(host, context)?;
-    let members = host.hub().scoreboard().team(&name).map(|team| team.members.clone()).unwrap_or_default();
+    let members = host
+        .hub()
+        .scoreboard()
+        .team(&name)
+        .map(|team| team.members.clone())
+        .unwrap_or_default();
     if members.is_empty() {
-        return Err(CommandError::translated("commands.team.empty.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.team.empty.unchanged",
+            vec![],
+        ));
     }
     let changes = host.hub().scoreboard().leave_team(&members);
     announce(host, changes);
     let shown = team_display(host, &name);
     success(
         host,
-        Text::translatable("commands.team.empty.success", vec![Text::literal(members.len().to_string()), shown]),
+        Text::translatable(
+            "commands.team.empty.success",
+            vec![Text::literal(members.len().to_string()), shown],
+        ),
         true,
     );
     ok(members.len())
@@ -737,7 +991,10 @@ fn team_join(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     announce(host, changes);
     let shown = team_display(host, &name);
     let message = if members.len() == 1 {
-        Text::translatable("commands.team.join.success.single", vec![Text::literal(members[0].clone()), shown])
+        Text::translatable(
+            "commands.team.join.success.single",
+            vec![Text::literal(members[0].clone()), shown],
+        )
     } else {
         Text::translatable(
             "commands.team.join.success.multiple",
@@ -753,9 +1010,15 @@ fn team_leave(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let changes = host.hub().scoreboard().leave_team(&members);
     announce(host, changes);
     let message = if members.len() == 1 {
-        Text::translatable("commands.team.leave.success.single", vec![Text::literal(members[0].clone())])
+        Text::translatable(
+            "commands.team.leave.success.single",
+            vec![Text::literal(members[0].clone())],
+        )
     } else {
-        Text::translatable("commands.team.leave.success.multiple", vec![Text::literal(members.len().to_string())])
+        Text::translatable(
+            "commands.team.leave.success.multiple",
+            vec![Text::literal(members.len().to_string())],
+        )
     };
     success(host, message, true);
     ok(members.len())
@@ -779,21 +1042,31 @@ fn team_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         .to_owned();
     let current = host.hub().scoreboard().team(&name).cloned();
     let Some(current) = current else {
-        return Err(CommandError::translated("team.notFound", vec![Text::literal(name)]));
+        return Err(CommandError::translated(
+            "team.notFound",
+            vec![Text::literal(name)],
+        ));
     };
     let shown = team_display(host, &name);
     let (unchanged, message): (Option<&str>, Text) = match option.as_str() {
         "displayName" => {
             let display = context.text("displayName")?;
             let same = current.display_name == display;
-            host.hub().scoreboard().modify_team(&name, |team| team.display_name = display);
-            (same.then_some("commands.team.option.name.unchanged"), Text::translatable("commands.team.option.name.success", vec![shown]))
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.display_name = display);
+            (
+                same.then_some("commands.team.option.name.unchanged"),
+                Text::translatable("commands.team.option.name.success", vec![shown]),
+            )
         }
         "color" => {
             let color_name = context.string("value")?;
             let color = color_index(&color_name);
             let same = current.color == color;
-            host.hub().scoreboard().modify_team(&name, |team| team.color = color);
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.color = color);
             let message = match color {
                 Some(index) => Text::translatable(
                     "commands.team.option.color.success",
@@ -801,23 +1074,39 @@ fn team_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
                 ),
                 None => Text::translatable("commands.team.option.color.clear.success", vec![shown]),
             };
-            (same.then_some("commands.team.option.color.unchanged"), message)
+            (
+                same.then_some("commands.team.option.color.unchanged"),
+                message,
+            )
         }
         "friendlyFire" => {
             let allowed = context.bool("allowed")?;
             let same = current.friendly_fire == allowed;
-            host.hub().scoreboard().modify_team(&name, |team| team.friendly_fire = allowed);
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.friendly_fire = allowed);
             let (unchanged, key) = if allowed {
-                ("commands.team.option.friendlyfire.alreadyEnabled", "commands.team.option.friendlyfire.enabled")
+                (
+                    "commands.team.option.friendlyfire.alreadyEnabled",
+                    "commands.team.option.friendlyfire.enabled",
+                )
             } else {
-                ("commands.team.option.friendlyfire.alreadyDisabled", "commands.team.option.friendlyfire.disabled")
+                (
+                    "commands.team.option.friendlyfire.alreadyDisabled",
+                    "commands.team.option.friendlyfire.disabled",
+                )
             };
-            (same.then_some(unchanged), Text::translatable(key, vec![shown]))
+            (
+                same.then_some(unchanged),
+                Text::translatable(key, vec![shown]),
+            )
         }
         "seeFriendlyInvisibles" => {
             let allowed = context.bool("allowed")?;
             let same = current.see_friendly_invisibles == allowed;
-            host.hub().scoreboard().modify_team(&name, |team| team.see_friendly_invisibles = allowed);
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.see_friendly_invisibles = allowed);
             let (unchanged, key) = if allowed {
                 (
                     "commands.team.option.seeFriendlyInvisibles.alreadyEnabled",
@@ -829,10 +1118,17 @@ fn team_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
                     "commands.team.option.seeFriendlyInvisibles.disabled",
                 )
             };
-            (same.then_some(unchanged), Text::translatable(key, vec![shown]))
+            (
+                same.then_some(unchanged),
+                Text::translatable(key, vec![shown]),
+            )
         }
         "nametagVisibility" | "deathMessageVisibility" | "collisionRule" => {
-            let names: &[&str] = if option == "collisionRule" { &COLLISION_NAMES } else { &VISIBILITY_NAMES };
+            let names: &[&str] = if option == "collisionRule" {
+                &COLLISION_NAMES
+            } else {
+                &VISIBILITY_NAMES
+            };
             let index = option_index(names, &value);
             let previous = match option.as_str() {
                 "nametagVisibility" => current.name_tag_visibility,
@@ -840,16 +1136,24 @@ fn team_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
                 _ => current.collision_rule,
             };
             let field = option.clone();
-            host.hub().scoreboard().modify_team(&name, |team| match field.as_str() {
-                "nametagVisibility" => team.name_tag_visibility = index,
-                "deathMessageVisibility" => team.death_message_visibility = index,
-                _ => team.collision_rule = index,
-            });
-            let kind = if option == "collisionRule" { "collision" } else { "visibility" };
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| match field.as_str() {
+                    "nametagVisibility" => team.name_tag_visibility = index,
+                    "deathMessageVisibility" => team.death_message_visibility = index,
+                    _ => team.collision_rule = index,
+                });
+            let kind = if option == "collisionRule" {
+                "collision"
+            } else {
+                "visibility"
+            };
             (
                 (previous == index).then_some(match option.as_str() {
                     "nametagVisibility" => "commands.team.option.nametagVisibility.unchanged",
-                    "deathMessageVisibility" => "commands.team.option.deathMessageVisibility.unchanged",
+                    "deathMessageVisibility" => {
+                        "commands.team.option.deathMessageVisibility.unchanged"
+                    }
                     _ => "commands.team.option.collisionRule.unchanged",
                 }),
                 Text::translatable(
@@ -860,13 +1164,23 @@ fn team_modify(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         }
         "prefix" => {
             let prefix = context.text("prefix")?;
-            host.hub().scoreboard().modify_team(&name, |team| team.prefix = prefix.clone());
-            (None, Text::translatable("commands.team.option.prefix.success", vec![prefix]))
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.prefix = prefix.clone());
+            (
+                None,
+                Text::translatable("commands.team.option.prefix.success", vec![prefix]),
+            )
         }
         "suffix" => {
             let suffix = context.text("suffix")?;
-            host.hub().scoreboard().modify_team(&name, |team| team.suffix = suffix.clone());
-            (None, Text::translatable("commands.team.option.suffix.success", vec![suffix]))
+            host.hub()
+                .scoreboard()
+                .modify_team(&name, |team| team.suffix = suffix.clone());
+            (
+                None,
+                Text::translatable("commands.team.option.suffix.success", vec![suffix]),
+            )
         }
         _ => return Err(CommandError::translated("command.unknown.argument", vec![])),
     };

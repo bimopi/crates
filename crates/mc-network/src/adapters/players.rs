@@ -111,10 +111,7 @@ impl PlayerRegistry for InMemoryPlayers {
     }
 
     fn enqueue_damage(&self, entity_id: i32, damage: PlayerDamage) {
-        let players = self
-            .players
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let players = self.players.lock().unwrap_or_else(PoisonError::into_inner);
         if players.contains_key(&entity_id) {
             self.pending_damage
                 .lock()
@@ -149,7 +146,10 @@ impl PlayerRegistry for InMemoryPlayers {
     }
 
     fn set_vulnerable(&self, entity_id: i32, vulnerable: bool) {
-        let mut invulnerable = self.invulnerable.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut invulnerable = self
+            .invulnerable
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if vulnerable {
             invulnerable.remove(&entity_id);
         } else {

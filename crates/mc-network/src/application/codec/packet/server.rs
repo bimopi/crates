@@ -337,14 +337,19 @@ pub fn decode(
     reader: &mut Reader,
 ) -> Result<Option<ServerboundServerPacket>, CodecError> {
     let packet = match (state, id) {
-        (ProtocolState::Play, SB_COMMAND_SUGGESTION) => ServerboundServerPacket::CommandSuggestion {
-            id: reader.read_varint()?,
-            command: reader.read_string(MAX_SUGGESTION_COMMAND)?,
-        },
-        (ProtocolState::Play, SB_CHUNK_BATCH_RECEIVED) => ServerboundServerPacket::ChunkBatchReceived {
-            chunks_per_tick: reader.read_f32()?,
-        },
-        (ProtocolState::Play, SB_CUSTOM_PAYLOAD) | (ProtocolState::Configuration, SB_CONFIG_CUSTOM_PAYLOAD) => {
+        (ProtocolState::Play, SB_COMMAND_SUGGESTION) => {
+            ServerboundServerPacket::CommandSuggestion {
+                id: reader.read_varint()?,
+                command: reader.read_string(MAX_SUGGESTION_COMMAND)?,
+            }
+        }
+        (ProtocolState::Play, SB_CHUNK_BATCH_RECEIVED) => {
+            ServerboundServerPacket::ChunkBatchReceived {
+                chunks_per_tick: reader.read_f32()?,
+            }
+        }
+        (ProtocolState::Play, SB_CUSTOM_PAYLOAD)
+        | (ProtocolState::Configuration, SB_CONFIG_CUSTOM_PAYLOAD) => {
             let channel = reader.read_string(MAX_IDENTIFIER)?;
             let data = reader.read_rest();
             if data.len() > MAX_CLIENT_PAYLOAD {
@@ -382,7 +387,12 @@ mod tests {
 
     #[test]
     fn commands_and_suggestions_use_the_26_3_ids() {
-        assert_eq!(encoded(ServerPacket::Commands { body: vec![1, 0, 0, 0] }), vec![0x10, 1, 0, 0, 0]);
+        assert_eq!(
+            encoded(ServerPacket::Commands {
+                body: vec![1, 0, 0, 0]
+            }),
+            vec![0x10, 1, 0, 0, 0]
+        );
         let suggestions = encoded(ServerPacket::CommandSuggestions {
             id: 7,
             start: 10,
@@ -447,10 +457,17 @@ mod tests {
     #[test]
     fn titles_bossbars_teams_and_scores_encode() {
         assert_eq!(
-            encoded(ServerPacket::SetTitlesAnimation { fade_in: 10, stay: 70, fade_out: 20 }),
+            encoded(ServerPacket::SetTitlesAnimation {
+                fade_in: 10,
+                stay: 70,
+                fade_out: 20
+            }),
             vec![0x75, 0, 0, 0, 10, 0, 0, 0, 70, 0, 0, 0, 20]
         );
-        assert_eq!(encoded(ServerPacket::ClearTitles { reset: true }), vec![0x0e, 1]);
+        assert_eq!(
+            encoded(ServerPacket::ClearTitles { reset: true }),
+            vec![0x0e, 1]
+        );
         let bar = encoded(ServerPacket::BossEvent {
             uuid: Uuid::from_u128(0),
             operation: BossEventOperation::UpdateProgress(0.5),
@@ -469,10 +486,16 @@ mod tests {
             value: 5,
         });
         assert_eq!(score, vec![0x70, 1, b'S', 1, b'k', 5, 0, 0]);
-        let display = encoded(ServerPacket::SetDisplayObjective { slot: 1, objective: "k".to_owned() });
+        let display = encoded(ServerPacket::SetDisplayObjective {
+            slot: 1,
+            objective: "k".to_owned(),
+        });
         assert_eq!(display, vec![0x64, 1, 1, b'k']);
         assert_eq!(
-            encoded(ServerPacket::EntityEvent { entity_id: 3, event: 28 }),
+            encoded(ServerPacket::EntityEvent {
+                entity_id: 3,
+                event: 28
+            }),
             vec![0x22, 0, 0, 0, 3, 28]
         );
     }
@@ -485,26 +508,39 @@ mod tests {
         let mut reader = Reader::new(&payload);
         assert_eq!(
             decode(ProtocolState::Play, SB_COMMAND_SUGGESTION, &mut reader).unwrap(),
-            Some(ServerboundServerPacket::CommandSuggestion { id: 7, command: "/tp".to_owned() })
+            Some(ServerboundServerPacket::CommandSuggestion {
+                id: 7,
+                command: "/tp".to_owned()
+            })
         );
         let batch = 9.5f32.to_be_bytes();
         let mut reader = Reader::new(&batch);
         assert_eq!(
             decode(ProtocolState::Play, SB_CHUNK_BATCH_RECEIVED, &mut reader).unwrap(),
-            Some(ServerboundServerPacket::ChunkBatchReceived { chunks_per_tick: 9.5 })
+            Some(ServerboundServerPacket::ChunkBatchReceived {
+                chunks_per_tick: 9.5
+            })
         );
         let mut brand = vec![15];
         brand.extend_from_slice(b"minecraft:brand");
         brand.extend_from_slice(&[7, b'v', b'a', b'n', b'i', b'l', b'l', b'a']);
         let mut reader = Reader::new(&brand);
         assert_eq!(
-            decode(ProtocolState::Configuration, SB_CONFIG_CUSTOM_PAYLOAD, &mut reader).unwrap(),
+            decode(
+                ProtocolState::Configuration,
+                SB_CONFIG_CUSTOM_PAYLOAD,
+                &mut reader
+            )
+            .unwrap(),
             Some(ServerboundServerPacket::CustomPayload {
                 channel: "minecraft:brand".to_owned(),
                 data: vec![7, b'v', b'a', b'n', b'i', b'l', b'l', b'a'],
             })
         );
         let mut reader = Reader::new(&[]);
-        assert_eq!(decode(ProtocolState::Play, 0x7f, &mut reader).unwrap(), None);
+        assert_eq!(
+            decode(ProtocolState::Play, 0x7f, &mut reader).unwrap(),
+            None
+        );
     }
 }

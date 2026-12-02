@@ -69,7 +69,10 @@ impl BlockDef {
 
     /// Posición de la propiedad y lo que avanza el id al subir un valor.
     fn locate(&self, prop: &str) -> Option<(usize, i32)> {
-        let index = self.props.iter().position(|candidate| candidate.name == prop)?;
+        let index = self
+            .props
+            .iter()
+            .position(|candidate| candidate.name == prop)?;
         let stride = self.props[index + 1..]
             .iter()
             .map(|later| later.values.len() as i32)
@@ -301,8 +304,14 @@ mod tests {
         assert!(in_tag(default_state("farmland"), tag::GROWS_CROPS));
         assert!(by_name("chest").unwrap().has_block_entity());
         assert!(by_name("glass").unwrap().never_conductor());
-        assert_eq!(by_name("obsidian").unwrap().push_reaction(), PushReaction::Immovable);
-        assert_eq!(by_name("torch").unwrap().push_reaction(), PushReaction::Popped);
+        assert_eq!(
+            by_name("obsidian").unwrap().push_reaction(),
+            PushReaction::Immovable
+        );
+        assert_eq!(
+            by_name("torch").unwrap().push_reaction(),
+            PushReaction::Popped
+        );
         let planks = by_name("oak_planks").unwrap();
         assert_eq!((planks.ignite, planks.burn), (5, 20));
     }

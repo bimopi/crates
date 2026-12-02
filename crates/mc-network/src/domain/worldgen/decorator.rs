@@ -121,7 +121,12 @@ pub fn overworld_biomes(data_root: &Path) -> Vec<String> {
         return Vec::new();
     };
     let mut out: Vec<String> = Vec::new();
-    for entry in value.get("biomes").and_then(serde_json::Value::as_array).into_iter().flatten() {
+    for entry in value
+        .get("biomes")
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+    {
         if let Some(name) = entry.get("biome").and_then(serde_json::Value::as_str) {
             if !out.iter().any(|known| known == name) {
                 out.push(name.to_owned());
@@ -133,7 +138,15 @@ pub fn overworld_biomes(data_root: &Path) -> Vec<String> {
 
 impl Decorator {
     /// Carga la decoración de los biomas `biomes` (en el orden de la dimensión).
-    pub fn new(data_root: &Path, blocks: Arc<BlockRegistry>, seed: i64, biomes: &[String], min_y: i32, height: i32, sea_level: i32) -> Self {
+    pub fn new(
+        data_root: &Path,
+        blocks: Arc<BlockRegistry>,
+        seed: i64,
+        biomes: &[String],
+        min_y: i32,
+        height: i32,
+        sea_level: i32,
+    ) -> Self {
         let library = Library::load(data_root, blocks, biomes, sea_level);
         let sources: Vec<Vec<Vec<String>>> = biomes
             .iter()
@@ -142,8 +155,15 @@ impl Decorator {
         let steps = sort_features(&sources)
             .into_iter()
             .map(|ids| {
-                let features: Vec<Arc<PlacedFeature>> = ids.iter().filter_map(|id| library.placed(id).cloned()).collect();
-                let index = features.iter().enumerate().map(|(i, feature)| (feature.id.clone(), i)).collect();
+                let features: Vec<Arc<PlacedFeature>> = ids
+                    .iter()
+                    .filter_map(|id| library.placed(id).cloned())
+                    .collect();
+                let index = features
+                    .iter()
+                    .enumerate()
+                    .map(|(i, feature)| (feature.id.clone(), i))
+                    .collect();
                 StepFeatures { features, index }
             })
             .collect();
@@ -174,7 +194,11 @@ impl Decorator {
         let origin = (center.0 * 16, self.min_y, center.1 * 16);
         let mut random = WorldgenRandom::new(0);
         let decoration_seed = random.set_decoration_seed(self.seed, origin.0, origin.2);
-        let present: Vec<String> = region.biomes_present().into_iter().map(str::to_owned).collect();
+        let present: Vec<String> = region
+            .biomes_present()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
         for (step_index, step) in self.steps.iter().enumerate() {
             let mut indices: Vec<usize> = Vec::new();
             let mut seen = HashSet::new();
@@ -243,7 +267,9 @@ pub fn shared_decorator(
         }
     }
     let blocks = block_registry(data_root)?;
-    let decorator = Arc::new(Decorator::new(data_root, blocks, seed, biomes, min_y, height, sea_level));
+    let decorator = Arc::new(Decorator::new(
+        data_root, blocks, seed, biomes, min_y, height, sea_level,
+    ));
     let mut decorators = DECORATORS.lock().unwrap_or_else(PoisonError::into_inner);
     decorators.push((key, decorator.clone()));
     Ok(decorator)
@@ -285,8 +311,18 @@ mod placement_tests {
         };
         let blocks = block_registry(&root).expect("registro");
         let biomes = vec!["minecraft:forest".to_owned()];
-        let decorator = Decorator::new(&root, blocks.clone(), 1, &biomes, MIN_Y, WORLD_HEIGHT as i32, 63);
-        let grass = blocks.default_state("minecraft:grass_block").expect("hierba");
+        let decorator = Decorator::new(
+            &root,
+            blocks.clone(),
+            1,
+            &biomes,
+            MIN_Y,
+            WORLD_HEIGHT as i32,
+            63,
+        );
+        let grass = blocks
+            .default_state("minecraft:grass_block")
+            .expect("hierba");
         let mut arrays: Vec<Vec<u16>> = (0..9).map(|_| vec![0u16; WORLD_HEIGHT * 256]).collect();
         for array in arrays.iter_mut() {
             for column in 0..256 {
@@ -299,13 +335,32 @@ mod placement_tests {
         let names: [String; 16] = std::array::from_fn(|_| "minecraft:forest".to_owned());
         let mut region = Region::new((0, 0), MIN_Y, WORLD_HEIGHT as i32);
         for (slot, array) in arrays.iter_mut().enumerate() {
-            region.attach(((slot % 3) as i32 - 1, (slot / 3) as i32 - 1), array, &names);
+            region.attach(
+                ((slot % 3) as i32 - 1, (slot / 3) as i32 - 1),
+                array,
+                &names,
+            );
         }
-        let oak = decorator.library().placed("minecraft:oak_bees_0002_leaf_litter").expect("roble").clone();
+        let oak = decorator
+            .library()
+            .placed("minecraft:oak_bees_0002_leaf_litter")
+            .expect("roble")
+            .clone();
         let mut random = WorldgenRandom::new(5);
-        let mut ctx = Ctx { region: &mut region, blocks: &blocks, random: &mut random, library: decorator.library(), seed: 1 };
-        let sapling = blocks.default_state("minecraft:oak_sapling").expect("retoño");
-        assert!(ctx.can_survive(sapling, 8, 65, 8), "un retoño sobrevive sobre hierba");
+        let mut ctx = Ctx {
+            region: &mut region,
+            blocks: &blocks,
+            random: &mut random,
+            library: decorator.library(),
+            seed: 1,
+        };
+        let sapling = blocks
+            .default_state("minecraft:oak_sapling")
+            .expect("retoño");
+        assert!(
+            ctx.can_survive(sapling, 8, 65, 8),
+            "un retoño sobrevive sobre hierba"
+        );
         let placed = place_placed(&mut ctx, &oak, (8, 65, 8), false);
         assert!(placed, "el roble no se colocó");
         assert!(blocks.is(region.get(8, 65, 8), "minecraft:oak_log"));

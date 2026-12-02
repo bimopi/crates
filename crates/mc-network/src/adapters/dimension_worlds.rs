@@ -23,13 +23,20 @@ pub fn world_path(overworld_file: &Path, dimension: Dimension) -> PathBuf {
     let name = overworld_file
         .file_name()
         .map_or_else(|| "world-overrides.txt".into(), |name| name.to_owned());
-    root.join("dimensions").join("minecraft").join(dimension.key().trim_start_matches("minecraft:")).join(name)
+    root.join("dimensions")
+        .join("minecraft")
+        .join(dimension.key().trim_start_matches("minecraft:"))
+        .join(name)
 }
 
 /// Carpeta de regiones de una dimensión dentro de la carpeta del mundo
 /// (`dimensions/minecraft/<dimensión>/region/`).
 pub fn region_dir(world_root: &Path, dimension: Dimension) -> PathBuf {
-    world_root.join("dimensions").join("minecraft").join(dimension.key().trim_start_matches("minecraft:")).join("region")
+    world_root
+        .join("dimensions")
+        .join("minecraft")
+        .join(dimension.key().trim_start_matches("minecraft:"))
+        .join("region")
 }
 
 /// Carga los tres mundos, cada uno con su dimensión (sin regiones: solo el texto).
@@ -60,7 +67,10 @@ pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3
         let store = RegionStore::open(&dir)?;
         let imported = super::anvil::import_missing(&store, dimension, &dir)?;
         if imported > 0 {
-            println!("{}: {imported} chunks importados de Anvil (.mca)", dimension.key());
+            println!(
+                "{}: {imported} chunks importados de Anvil (.mca)",
+                dimension.key()
+            );
         }
         world.set_chunk_store(std::sync::Arc::new(store));
         let stored = world.load_stored_edits()?;
@@ -72,7 +82,10 @@ pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3
         if legacy > 0 {
             let migrated = world.save_unsaved_chunks()?;
             write_rendered(overworld_file, dimension, &world_file::render(world))?;
-            println!("{}: migradas {legacy} ediciones a {migrated} chunks", dimension.key());
+            println!(
+                "{}: migradas {legacy} ediciones a {migrated} chunks",
+                dimension.key()
+            );
         }
     }
     Ok(worlds)
@@ -81,7 +94,10 @@ pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3
 /// Escribe el texto de una dimensión, creando su carpeta si hace falta.
 pub fn write_rendered(overworld_file: &Path, dimension: Dimension, text: &str) -> io::Result<()> {
     let path = world_path(overworld_file, dimension);
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
         std::fs::create_dir_all(parent)?;
     }
     world_file::write_rendered(&path, text)
@@ -95,10 +111,22 @@ mod tests {
     fn cada_dimensión_tiene_su_carpeta() {
         let base = Path::new("mundo/world-overrides.txt");
         assert_eq!(world_path(base, Dimension::Overworld), base);
-        assert_eq!(world_path(base, Dimension::Nether), Path::new("mundo/dimensions/minecraft/the_nether/world-overrides.txt"));
-        assert_eq!(world_path(base, Dimension::End), Path::new("mundo/dimensions/minecraft/the_end/world-overrides.txt"));
-        assert_eq!(region_dir(Path::new("mundo"), Dimension::End), Path::new("mundo/dimensions/minecraft/the_end/region"));
-        assert_eq!(world_path(Path::new("w.txt"), Dimension::Nether), Path::new("dimensions/minecraft/the_nether/w.txt"));
+        assert_eq!(
+            world_path(base, Dimension::Nether),
+            Path::new("mundo/dimensions/minecraft/the_nether/world-overrides.txt")
+        );
+        assert_eq!(
+            world_path(base, Dimension::End),
+            Path::new("mundo/dimensions/minecraft/the_end/world-overrides.txt")
+        );
+        assert_eq!(
+            region_dir(Path::new("mundo"), Dimension::End),
+            Path::new("mundo/dimensions/minecraft/the_end/region")
+        );
+        assert_eq!(
+            world_path(Path::new("w.txt"), Dimension::Nether),
+            Path::new("dimensions/minecraft/the_nether/w.txt")
+        );
     }
 
     #[test]
@@ -111,7 +139,10 @@ mod tests {
         let [overworld, nether, end] = load_all(&base).expect("cargar");
         assert_eq!(overworld.dimension(), Dimension::Overworld);
         assert_eq!(end.dimension(), Dimension::End);
-        assert_eq!(nether.block_state(crate::domain::BlockCoord::new(1, 40, 1)), 4_925);
+        assert_eq!(
+            nether.block_state(crate::domain::BlockCoord::new(1, 40, 1)),
+            4_925
+        );
         std::fs::remove_dir_all(&root).ok();
     }
 }

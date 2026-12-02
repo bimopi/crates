@@ -1,6 +1,6 @@
 //! Las tablas de criaturas reales de 26.3 (`minecraft:entities/*`): carne cocinada si
-//! ardía, lo raro solo si la mató un jugador, Saqueo y la lana de la oveja. Si la
-//! carpeta `original/` no está, los tests se saltan.
+//! ardía, lo raro solo si la mató un jugador, Saqueo y la lana de la oveja. Si
+//! `data/minecraft` no está, los tests se saltan.
 
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -8,12 +8,21 @@ use std::sync::OnceLock;
 use mc_loot::adapters::{load, JavaRandom, LoadReport};
 use mc_loot::domain::{EntitySnapshot, LootContext, LootStack, ToolSnapshot};
 
+/// `data/minecraft` del proyecto. No mira el árbol de referencia.
+fn project_data_root() -> Option<PathBuf> {
+    let start = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    start.ancestors().take(6).find_map(|base| {
+        let data = base.join("data").join("minecraft");
+        data.is_dir().then(|| data)
+    })
+}
+
 fn report() -> Option<&'static LoadReport> {
     static REPORT: OnceLock<Option<LoadReport>> = OnceLock::new();
     REPORT
         .get_or_init(|| {
-            let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-            root.is_dir().then(|| load(&root).expect("el data pack carga"))
+            let root = project_data_root()?;
+            Some(load(&root).expect("el data pack carga"))
         })
         .as_ref()
 }

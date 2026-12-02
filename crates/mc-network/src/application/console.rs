@@ -87,7 +87,11 @@ where
     }
 
     fn player_names(&self) -> Vec<String> {
-        self.players.snapshot().into_iter().map(|player| player.name).collect()
+        self.players
+            .snapshot()
+            .into_iter()
+            .map(|player| player.name)
+            .collect()
     }
 }
 

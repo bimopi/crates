@@ -10,8 +10,12 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::vanilla_density::{parse, Axis, BinaryOp, Density, RoundOp, Simple, Spline, SplinePoint, UnaryOp};
-use super::vanilla_noise::{lerp3, wrap_coordinate, NoiseParameters, Normalization, NormalNoise, PerlinNoise};
+use super::vanilla_density::{
+    parse, Axis, BinaryOp, Density, RoundOp, Simple, Spline, SplinePoint, UnaryOp,
+};
+use super::vanilla_noise::{
+    lerp3, wrap_coordinate, NoiseParameters, NormalNoise, Normalization, PerlinNoise,
+};
 use super::vanilla_random::{XoroshiroPositionalFactory, XoroshiroRandomSource};
 
 const BLEND_XZ_MULTIPLIER: f64 = 684.412;
@@ -142,9 +146,24 @@ impl BlendedFbm {
         let limit_smear_y = y_multiplier * smear_scale_multiplier;
         let main_smear_y = limit_smear_y / y_factor;
         Self {
-            min_limit: create_fbm(random, BLEND_LIMIT_FIRST_OCTAVE, limit_smear_y, BLEND_LIMIT_FACTOR),
-            max_limit: create_fbm(random, BLEND_LIMIT_FIRST_OCTAVE, limit_smear_y, BLEND_LIMIT_FACTOR),
-            main: create_fbm(random, BLEND_MAIN_FIRST_OCTAVE, main_smear_y, BLEND_MAIN_FACTOR),
+            min_limit: create_fbm(
+                random,
+                BLEND_LIMIT_FIRST_OCTAVE,
+                limit_smear_y,
+                BLEND_LIMIT_FACTOR,
+            ),
+            max_limit: create_fbm(
+                random,
+                BLEND_LIMIT_FIRST_OCTAVE,
+                limit_smear_y,
+                BLEND_LIMIT_FACTOR,
+            ),
+            main: create_fbm(
+                random,
+                BLEND_MAIN_FIRST_OCTAVE,
+                main_smear_y,
+                BLEND_MAIN_FACTOR,
+            ),
             xz_scale,
             y_scale,
             xz_factor,
@@ -168,12 +187,18 @@ impl BlendedFbm {
         );
         let choice = (main + 0.5).clamp(0.0, 1.0);
         if choice == 0.0 {
-            self.min_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
+            self.min_limit
+                .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
         } else if choice == 1.0 {
-            self.max_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
+            self.max_limit
+                .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier)
         } else {
-            let min = self.min_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
-            let max = self.max_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+            let min = self
+                .min_limit
+                .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+            let max = self
+                .max_limit
+                .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
             min + choice * (max - min)
         }
     }
@@ -184,8 +209,12 @@ impl BlendedFbm {
         let z = f64::from(z);
         let xz_multiplier = BLEND_XZ_MULTIPLIER * self.xz_scale;
         let y_multiplier = BLEND_XZ_MULTIPLIER * self.y_scale;
-        let min = self.min_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
-        let max = self.max_limit.sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+        let min = self
+            .min_limit
+            .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
+        let max = self
+            .max_limit
+            .sample(x * xz_multiplier, y * y_multiplier, z * xz_multiplier);
         let main = self.main.sample(
             x * xz_multiplier / self.xz_factor,
             y * y_multiplier / self.y_factor,
@@ -389,7 +418,12 @@ impl VanillaWorldgen {
     }
 
     fn noise_for(&self, name: &str) -> Arc<NormalNoise> {
-        if let Some((_, noise)) = self.noises.borrow().iter().find(|(stored, _)| stored == name) {
+        if let Some((_, noise)) = self
+            .noises
+            .borrow()
+            .iter()
+            .find(|(stored, _)| stored == name)
+        {
             return Arc::clone(noise);
         }
         let parameters = self
@@ -400,7 +434,9 @@ impl VanillaWorldgen {
             .unwrap_or_else(|| NoiseParameters::new(0, 1));
         let mut source = self.state.from_hash_of(name);
         let noise = Arc::new(NormalNoise::new(&parameters, &mut source));
-        self.noises.borrow_mut().push((name.to_owned(), Arc::clone(&noise)));
+        self.noises
+            .borrow_mut()
+            .push((name.to_owned(), Arc::clone(&noise)));
         noise
     }
 
@@ -414,7 +450,12 @@ impl VanillaWorldgen {
         y_factor: f64,
         smear_scale_multiplier: f64,
     ) -> BlendedFbm {
-        if let Some((_, existing)) = self.blended.borrow().iter().find(|(stored, _)| *stored == id) {
+        if let Some((_, existing)) = self
+            .blended
+            .borrow()
+            .iter()
+            .find(|(stored, _)| *stored == id)
+        {
             return existing.clone();
         }
         let mut source = self.state.from_hash_of(TERRAIN_SEED_NAME);
@@ -441,7 +482,14 @@ impl VanillaWorldgen {
         smear_scale_multiplier: f64,
     ) -> BlendedFbm {
         let mut source = self.state.from_hash_of(TERRAIN_SEED_NAME);
-        BlendedFbm::new(xz_scale, y_scale, xz_factor, y_factor, smear_scale_multiplier, &mut source)
+        BlendedFbm::new(
+            xz_scale,
+            y_scale,
+            xz_factor,
+            y_factor,
+            smear_scale_multiplier,
+            &mut source,
+        )
     }
 
     /// Evalúa la función en un bloque, en `f32`, con el orden de operaciones de Java.
@@ -487,7 +535,11 @@ impl VanillaWorldgen {
                     UnaryOp::Sign => value.signum(),
                 }
             }
-            Density::Round { op, input, multiple } => {
+            Density::Round {
+                op,
+                input,
+                multiple,
+            } => {
                 let value = self.eval(input, x, y, z);
                 let multiple = self.eval(multiple, x, y, z);
                 if multiple == 0.0 {
@@ -522,7 +574,13 @@ impl VanillaWorldgen {
                 }
             }
             Density::Clamp { input, min, max } => self.eval(input, x, y, z).clamp(*min, *max),
-            Density::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => {
+            Density::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+                shift_x,
+                shift_z,
+            } => {
                 let noise = self.noise_for(noise);
                 let shift_x = f64::from(self.eval(shift_x, x, y, z));
                 let shift_z = f64::from(self.eval(shift_z, x, y, z));
@@ -540,7 +598,13 @@ impl VanillaWorldgen {
                 let noise = self.noise_for(noise);
                 noise.get(f64::from(z) * 0.25, f64::from(x) * 0.25, 0.0) * 4.0
             }
-            Density::Gradient { axis, from_coordinate, to_coordinate, from_value, to_value } => {
+            Density::Gradient {
+                axis,
+                from_coordinate,
+                to_coordinate,
+                from_value,
+                to_value,
+            } => {
                 let coordinate = match axis {
                     Axis::X => x,
                     Axis::Y => y,
@@ -552,7 +616,11 @@ impl VanillaWorldgen {
                 let factor = (to_value - from_value) / (to_coordinate - from_coordinate) as f32;
                 from_value + relative as f32 * factor
             }
-            Density::Lerp { alpha, first, second } => {
+            Density::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
                 let alpha = self.eval(alpha, x, y, z);
                 // Como el lerp compilado de vanilla: alfa 0 o 1 devuelven la rama directa.
                 if alpha == 0.0 {
@@ -565,7 +633,13 @@ impl VanillaWorldgen {
                     first + alpha * (second - first)
                 }
             }
-            Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
+            Density::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                when_in_range,
+                when_out_of_range,
+            } => {
                 let value = self.eval(input, x, y, z);
                 if value >= *min_inclusive && value < *max_exclusive {
                     self.eval(when_in_range, x, y, z)
@@ -573,7 +647,11 @@ impl VanillaWorldgen {
                     self.eval(when_out_of_range, x, y, z)
                 }
             }
-            Density::IntervalSelect { input, thresholds, functions } => {
+            Density::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
                 let value = self.eval(input, x, y, z);
                 let mut index = functions.len() - 1;
                 for (position, threshold) in thresholds.iter().enumerate() {
@@ -584,17 +662,29 @@ impl VanillaWorldgen {
                 }
                 self.eval(&functions[index], x, y, z)
             }
-            Density::Interpolated { input, cell_size_xz, cell_size_y } => {
-                self.eval_interpolated(input, *cell_size_xz, *cell_size_y, x, y, z)
-            }
-            Density::Slice { axis, coordinate, input } => match axis {
+            Density::Interpolated {
+                input,
+                cell_size_xz,
+                cell_size_y,
+            } => self.eval_interpolated(input, *cell_size_xz, *cell_size_y, x, y, z),
+            Density::Slice {
+                axis,
+                coordinate,
+                input,
+            } => match axis {
                 Axis::X => self.eval(input, *coordinate, y, z),
                 Axis::Y => self.eval(input, x, *coordinate, z),
                 Axis::Z => self.eval(input, x, y, *coordinate),
             },
-            Density::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
+            Density::FindTopSurface {
+                density,
+                upper_bound,
+                lower_bound,
+                cell_height,
+            } => {
                 let upper = self.eval(upper_bound, x, 0, z);
-                let top_y = (f64::from(upper) / f64::from(*cell_height)).floor() as i32 * cell_height;
+                let top_y =
+                    (f64::from(upper) / f64::from(*cell_height)).floor() as i32 * cell_height;
                 if top_y <= *lower_bound {
                     return *lower_bound as f32;
                 }
@@ -608,7 +698,13 @@ impl VanillaWorldgen {
                 *lower_bound as f32
             }
             Density::Spline(spline) => self.eval_spline(spline, x, y, z),
-            Density::OldBlendedNoise { xz_scale, y_scale, xz_factor, y_factor, smear_scale_multiplier } => {
+            Density::OldBlendedNoise {
+                xz_scale,
+                y_scale,
+                xz_factor,
+                y_factor,
+                smear_scale_multiplier,
+            } => {
                 let id = node as *const Density as usize;
                 let fbm = self.blended_for(
                     id,
@@ -634,7 +730,15 @@ impl VanillaWorldgen {
     }
 
     /// Interpolación trilineal de una celda, como `InterpolatedFunction.sampleValue`.
-    fn eval_interpolated(&self, input: &Density, cell_xz: i32, cell_y: i32, x: i32, y: i32, z: i32) -> f32 {
+    fn eval_interpolated(
+        &self,
+        input: &Density,
+        cell_xz: i32,
+        cell_y: i32,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f32 {
         let in_cell_x = x.rem_euclid(cell_xz);
         let in_cell_y = y.rem_euclid(cell_y);
         let in_cell_z = z.rem_euclid(cell_xz);
@@ -710,7 +814,10 @@ impl VanillaWorldgen {
                 let input = self.eval(coordinate, x, y, z);
                 // El inicio del intervalo es la última localización menor o igual que
                 // el valor: primera localización mayor, menos uno.
-                let count_above = locations.iter().filter(|location| input < **location).count();
+                let count_above = locations
+                    .iter()
+                    .filter(|location| input < **location)
+                    .count();
                 let lower = locations.len() - count_above;
                 let last = points.len() - 1;
                 if lower == 0 {
@@ -730,7 +837,8 @@ impl VanillaWorldgen {
                     let d2 = points[start + 1].derivative;
                     let a = d1 * (x2 - x1) - (y2 - y1);
                     let b = -d2 * (x2 - x1) + (y2 - y1);
-                    super::vanilla_noise::lerp(t, y1, y2) + t * (1.0 - t) * super::vanilla_noise::lerp(t, a, b)
+                    super::vanilla_noise::lerp(t, y1, y2)
+                        + t * (1.0 - t) * super::vanilla_noise::lerp(t, a, b)
                 }
             }
         }
@@ -753,13 +861,24 @@ fn json_files(dir: &Path, prefix: &str, out: &mut HashMap<String, PathBuf>) {
     for entry in entries.flatten() {
         let path = entry.path();
         let name = if prefix.is_empty() {
-            path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("").to_owned()
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("")
+                .to_owned()
         } else {
-            format!("{prefix}/{}", path.file_stem().and_then(|stem| stem.to_str()).unwrap_or(""))
+            format!(
+                "{prefix}/{}",
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("")
+            )
         };
         if path.is_dir() {
             json_files(&path, &name, out);
-        } else if path.extension().is_some_and(|extension| extension == "json") {
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             out.insert(name, path);
         }
     }
@@ -771,8 +890,10 @@ fn load_density_functions(dir: &Path) -> Result<HashMap<String, Density>, String
     json_files(dir, "", &mut files);
     let mut parsed: HashMap<String, Density> = HashMap::new();
     for (name, path) in &files {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         parsed.insert(format!("minecraft:{name}"), parse(&value)?);
     }
     Ok(parsed)
@@ -804,7 +925,11 @@ fn resolve_node(
             op: *op,
             input: boxed(input)?,
         }),
-        Density::Round { op, input, multiple } => Arc::new(Density::Round {
+        Density::Round {
+            op,
+            input,
+            multiple,
+        } => Arc::new(Density::Round {
             op: *op,
             input: boxed(input)?,
             multiple: boxed(multiple)?,
@@ -819,28 +944,46 @@ fn resolve_node(
             min: *min,
             max: *max,
         }),
-        Density::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => Arc::new(Density::Noise {
+        Density::Noise {
+            noise,
+            xz_scale,
+            y_scale,
+            shift_x,
+            shift_z,
+        } => Arc::new(Density::Noise {
             noise: noise.clone(),
             xz_scale: *xz_scale,
             y_scale: *y_scale,
             shift_x: boxed(shift_x)?,
             shift_z: boxed(shift_z)?,
         }),
-        Density::Lerp { alpha, first, second } => Arc::new(Density::Lerp {
+        Density::Lerp {
+            alpha,
+            first,
+            second,
+        } => Arc::new(Density::Lerp {
             alpha: boxed(alpha)?,
             first: boxed(first)?,
             second: boxed(second)?,
         }),
-        Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
-            Arc::new(Density::RangeChoice {
-                input: boxed(input)?,
-                min_inclusive: *min_inclusive,
-                max_exclusive: *max_exclusive,
-                when_in_range: boxed(when_in_range)?,
-                when_out_of_range: boxed(when_out_of_range)?,
-            })
-        }
-        Density::IntervalSelect { input, thresholds, functions } => Arc::new(Density::IntervalSelect {
+        Density::RangeChoice {
+            input,
+            min_inclusive,
+            max_exclusive,
+            when_in_range,
+            when_out_of_range,
+        } => Arc::new(Density::RangeChoice {
+            input: boxed(input)?,
+            min_inclusive: *min_inclusive,
+            max_exclusive: *max_exclusive,
+            when_in_range: boxed(when_in_range)?,
+            when_out_of_range: boxed(when_out_of_range)?,
+        }),
+        Density::IntervalSelect {
+            input,
+            thresholds,
+            functions,
+        } => Arc::new(Density::IntervalSelect {
             input: boxed(input)?,
             thresholds: thresholds.clone(),
             functions: functions
@@ -853,25 +996,38 @@ fn resolve_node(
         }),
         Density::Cache(input) => Arc::new(Density::Cache(boxed(input)?)),
         Density::BlendDensity(input) => Arc::new(Density::BlendDensity(boxed(input)?)),
-        Density::Interpolated { input, cell_size_xz, cell_size_y } => Arc::new(Density::Interpolated {
+        Density::Interpolated {
+            input,
+            cell_size_xz,
+            cell_size_y,
+        } => Arc::new(Density::Interpolated {
             input: boxed(input)?,
             cell_size_xz: *cell_size_xz,
             cell_size_y: *cell_size_y,
         }),
-        Density::Slice { axis, coordinate, input } => Arc::new(Density::Slice {
+        Density::Slice {
+            axis,
+            coordinate,
+            input,
+        } => Arc::new(Density::Slice {
             axis: *axis,
             coordinate: *coordinate,
             input: boxed(input)?,
         }),
-        Density::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
-            Arc::new(Density::FindTopSurface {
-                density: boxed(density)?,
-                upper_bound: boxed(upper_bound)?,
-                lower_bound: *lower_bound,
-                cell_height: *cell_height,
-            })
+        Density::FindTopSurface {
+            density,
+            upper_bound,
+            lower_bound,
+            cell_height,
+        } => Arc::new(Density::FindTopSurface {
+            density: boxed(density)?,
+            upper_bound: boxed(upper_bound)?,
+            lower_bound: *lower_bound,
+            cell_height: *cell_height,
+        }),
+        Density::Spline(spline) => {
+            Arc::new(Density::Spline(resolve_spline(spline, parsed, stack)?))
         }
-        Density::Spline(spline) => Arc::new(Density::Spline(resolve_spline(spline, parsed, stack)?)),
         leaf @ (Density::Constant(_)
         | Density::ShiftA(_)
         | Density::ShiftB(_)
@@ -891,7 +1047,8 @@ fn resolve_spline(
     match spline {
         Spline::Constant(value) => Ok(Spline::Constant(*value)),
         Spline::Multipoint { coordinate, points } => Ok(Spline::Multipoint {
-            coordinate: resolve_node(coordinate, parsed, stack).map(|tree| Box::new((*tree).clone()))?,
+            coordinate: resolve_node(coordinate, parsed, stack)
+                .map(|tree| Box::new((*tree).clone()))?,
             points: points
                 .iter()
                 .map(|point| -> Result<SplinePoint, String> {
@@ -912,8 +1069,10 @@ fn load_noise_parameters(dir: &Path) -> Result<HashMap<String, NoiseParameters>,
     json_files(dir, "", &mut files);
     let mut parameters = HashMap::new();
     for (name, path) in &files {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))?;
         let mut noise = NoiseParameters::new(
             value
                 .get("base_octave")
@@ -924,7 +1083,10 @@ fn load_noise_parameters(dir: &Path) -> Result<HashMap<String, NoiseParameters>,
                 .and_then(serde_json::Value::as_i64)
                 .unwrap_or(1) as i32,
         );
-        if let Some(amplitude) = value.get("base_amplitude").and_then(serde_json::Value::as_f64) {
+        if let Some(amplitude) = value
+            .get("base_amplitude")
+            .and_then(serde_json::Value::as_f64)
+        {
             noise.base_amplitude = amplitude;
         }
         match value.get("normalize") {
@@ -935,7 +1097,10 @@ fn load_noise_parameters(dir: &Path) -> Result<HashMap<String, NoiseParameters>,
             }
             Some(other) => return Err(format!("normalize no válido: {other}")),
         }
-        if let Some(modifiers) = value.get("amplitude_modifiers").and_then(serde_json::Value::as_array) {
+        if let Some(modifiers) = value
+            .get("amplitude_modifiers")
+            .and_then(serde_json::Value::as_array)
+        {
             noise.amplitude_modifiers = modifiers
                 .iter()
                 .map(|entry| entry.as_f64().unwrap_or(1.0))
@@ -1016,84 +1181,231 @@ mod tests {
     // Bits de `float` sacados del servidor vanilla 26.3 (Java 25), semilla 12345,
     // en los puntos POINTS. Cada fila es una función del router o del registro.
     const EXPECTED: [(&str, [u32; 9]); 17] = [
-        ("final_density", [
-            (-1_103_088_576_i32) as u32, 1_031_637_379, 1_040_576_708,
-            (-1_127_431_712_i32) as u32, (-1_130_712_923_i32) as u32,
-            (-1_091_917_141_i32) as u32, (-1_091_917_141_i32) as u32,
-            1_025_083_178, (-1_144_501_225_i32) as u32,
-        ]),
-        ("temperature", [
-            (-1_129_261_056_i32) as u32, (-1_121_445_238_i32) as u32, (-1_086_643_853_i32) as u32,
-            (-1_094_316_584_i32) as u32, (-1_095_955_079_i32) as u32, (-1_128_845_162_i32) as u32,
-            (-1_129_261_056_i32) as u32, (-1_105_655_168_i32) as u32, (-1_127_757_252_i32) as u32,
-        ]),
-        ("vegetation", [
-            1_059_852_602, 1_060_492_770, (-1_110_756_727_i32) as u32,
-            (-1_128_159_724_i32) as u32, 1_058_289_586, 1_059_887_613,
-            1_059_852_602, 1_057_897_222, 1_059_976_026,
-        ]),
-        ("continents", [
-            (-1_093_903_887_i32) as u32, (-1_111_137_367_i32) as u32, 1_034_939_654,
-            (-1_098_753_646_i32) as u32, 1_057_684_834, (-1_093_935_467_i32) as u32,
-            (-1_093_903_887_i32) as u32, (-1_111_951_637_i32) as u32, (-1_093_789_337_i32) as u32,
-        ]),
-        ("erosion", [
-            (-1_086_670_314_i32) as u32, (-1_087_991_224_i32) as u32, 1_061_348_023,
-            1_056_982_756, (-1_089_317_154_i32) as u32, (-1_086_659_193_i32) as u32,
-            (-1_086_670_314_i32) as u32, (-1_089_232_911_i32) as u32, (-1_086_590_523_i32) as u32,
-        ]),
-        ("depth", [
-            (-1_107_464_024_i32) as u32, 1_049_323_463, 1_060_552_615,
-            (-1_074_014_454_i32) as u32, 1_060_752_824, (-1_080_568_054_i32) as u32,
-            (-1_089_491_435_i32) as u32, 1_066_763_396, 1_051_501_526,
-        ]),
-        ("ridges", [
-            1_042_329_255, 1_053_913_126, 1_052_948_499, 1_009_936_864,
-            1_046_170_424, 1_042_873_508, 1_042_329_255,
-            (-1_095_844_623_i32) as u32, 1_043_322_798,
-        ]),
-        ("chunk_surface_level", [
-            1_107_296_256, 1_119_879_168, 1_111_490_560, 1_107_296_256,
-            1_118_842_880, 1_107_296_256, 1_107_296_256, 1_116_860_416, 1_107_296_256,
-        ]),
-        ("minecraft:overworld/sloped_cheese", [
-            (-1_088_946_956_i32) as u32, 1_086_590_125, 1_095_759_920,
-            (-1_057_311_357_i32) as u32, 1_095_065_160, (-1_063_986_356_i32) as u32,
-            (-1_073_213_726_i32) as u32, 1_106_303_475, 1_084_769_172,
-        ]),
-        ("minecraft:overworld/factor", [
-            1_081_920_717, 1_085_211_379, 1_083_577_467, 1_081_920_717,
-            1_082_748_466, 1_081_920_717, 1_081_920_717, 1_086_953_882, 1_081_920_717,
-        ]),
+        (
+            "final_density",
+            [
+                (-1_103_088_576_i32) as u32,
+                1_031_637_379,
+                1_040_576_708,
+                (-1_127_431_712_i32) as u32,
+                (-1_130_712_923_i32) as u32,
+                (-1_091_917_141_i32) as u32,
+                (-1_091_917_141_i32) as u32,
+                1_025_083_178,
+                (-1_144_501_225_i32) as u32,
+            ],
+        ),
+        (
+            "temperature",
+            [
+                (-1_129_261_056_i32) as u32,
+                (-1_121_445_238_i32) as u32,
+                (-1_086_643_853_i32) as u32,
+                (-1_094_316_584_i32) as u32,
+                (-1_095_955_079_i32) as u32,
+                (-1_128_845_162_i32) as u32,
+                (-1_129_261_056_i32) as u32,
+                (-1_105_655_168_i32) as u32,
+                (-1_127_757_252_i32) as u32,
+            ],
+        ),
+        (
+            "vegetation",
+            [
+                1_059_852_602,
+                1_060_492_770,
+                (-1_110_756_727_i32) as u32,
+                (-1_128_159_724_i32) as u32,
+                1_058_289_586,
+                1_059_887_613,
+                1_059_852_602,
+                1_057_897_222,
+                1_059_976_026,
+            ],
+        ),
+        (
+            "continents",
+            [
+                (-1_093_903_887_i32) as u32,
+                (-1_111_137_367_i32) as u32,
+                1_034_939_654,
+                (-1_098_753_646_i32) as u32,
+                1_057_684_834,
+                (-1_093_935_467_i32) as u32,
+                (-1_093_903_887_i32) as u32,
+                (-1_111_951_637_i32) as u32,
+                (-1_093_789_337_i32) as u32,
+            ],
+        ),
+        (
+            "erosion",
+            [
+                (-1_086_670_314_i32) as u32,
+                (-1_087_991_224_i32) as u32,
+                1_061_348_023,
+                1_056_982_756,
+                (-1_089_317_154_i32) as u32,
+                (-1_086_659_193_i32) as u32,
+                (-1_086_670_314_i32) as u32,
+                (-1_089_232_911_i32) as u32,
+                (-1_086_590_523_i32) as u32,
+            ],
+        ),
+        (
+            "depth",
+            [
+                (-1_107_464_024_i32) as u32,
+                1_049_323_463,
+                1_060_552_615,
+                (-1_074_014_454_i32) as u32,
+                1_060_752_824,
+                (-1_080_568_054_i32) as u32,
+                (-1_089_491_435_i32) as u32,
+                1_066_763_396,
+                1_051_501_526,
+            ],
+        ),
+        (
+            "ridges",
+            [
+                1_042_329_255,
+                1_053_913_126,
+                1_052_948_499,
+                1_009_936_864,
+                1_046_170_424,
+                1_042_873_508,
+                1_042_329_255,
+                (-1_095_844_623_i32) as u32,
+                1_043_322_798,
+            ],
+        ),
+        (
+            "chunk_surface_level",
+            [
+                1_107_296_256,
+                1_119_879_168,
+                1_111_490_560,
+                1_107_296_256,
+                1_118_842_880,
+                1_107_296_256,
+                1_107_296_256,
+                1_116_860_416,
+                1_107_296_256,
+            ],
+        ),
+        (
+            "minecraft:overworld/sloped_cheese",
+            [
+                (-1_088_946_956_i32) as u32,
+                1_086_590_125,
+                1_095_759_920,
+                (-1_057_311_357_i32) as u32,
+                1_095_065_160,
+                (-1_063_986_356_i32) as u32,
+                (-1_073_213_726_i32) as u32,
+                1_106_303_475,
+                1_084_769_172,
+            ],
+        ),
+        (
+            "minecraft:overworld/factor",
+            [
+                1_081_920_717,
+                1_085_211_379,
+                1_083_577_467,
+                1_081_920_717,
+                1_082_748_466,
+                1_081_920_717,
+                1_081_920_717,
+                1_086_953_882,
+                1_081_920_717,
+            ],
+        ),
         ("minecraft:overworld/jaggedness", [0; 9]),
-        ("minecraft:overworld/offset", [
-            (-1_088_442_859_i32) as u32, (-1_103_548_302_i32) as u32, (-1_090_174_887_i32) as u32,
-            (-1_088_442_859_i32) as u32, (-1_102_526_178_i32) as u32, (-1_088_442_859_i32) as u32,
-            (-1_088_442_859_i32) as u32, (-1_096_159_762_i32) as u32, (-1_088_442_859_i32) as u32,
-        ]),
-        ("minecraft:overworld/preliminary_surface_level", [
-            1_107_296_256, 1_119_879_168, 1_111_490_560, 1_107_296_256,
-            1_118_830_592, 1_107_296_256, 1_107_296_256, 1_116_733_440, 1_107_296_256,
-        ]),
-        ("minecraft:overworld/ridges_folded", [
-            (-1_090_028_286_i32) as u32, 1_047_044_322, 1_041_256_560,
-            (-1_082_678_516_i32) as u32, (-1_095_299_283_i32) as u32, (-1_090_436_474_i32) as u32,
-            (-1_090_028_286_i32) as u32, 1_019_440_416, (-1_091_027_844_i32) as u32,
-        ]),
-        ("minecraft:overworld/caves/entrances", [
-            1_043_984_786, 1_044_724_128, 1_057_843_052, 1_032_517_398,
-            1_047_653_939, 1_044_697_451, 1_050_617_290, 1_050_900_977,
-            (-1_128_857_330_i32) as u32,
-        ]),
-        ("minecraft:overworld/caves/noodle", [
-            1_040_540_147, 1_049_076_841, 1_054_252_634, 1_049_244_141,
-            1_115_684_864, 1_115_684_864, 1_049_818_200, 1_115_684_864, 1_057_425_826,
-        ]),
-        ("minecraft:overworld/caves/spaghetti_roughness_function", [
-            1_013_434_840, (-1_161_230_070_i32) as u32, 1_016_424_291,
-            (-1_131_790_123_i32) as u32, 1_023_638_453, 998_360_219,
-            (-1_144_603_178_i32) as u32, (-1_150_523_563_i32) as u32, 1_001_693_304,
-        ]),
+        (
+            "minecraft:overworld/offset",
+            [
+                (-1_088_442_859_i32) as u32,
+                (-1_103_548_302_i32) as u32,
+                (-1_090_174_887_i32) as u32,
+                (-1_088_442_859_i32) as u32,
+                (-1_102_526_178_i32) as u32,
+                (-1_088_442_859_i32) as u32,
+                (-1_088_442_859_i32) as u32,
+                (-1_096_159_762_i32) as u32,
+                (-1_088_442_859_i32) as u32,
+            ],
+        ),
+        (
+            "minecraft:overworld/preliminary_surface_level",
+            [
+                1_107_296_256,
+                1_119_879_168,
+                1_111_490_560,
+                1_107_296_256,
+                1_118_830_592,
+                1_107_296_256,
+                1_107_296_256,
+                1_116_733_440,
+                1_107_296_256,
+            ],
+        ),
+        (
+            "minecraft:overworld/ridges_folded",
+            [
+                (-1_090_028_286_i32) as u32,
+                1_047_044_322,
+                1_041_256_560,
+                (-1_082_678_516_i32) as u32,
+                (-1_095_299_283_i32) as u32,
+                (-1_090_436_474_i32) as u32,
+                (-1_090_028_286_i32) as u32,
+                1_019_440_416,
+                (-1_091_027_844_i32) as u32,
+            ],
+        ),
+        (
+            "minecraft:overworld/caves/entrances",
+            [
+                1_043_984_786,
+                1_044_724_128,
+                1_057_843_052,
+                1_032_517_398,
+                1_047_653_939,
+                1_044_697_451,
+                1_050_617_290,
+                1_050_900_977,
+                (-1_128_857_330_i32) as u32,
+            ],
+        ),
+        (
+            "minecraft:overworld/caves/noodle",
+            [
+                1_040_540_147,
+                1_049_076_841,
+                1_054_252_634,
+                1_049_244_141,
+                1_115_684_864,
+                1_115_684_864,
+                1_049_818_200,
+                1_115_684_864,
+                1_057_425_826,
+            ],
+        ),
+        (
+            "minecraft:overworld/caves/spaghetti_roughness_function",
+            [
+                1_013_434_840,
+                (-1_161_230_070_i32) as u32,
+                1_016_424_291,
+                (-1_131_790_123_i32) as u32,
+                1_023_638_453,
+                998_360_219,
+                (-1_144_603_178_i32) as u32,
+                (-1_150_523_563_i32) as u32,
+                1_001_693_304,
+            ],
+        ),
     ];
 
     #[test]
@@ -1139,8 +1451,7 @@ mod tests {
             return;
         };
         let world = Arc::new(
-            VanillaWorldgen::load(&root, 7)
-                .expect("no se pudo cargar el generador de vanilla"),
+            VanillaWorldgen::load(&root, 7).expect("no se pudo cargar el generador de vanilla"),
         );
         // Los ajustes con el mismo formato de clima que el overworld.
         for settings in ["overworld", "caves", "large_biomes", "amplified"] {

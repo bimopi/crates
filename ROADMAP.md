@@ -20,7 +20,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 - Generador de vanilla 26.3 para el overworld: densidad compilada (`vanilla_compiled.rs`, bit a bit igual al intérprete de árbol), biomas multi-ruido, reglas de superficie con pizarra profunda, roca madre y vetas, **acuíferos** de vanilla (cuevas secas, lagos subterráneos, barreras, lava bajo y = -54) y **decoración** del data pack (menas, árboles con sus troncos y copas, pasto, flores, lagos, manantiales, geodas, mazmorras, setas gigantes, enredaderas, árboles caídos, pozo del desierto...).
 - Un **grupo de hilos de generación** por dimensión para todo el servidor (`application/worldgen_pool.rs`): un hilo por núcleo menos uno (el del tic), cola urgente delante de la de fondo, un chunk pedido por varias sesiones se genera una vez y los anillos de alrededor se adelantan de fondo. La decoración se reparte entre núcleos por clases de 3×3 sin solaparse y es determinista.
 - Mapas de altura en el paquete de chunk; chunks por regiones (formato propio tipo Anvil que sobrevive a un corte); borde del mundo; protección del spawn; distancia de simulación independiente de la vista.
-- **Nether y End** a la vez que el overworld: generador de ruido con sus ajustes, islas del End, portales del Nether (marco, encendido, búsqueda y creación en el destino) y del End (marcos con ojo, plataforma), cama y ancla de reaparición. Cada dimensión tiene su mundo y su difusor.
+- **Nether y End** a la vez que el overworld: generador de ruido con sus ajustes, compilado en el mismo `DensityProgram` (bit a bit igual al intérprete; las islas exteriores del End son un nodo), portales del Nether (marco, encendido, búsqueda y creación en el destino) y del End (marcos con ojo, plataforma), cama y ancla de reaparición. Cada dimensión tiene su mundo y su difusor.
 
 ### El mundo reacciona (fase 2)
 
@@ -31,7 +31,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 ### Combate y criaturas (fase 3)
 
-- Golpe con barra de ataque, crítico, barrido, golpe de carrera, empuje; armas y armadura de vanilla con dureza; escudo (y el hacha que lo desactiva); invulnerabilidad; desgaste de armas, herramientas, armadura, escudo y arco. Filo suma daño, Protección lo reduce e Irrompibilidad anula puntos de desgaste.
+- Golpe con barra de ataque, crítico, barrido, golpe de carrera, empuje; armas y armadura de vanilla con dureza; escudo (y el hacha que lo desactiva); invulnerabilidad; desgaste de armas, herramientas, armadura, escudo y arco. Filo, Castigo, Perdición y Empalar suman daño (Empalar solo contra acuáticos; hoy ninguna criatura lo es). Densidad suma por bloque caído en la maza y Quiebre baja la defensa del otro jugador. Retroceso y Aspecto ígneo empujan y encienden. Filo arrasador sube el barrido. Protección, contra el fuego, contra explosiones, contra proyectiles y Caída de pluma restan según el tipo (tope 20). Irrompibilidad anula puntos de desgaste. Espinas devuelve daño mágico. El arco aplica Poder, Empuje, Llama e Infinidad (no gasta la flecha normal). Eficiencia acelera la herramienta correcta y, bajo el agua y sin suelo, Afinidad acuática quita el castigo de un quinto. Respiración ahorra aire y Protección contra el fuego acorta la quemadura de la lava. Reparación gasta experiencia en la pieza más dañada. Maldición de desaparición no suelta el objeto al morir; la de ligadura ya impide quitarse la armadura. Toque de seda, Fortuna y Saqueo siguen en el botín. Agilidad acuática, Sigilo rápido, Paso de alma, Caminante gélido, Lealtad, Propulsión acuática, Canalización, Atracción, Suerte del mar, Multidisparo, Perforación, Carga rápida, Ráfaga y Estocada tienen la fórmula del data pack y aún no mueven el juego (no hay pesca, disparo de ballesta, lanzamiento de tridente, hielo escarchado ni golpe de maza en el aire). La lentitud de Perdición no se aplica: las criaturas no tienen efectos.
 - Efectos (los 40 de 26.3), pociones (las 46), comida con efectos, leche, absorción.
 - Experiencia con orbes, niveles, experiencia de menas, criaturas y cría; muerte con pantalla, orbes y botín.
 - Criaturas: vaca, cerdo, oveja y gallina (cría, crías, huevos) y zombi, esqueleto (flechas), araña, creeper (explota) y enderman, con IA de objetivos y aparición por luz de vanilla. Botín de las tablas `entities/*`.
@@ -68,8 +68,8 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Criaturas**: si el paso recto cabe van en línea; si hay un muro, un camino corto de cuatro direcciones (suben un bloque; las pasivas no bajan más de uno, los monstruos hasta tres). No es el A* de vanilla. Caen con el mismo daño de caída que el jugador y se ahogan si la cabeza queda bajo el agua.
 - **Pistones**: empujan con `moving_piston` (el bloque real llega al tercer tic) y el slime y la miel arrastran a sus vecinos, menos entre sí. No empujan entidades. **Árboles por retoño** simples (los de la generación sí son los de vanilla).
 - **Dispensadores**: sueltan el objeto (sin los comportamientos especiales de flechas, cubos o fuegos artificiales) y el soltador no mete en el contenedor de delante.
-- **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
-- **Traductor Java**: se descartan los paquetes sin traducción segura. El chat de jugador (`DisguisedChat`) ya se traduce a 26.2 y 26.1 (el tipo de chat se remapea; un tipo que el cliente no tiene no se manda). Siguen fuera el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 entra por NetherNet a la sesión: inventario, modo, vida, criaturas, golpe y cofres están traducidos en pruebas. Ningún teléfono se ha probado en esta pasada.
+- **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad sí anula puntos de desgaste al gastar la pila.
+- **Traductor Java**: se descartan los paquetes sin traducción segura. El chat de jugador (`DisguisedChat`) y el árbol de comandos ya se traducen a 26.2 y 26.1. El tipo de chat se remapea; un tipo que el cliente no tiene no se manda. En el árbol, los tipos compartidos conservan el id, `uuid` pasa de 61 a 56 y los cinco tipos que solo existen en 26.3 se escriben como texto entrecomillado. Un tipo de argumento desconocido tira el paquete. Siguen fuera las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 entra por NetherNet a la sesión: inventario, modo, vida, criaturas, golpe y cofres están traducidos en pruebas. Ningún teléfono se ha probado en esta pasada.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
 - `view-distance` acota lo que pide el cliente (y nunca pasa de 10, el máximo de este protocolo). `online-mode=true` sigue en offline.
 - **Aparición**: `PlayerSpawnFinder` elige la primera columna del radio con suelo sólido (no hojas) y dos huecos. El orden es fijo, la del origen primero; vanilla baraja los candidatos.
@@ -92,8 +92,8 @@ Medido en este equipo (16 hilos lógicos, otros procesos en marcha: las cifras v
 Hashes de referencia de `worldgen_bench -- 10 16` (no dependen del número de hilos): antes de los acuíferos `58af66742d57d5c5`; **ahora `7c41f7edf83eae47`** (spawn `5531b7d1730e9517`, lejos `44312b6a70efa10d`). `join_bench` imprime además el hash de los bloques decorados de los 441 chunks: **`db8eac2c37baf361`**. Si una optimización cambia alguno, cambió la salida.
 
 ```bash
-MC_DATA_DIR=original/src/data/minecraft cargo run --release -p mc-network --example worldgen_bench -- 10 16
-cargo run --release -p mc-network --example join_bench -- original/src/data/minecraft 10
+cargo run --release -p mc-network --example worldgen_bench -- 10 16
+cargo run --release -p mc-network --example join_bench -- data/minecraft 10
 cargo run -p mc-network --example decoration_report   # qué características faltan
 ```
 
@@ -117,7 +117,6 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 - Biomas de cueva con su decoración (hoy el bioma es el de la celda de 4×4 sin altura).
 - Decorar fuera del candado del mundo (hoy en paralelo pero con el mundo bloqueado).
 - Daño y cambio de tamaño del borde. El dragón, la fruta coral y las puertas del End.
-- El Nether y el End usan el intérprete de árbol: pasarlos al programa compilado como el overworld.
 
 ### 6. Progresión
 
@@ -143,7 +142,7 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 ### 10. Compatibilidad
 
 - Java 1.21–1.21.11 (767–774): un paso `26.1 → 1.21.11` con sus tablas.
-- Traducir los paquetes Java que hoy se descartan (comandos, combate, recetas, objetos con componentes). El chat de jugador (`DisguisedChat`) ya se traduce.
+- Traducir los paquetes Java que hoy se descartan (combate, recetas, objetos con componentes). El chat de jugador (`DisguisedChat`) y el árbol de comandos ya se traducen.
 - **Traducción Bedrock.** El puente ya deja jugar: `StartGame` con el modo real, chunks, movimiento, romper y colocar, inventario, vida, criaturas de tierra, objetos tirados, el golpe y los cofres. Siguen fuera el resto del combate (animaciones, hambre). El detalle está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md).
 - Probar con clientes reales 26.2 y 26.1. Bedrock 26.62 no se ha vuelto a probar con un teléfono en esta pasada.
 

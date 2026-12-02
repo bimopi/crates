@@ -189,9 +189,18 @@ mod tests {
 
     #[test]
     fn el_nether_divide_entre_ocho() {
-        assert_eq!(scaled_coordinate(800.0, Dimension::Overworld, Dimension::Nether), 100.0);
-        assert_eq!(scaled_coordinate(-12.5, Dimension::Nether, Dimension::Overworld), -100.0);
-        assert_eq!(scaled_coordinate(40.0, Dimension::Overworld, Dimension::End), 40.0);
+        assert_eq!(
+            scaled_coordinate(800.0, Dimension::Overworld, Dimension::Nether),
+            100.0
+        );
+        assert_eq!(
+            scaled_coordinate(-12.5, Dimension::Nether, Dimension::Overworld),
+            -100.0
+        );
+        assert_eq!(
+            scaled_coordinate(40.0, Dimension::Overworld, Dimension::End),
+            40.0
+        );
     }
 
     #[test]

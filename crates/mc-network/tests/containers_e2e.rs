@@ -87,7 +87,9 @@ fn read_packet(stream: &mut TcpStream, compressed: bool) -> Option<(u32, Vec<u8>
             cursor.to_vec()
         } else {
             let mut out = Vec::with_capacity(data_length);
-            flate2::read::ZlibDecoder::new(cursor).read_to_end(&mut out).ok()?;
+            flate2::read::ZlibDecoder::new(cursor)
+                .read_to_end(&mut out)
+                .ok()?;
             out
         }
     } else {
@@ -121,14 +123,19 @@ fn wait_for(stream: &mut TcpStream, compressed: bool, id: u32) -> Vec<(u32, Vec<
 }
 
 fn port() -> u16 {
-    std::env::var("MC_TEST_PORT").ok().and_then(|port| port.parse().ok()).unwrap_or(25565)
+    std::env::var("MC_TEST_PORT")
+        .ok()
+        .and_then(|port| port.parse().ok())
+        .unwrap_or(25565)
 }
 
 /// Entra al mundo como `name`
 fn join(name: &str) -> (TcpStream, bool, Vec<(u32, Vec<u8>)>) {
     let mut stream = TcpStream::connect(("127.0.0.1", port())).unwrap();
     stream.set_nodelay(true).unwrap();
-    stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
     let mut handshake = Vec::new();
     varint(&mut handshake, 777);
     string(&mut handshake, "localhost");
@@ -164,7 +171,6 @@ fn join(name: &str) -> (TcpStream, bool, Vec<(u32, Vec<u8>)>) {
     (stream, compressed, seen)
 }
 
-
 fn item_id(name: &str) -> i32 {
     mc_registry::domain::item_registry::item_id(name).unwrap()
 }
@@ -181,7 +187,15 @@ fn creative_slot(stream: &mut TcpStream, compressed: bool, slot: i16, item: i32,
 
 /// ContainerClick: contenedor, estado, casilla, botón, tipo, sin casillas cambiadas
 /// y cursor vacío (`HashedStack` vacío = 0).
-fn click(stream: &mut TcpStream, compressed: bool, container: u32, state: u32, slot: i16, button: i8, kind: u32) {
+fn click(
+    stream: &mut TcpStream,
+    compressed: bool,
+    container: u32,
+    state: u32,
+    slot: i16,
+    button: i8,
+    kind: u32,
+) {
     let mut body = Vec::new();
     varint(&mut body, container);
     varint(&mut body, state);
@@ -195,7 +209,9 @@ fn click(stream: &mut TcpStream, compressed: bool, container: u32, state: u32, s
 
 /// Paquetes que llegan en el próximo `seconds`.
 fn drain(stream: &mut TcpStream, compressed: bool, seconds: u64) -> Vec<(u32, Vec<u8>)> {
-    stream.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_millis(300)))
+        .unwrap();
     let until = std::time::Instant::now() + Duration::from_secs(seconds);
     let mut packets = Vec::new();
     while std::time::Instant::now() < until {
@@ -216,9 +232,16 @@ fn crafting_in_the_2x2_grid_and_opening_a_chest() {
     let ids: Vec<u32> = joined.iter().map(|(id, _)| *id).collect();
     // Experiencia, recetas del cortapiedras, libro y logros.
     for wanted in [0x69, 0x88, 0x4d, 0x4b, 0x85] {
-        assert!(ids.contains(&wanted), "falta el paquete {wanted:#x} al entrar: {ids:x?}");
+        assert!(
+            ids.contains(&wanted),
+            "falta el paquete {wanted:#x} al entrar: {ids:x?}"
+        );
     }
-    let (_, position) = joined.iter().rev().find(|(id, _)| *id == 0x49).expect("posición");
+    let (_, position) = joined
+        .iter()
+        .rev()
+        .find(|(id, _)| *id == 0x49)
+        .expect("posición");
     let mut cursor = &position[..];
     let _teleport = read_varint_slice(&mut cursor);
     let y = f64::from_be_bytes(cursor[8..16].try_into().unwrap());
@@ -232,7 +255,10 @@ fn crafting_in_the_2x2_grid_and_opening_a_chest() {
     drain(&mut stream, compressed, 1);
     click(&mut stream, compressed, 0, 99, 9, 0, 0); // estado viejo: el servidor resincroniza
     let after_pick = drain(&mut stream, compressed, 1);
-    let (_, content) = after_pick.iter().find(|(id, _)| *id == 0x12).expect("contenido completo");
+    let (_, content) = after_pick
+        .iter()
+        .find(|(id, _)| *id == 0x12)
+        .expect("contenido completo");
     let mut cursor = &content[..];
     let _container = read_varint_slice(&mut cursor);
     let state = read_varint_slice(&mut cursor);
@@ -253,7 +279,11 @@ fn crafting_in_the_2x2_grid_and_opening_a_chest() {
         let item = read_varint_slice(&mut cursor);
         container == 0 && slot == 0 && count == 4 && item == planks
     });
-    assert!(result, "no salió el resultado de los tablones: {:x?}", after_place.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+    assert!(
+        result,
+        "no salió el resultado de los tablones: {:x?}",
+        after_place.iter().map(|(id, _)| *id).collect::<Vec<_>>()
+    );
 
     // Un cofre en la mano y sobre el suelo, al lado del jugador.
     creative_slot(&mut stream, compressed, 36, item_id("chest"), 1);
@@ -261,7 +291,9 @@ fn crafting_in_the_2x2_grid_and_opening_a_chest() {
     let floor = (y - 1.0).floor() as i64;
     let mut opened = false;
     for x in [2i64, -2, 3, -3] {
-        let pack = |x: i64, y: i64, z: i64| ((x & 0x3ff_ffff) << 38) | ((z & 0x3ff_ffff) << 12) | (y & 0xfff);
+        let pack = |x: i64, y: i64, z: i64| {
+            ((x & 0x3ff_ffff) << 38) | ((z & 0x3ff_ffff) << 12) | (y & 0xfff)
+        };
         let mut use_on = Vec::new();
         varint(&mut use_on, 0);
         use_on.extend_from_slice(&pack(x, floor, 0).to_be_bytes());
@@ -288,7 +320,10 @@ fn crafting_in_the_2x2_grid_and_opening_a_chest() {
         send(&mut stream, compressed, 0x42, &open);
         let answer = drain(&mut stream, compressed, 1);
         if answer.iter().any(|(id, _)| *id == 0x3c) {
-            assert!(answer.iter().any(|(id, _)| *id == 0x12), "sin el contenido del cofre");
+            assert!(
+                answer.iter().any(|(id, _)| *id == 0x12),
+                "sin el contenido del cofre"
+            );
             opened = true;
             break;
         }

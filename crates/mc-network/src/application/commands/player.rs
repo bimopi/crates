@@ -14,8 +14,8 @@ use mc_commands::domain::selector::GAMEMODE_NAMES;
 use mc_commands::domain::text::Text;
 
 use super::{
-    display_name, entities, entity, ok, order, players, single_or_multiple, source_player, success, Host,
-    Target, LEVEL_ALL, LEVEL_GAMEMASTERS,
+    display_name, entities, entity, ok, order, players, single_or_multiple, source_player, success,
+    Host, Target, LEVEL_ALL, LEVEL_GAMEMASTERS,
 };
 use crate::application::hub::PlayerOrder;
 use crate::domain::{ClientboundPacket, ItemStack};
@@ -60,24 +60,41 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                     .then(
                         argument("location", ArgumentType::Vec3)
                             .executes(teleport_to_location)
-                            .then(argument("rotation", ArgumentType::Rotation).executes(teleport_to_location))
+                            .then(
+                                argument("rotation", ArgumentType::Rotation)
+                                    .executes(teleport_to_location),
+                            )
                             .then(
                                 literal("facing")
-                                    .then(argument("facingLocation", ArgumentType::Vec3).executes(teleport_to_location))
+                                    .then(
+                                        argument("facingLocation", ArgumentType::Vec3)
+                                            .executes(teleport_to_location),
+                                    )
                                     .then(
                                         literal("entity").then(
                                             argument("facingEntity", ArgumentType::entity())
                                                 .executes(teleport_to_location)
-                                                .then(literal("eyes").executes(teleport_to_location))
-                                                .then(literal("feet").executes(teleport_to_location)),
+                                                .then(
+                                                    literal("eyes").executes(teleport_to_location),
+                                                )
+                                                .then(
+                                                    literal("feet").executes(teleport_to_location),
+                                                ),
                                         ),
                                     ),
                             ),
                     )
-                    .then(argument("destination", ArgumentType::entity()).executes(teleport_to_entity)),
+                    .then(
+                        argument("destination", ArgumentType::entity())
+                            .executes(teleport_to_entity),
+                    ),
             ),
     );
-    dispatcher.register(literal("tp").requires(LEVEL_GAMEMASTERS).redirect(&["teleport"]));
+    dispatcher.register(
+        literal("tp")
+            .requires(LEVEL_GAMEMASTERS)
+            .redirect(&["teleport"]),
+    );
     dispatcher.register(
         literal("give").requires(LEVEL_GAMEMASTERS).then(
             argument("targets", ArgumentType::players()).then(
@@ -88,13 +105,20 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
         ),
     );
     dispatcher.register(
-        literal("clear").requires(LEVEL_GAMEMASTERS).executes(clear).then(
-            argument("targets", ArgumentType::players()).executes(clear).then(
-                argument("item", ArgumentType::ItemPredicate)
+        literal("clear")
+            .requires(LEVEL_GAMEMASTERS)
+            .executes(clear)
+            .then(
+                argument("targets", ArgumentType::players())
                     .executes(clear)
-                    .then(argument("maxCount", ArgumentType::integer_min(0)).executes(clear)),
+                    .then(
+                        argument("item", ArgumentType::ItemPredicate)
+                            .executes(clear)
+                            .then(
+                                argument("maxCount", ArgumentType::integer_min(0)).executes(clear),
+                            ),
+                    ),
             ),
-        ),
     );
     dispatcher.register(
         literal("kill")
@@ -124,14 +148,20 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
 
 /// `gameMode.survival`... como texto traducible.
 pub fn mode_text(mode: u8) -> Text {
-    let name = GAMEMODE_NAMES.get(usize::from(mode)).copied().unwrap_or("survival");
+    let name = GAMEMODE_NAMES
+        .get(usize::from(mode))
+        .copied()
+        .unwrap_or("survival");
     Text::key(format!("gameMode.{name}"))
 }
 
 fn set_modes(host: &mut Host<'_>, mode: u8, targets: Vec<Target>) -> CommandResult {
     let mut changed = 0;
     for target in &targets {
-        let current = host.hub().player(target.entity_id).map(|info| info.game_mode);
+        let current = host
+            .hub()
+            .player(target.entity_id)
+            .map(|info| info.game_mode);
         if current == Some(mode) {
             continue;
         }
@@ -139,7 +169,11 @@ fn set_modes(host: &mut Host<'_>, mode: u8, targets: Vec<Target>) -> CommandResu
         changed += 1;
         let is_self = host.source().entity_id == Some(target.entity_id);
         if is_self {
-            success(host, Text::translatable("commands.gamemode.success.self", vec![mode_text(mode)]), true);
+            success(
+                host,
+                Text::translatable("commands.gamemode.success.self", vec![mode_text(mode)]),
+                true,
+            );
         } else {
             let feedback = host
                 .world()
@@ -151,13 +185,19 @@ fn set_modes(host: &mut Host<'_>, mode: u8, targets: Vec<Target>) -> CommandResu
                 order(
                     host,
                     target.entity_id,
-                    PlayerOrder::Message(Text::translatable("gameMode.changed", vec![mode_text(mode)])),
+                    PlayerOrder::Message(Text::translatable(
+                        "gameMode.changed",
+                        vec![mode_text(mode)],
+                    )),
                 );
             }
             let name = display_name(host, &target.name);
             success(
                 host,
-                Text::translatable("commands.gamemode.success.other", vec![name, mode_text(mode)]),
+                Text::translatable(
+                    "commands.gamemode.success.other",
+                    vec![name, mode_text(mode)],
+                ),
                 true,
             );
         }
@@ -180,7 +220,11 @@ fn gamemode_others(host: &mut Host<'_>, context: &CommandContext) -> CommandResu
 fn default_gamemode(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let mode = context.gamemode("gamemode")?;
     host.hub().set_default_game_mode(mode);
-    success(host, Text::translatable("commands.defaultgamemode.success", vec![mode_text(mode)]), true);
+    success(
+        host,
+        Text::translatable("commands.defaultgamemode.success", vec![mode_text(mode)]),
+        true,
+    );
     Ok(0)
 }
 
@@ -189,7 +233,12 @@ fn format_double(value: f64) -> Text {
 }
 
 fn valid_position(x: f64, y: f64, z: f64) -> bool {
-    x.abs() < MAX_LEVEL_SIZE && z.abs() < MAX_LEVEL_SIZE && y.abs() < 20_000_000.0 && x.is_finite() && y.is_finite() && z.is_finite()
+    x.abs() < MAX_LEVEL_SIZE
+        && z.abs() < MAX_LEVEL_SIZE
+        && y.abs() < 20_000_000.0
+        && x.is_finite()
+        && y.is_finite()
+        && z.is_finite()
 }
 
 /// Mira desde `from` hacia `to` (`Entity.lookAt`).
@@ -205,7 +254,17 @@ fn look_at(from: (f64, f64, f64), to: (f64, f64, f64)) -> (f32, f32) {
 
 fn move_target(host: &mut Host<'_>, target: &Target, x: f64, y: f64, z: f64, yaw: f32, pitch: f32) {
     if target.is_player {
-        order(host, target.entity_id, PlayerOrder::Teleport { x, y, z, yaw, pitch });
+        order(
+            host,
+            target.entity_id,
+            PlayerOrder::Teleport {
+                x,
+                y,
+                z,
+                yaw,
+                pitch,
+            },
+        );
     } else {
         let moved = host
             .world()
@@ -233,7 +292,10 @@ fn teleport_many(
 ) -> CommandResult {
     let (x, y, z) = position;
     if !valid_position(x, y, z) {
-        return Err(CommandError::translated("commands.teleport.invalidPosition", vec![]));
+        return Err(CommandError::translated(
+            "commands.teleport.invalidPosition",
+            vec![],
+        ));
     }
     for target in targets {
         let (yaw, pitch) = rotation(target);
@@ -262,7 +324,9 @@ fn teleport_many(
 
 fn teleport_self_to_location(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let me = source_player(host)?;
-    let position = context.coordinates("location")?.position(&host.source().pose);
+    let position = context
+        .coordinates("location")?
+        .position(&host.source().pose);
     teleport_many(host, &[me], position, |target| (target.yaw, target.pitch))
 }
 
@@ -272,14 +336,29 @@ fn teleport_self_to_entity(host: &mut Host<'_>, context: &CommandContext) -> Com
     teleport_entities(host, vec![me], destination)
 }
 
-fn teleport_entities(host: &mut Host<'_>, targets: Vec<Target>, destination: Target) -> CommandResult {
+fn teleport_entities(
+    host: &mut Host<'_>,
+    targets: Vec<Target>,
+    destination: Target,
+) -> CommandResult {
     for target in &targets {
-        move_target(host, target, destination.x, destination.y, destination.z, destination.yaw, destination.pitch);
+        move_target(
+            host,
+            target,
+            destination.x,
+            destination.y,
+            destination.z,
+            destination.yaw,
+            destination.pitch,
+        );
     }
     let destination_name = display_name(host, &destination.name);
     let message = if targets.len() == 1 {
         let name = display_name(host, &targets[0].name);
-        Text::translatable("commands.teleport.success.entity.single", vec![name, destination_name])
+        Text::translatable(
+            "commands.teleport.success.entity.single",
+            vec![name, destination_name],
+        )
     } else {
         Text::translatable(
             "commands.teleport.success.entity.multiple",
@@ -322,24 +401,32 @@ fn teleport_to_location(host: &mut Host<'_>, context: &CommandContext) -> Comman
             look_at((position.0, position.1 + eye_height, position.2), look)
         });
     }
-    teleport_many(host, &targets, position, |target| (target.yaw, target.pitch))
+    teleport_many(host, &targets, position, |target| {
+        (target.yaw, target.pitch)
+    })
 }
 
 /// Nombre que se ve de un objeto: `[Diamante]` con la clave de bloque o de objeto.
 pub fn item_display(host: &Host<'_>, id: &str) -> Text {
     let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-    let is_block = host.hub().blocks().is_some_and(|blocks| blocks.contains(id));
+    let is_block = host
+        .hub()
+        .blocks()
+        .is_some_and(|blocks| blocks.contains(id));
     let key = if is_block {
         format!("block.minecraft.{bare}")
     } else {
         format!("item.minecraft.{bare}")
     };
-    Text::literal("[").append(Text::key(key)).append(Text::literal("]"))
+    Text::literal("[")
+        .append(Text::key(key))
+        .append(Text::literal("]"))
 }
 
 fn item_id(id: &str) -> Result<i32, CommandError> {
-    mc_registry::domain::item_registry::item_id(id)
-        .ok_or_else(|| CommandError::translated("argument.item.id.invalid", vec![Text::literal(id)]))
+    mc_registry::domain::item_registry::item_id(id).ok_or_else(|| {
+        CommandError::translated("argument.item.id.invalid", vec![Text::literal(id)])
+    })
 }
 
 fn give(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
@@ -360,11 +447,18 @@ fn give(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let shown = item_display(host, &item.id);
     let message = if targets.len() == 1 {
         let name = display_name(host, &targets[0].name);
-        Text::translatable("commands.give.success.single", vec![Text::literal(count.to_string()), shown, name])
+        Text::translatable(
+            "commands.give.success.single",
+            vec![Text::literal(count.to_string()), shown, name],
+        )
     } else {
         Text::translatable(
             "commands.give.success.multiple",
-            vec![Text::literal(count.to_string()), shown, Text::literal(targets.len().to_string())],
+            vec![
+                Text::literal(count.to_string()),
+                shown,
+                Text::literal(targets.len().to_string()),
+            ],
         )
     };
     success(host, message, true);
@@ -380,7 +474,10 @@ fn clear(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let item = match context.get("item") {
         Some(ArgValue::Item(item)) => {
             if item.id.starts_with('#') {
-                return Err(CommandError::translated("argument.item.id.invalid", vec![Text::literal(item.id.clone())]));
+                return Err(CommandError::translated(
+                    "argument.item.id.invalid",
+                    vec![Text::literal(item.id.clone())],
+                ));
             }
             Some(item_id(&item.id)?)
         }
@@ -390,7 +487,11 @@ fn clear(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let mut total = 0;
     for target in &targets {
         let (reply, answer) = sync_channel(1);
-        order(host, target.entity_id, PlayerOrder::Clear { item, max, reply });
+        order(
+            host,
+            target.entity_id,
+            PlayerOrder::Clear { item, max, reply },
+        );
         total += answer.recv_timeout(CLEAR_REPLY_TIMEOUT).unwrap_or(0);
     }
     if total == 0 {
@@ -398,17 +499,30 @@ fn clear(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
             let name = display_name(host, &targets[0].name);
             CommandError::translated("clear.failed.single", vec![name])
         } else {
-            CommandError::translated("clear.failed.multiple", vec![Text::literal(targets.len().to_string())])
+            CommandError::translated(
+                "clear.failed.multiple",
+                vec![Text::literal(targets.len().to_string())],
+            )
         });
     }
-    let base = if max == Some(0) { "commands.clear.test" } else { "commands.clear.success" };
+    let base = if max == Some(0) {
+        "commands.clear.test"
+    } else {
+        "commands.clear.success"
+    };
     let message = if targets.len() == 1 {
         let name = display_name(host, &targets[0].name);
-        Text::translatable(format!("{base}.single"), vec![Text::literal(total.to_string()), name])
+        Text::translatable(
+            format!("{base}.single"),
+            vec![Text::literal(total.to_string()), name],
+        )
     } else {
         Text::translatable(
             format!("{base}.multiple"),
-            vec![Text::literal(total.to_string()), Text::literal(targets.len().to_string())],
+            vec![
+                Text::literal(total.to_string()),
+                Text::literal(targets.len().to_string()),
+            ],
         )
     };
     success(host, message, true);

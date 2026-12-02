@@ -109,7 +109,10 @@ pub fn grow<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, sapling
 
     // Tronco.
     if block_state::is(level.state(position.offset((0, -1, 0))), "grass_block") {
-        level.set(position.offset((0, -1, 0)), block_state::default_state("dirt"));
+        level.set(
+            position.offset((0, -1, 0)),
+            block_state::default_state("dirt"),
+        );
     }
     let log = block_state::default_state(species.log);
     for y in 0..height {

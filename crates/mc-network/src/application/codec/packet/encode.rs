@@ -515,7 +515,12 @@ pub fn encode_clientbound<E: JsonEncoder>(
 /// `CommonPlayerSpawnInfo`: tipo de dimensión, nivel, semilla en hash, modo, modo
 /// anterior (ninguno), depuración, plano, sin lugar de muerte, enfriamiento de portal
 /// y nivel del mar.
-fn write_spawn_info(out: &mut Vec<u8>, dimension_type_id: i32, dimension: Dimension, game_mode: i32) {
+fn write_spawn_info(
+    out: &mut Vec<u8>,
+    dimension_type_id: i32,
+    dimension: Dimension,
+    game_mode: i32,
+) {
     varint::write(out, dimension_type_id);
     writer::write_string(out, dimension.key());
     out.extend_from_slice(&0i64.to_be_bytes());

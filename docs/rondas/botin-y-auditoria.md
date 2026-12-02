@@ -14,7 +14,7 @@ Era el `CONTINUAR.md` de `master` (`a3763964`). Se guarda aquí como detalle his
 Para regenerarlo cuando cambie la versión:
 
 ```bash
-python -I tools/gen_item_registry.py original/src > crates/mc-registry/src/domain/item_names.rs
+python -I tools/gen_item_registry.py <fuente> > crates/mc-registry/src/domain/item_names.rs
 ```
 
 ### 2. Tablas de botín de vanilla (crate nuevo `mc-loot`)
@@ -42,7 +42,7 @@ Lo que está portado y se comporta como vanilla (mismo orden de consumo de aleat
 Las **1450 tablas** del data pack (bloques, entidades, cofres, pesca...) cargan sin errores. Para ver qué tipos quedan sin portar:
 
 ```bash
-cargo run -p mc-loot --example loot_report -- original/src/data/minecraft
+cargo run -p mc-loot --example loot_report -- data/minecraft
 ```
 
 En las tablas de **bloques** solo faltan `copy_components` y `copy_state`, que no cambian ni el objeto ni la cantidad (copian datos a componentes, y el servidor todavía representa un objeto como id + cantidad). Lo que falta afecta sobre todo a entidades y cofres: `killed_by_player`, `entity_properties` con predicado, `enchanted_count_increase` (botín), `enchant_randomly`, `set_potion`, `set_damage`...
@@ -71,7 +71,7 @@ cargo test -p mc-loot                      # motor + 1450 tablas reales
 cargo test -p mc-server loot_drops         # el adaptador con blocks.json real
 ```
 
-`crates/mc-loot/tests/vanilla_tables.rs` comprueba casos de vanilla con el data pack real: diamante y toque de seda, la media de 2,2 diamantes con fortuna III, trigo maduro/verde, losa doble, hojas con tijeras y retoños al 5 %, adoquín que sobrevive 1/4 a una explosión de radio 4 y el helecho grande que mira su otra mitad. Si `original/` no está, estos tests se saltan.
+`crates/mc-loot/tests/vanilla_tables.rs` comprueba casos de vanilla con el data pack real: diamante y toque de seda, la media de 2,2 diamantes con fortuna III, trigo maduro/verde, losa doble, hojas con tijeras y retoños al 5 %, adoquín que sobrevive 1/4 a una explosión de radio 4 y el helecho grande que mira su otra mitad. Si `data/minecraft` no está, estos tests se saltan.
 
 `JavaRandom` reproduce `java.util.Random` bit a bit (verificado con un JDK). Ojo: dos semillas consecutivas dan un primer `nextFloat` casi igual; en estadísticas mezcla la semilla o reutiliza el mismo generador (el servidor usa uno solo, compartido).
 
@@ -84,9 +84,9 @@ cargo test -p mc-server loot_drops         # el adaptador con blocks.json real
 5. **Mudar `block_breaking`, `block_items` e `item_states` a `mc-registry`** usando `item_registry`, para que `mc-network` deje de tener tablas de ids sueltas (fase 8 del ROADMAP).
 6. **Cofres y entidades de bloque**: con `mc-loot` ya está la mitad del botín de cofres de estructuras (`chests/*`), falta la generación de estructuras.
 
-## Método para portar un sistema desde `original/`
+## Método para portar un sistema
 
-1. Localiza el paquete Java (`original/src/net/minecraft/...`) y los datos que usa (`original/src/data/minecraft/...`).
+1. Mira el comportamiento en el árbol de referencia, sin enlazar el servidor a esa carpeta, y usa los datos de `data/minecraft`.
 2. Decide el crate: si es un contexto nuevo con datos propios, un crate nuevo pequeño (como `mc-loot`); si no, el que corresponda según el README.
 3. `domain/`: tipos puros y la lógica que no toca E/S, con tests unitarios. Copia las fórmulas del Java (y cita la clase en un comentario).
 4. `ports/`: traits de lo que necesita de fuera (aleatoriedad, mundo, disco).
@@ -94,7 +94,7 @@ cargo test -p mc-server loot_drops         # el adaptador con blocks.json real
 6. `adapters/`: la carga de datos (JSON del data pack) y las implementaciones de los puertos.
 7. Para enchufarlo al juego: define un puerto en `mc-network/src/ports/` con lo mínimo que la sesión necesita, implementa el adaptador en `mc-server` y conéctalo en `main.rs`. Así `mc-network` no depende del crate nuevo.
 8. Si corriges un bug de vanilla, déjalo comentado en el código y apuntado en este archivo o en el ROADMAP.
-9. Tests contra el data pack real en `tests/` (que se salten si falta `original/`), y `cargo test --workspace` antes de abrir la PR.
+9. Tests contra `data/minecraft` en `tests/` (que se salten si falta), y `cargo test --workspace` antes de abrir la PR.
 
 ## Entorno de este PC
 
@@ -102,7 +102,7 @@ cargo test -p mc-server loot_drops         # el adaptador con blocks.json real
 - Los datos del juego se buscan en `MC_DATA_DIR`, `../server/minecraft-26.3/data/minecraft` o `data/minecraft`. Para usar los de este repo:
 
 ```powershell
-$env:MC_DATA_DIR = "original/src/data/minecraft"; cargo run -p mc-server
+cargo run -p mc-server
 ```
 
 ## Auditoría de rendimiento, memoria y lógica (después de fusionar #2, #3 y #4)
@@ -151,12 +151,12 @@ Se revisó todo el código fusionado. Esto quedó **corregido** (con tests):
 | Sombras totalmente negras en muchos bloques | Los chunks sin ediciones (casi todo el mundo) usaban un atajo que solo bajaba la luz del cielo en vertical: bajo un árbol, un saliente o la boca de una cueva quedaba 0. Tampoco alumbraban la lava ni la piedra luminosa naturales. Y el cálculo completo solo miraba 1 bloque del vecino (costuras entre chunks) | Todos los chunks usan la luz completa de vanilla (cielo y bloques, propagada en 6 direcciones) con `LIGHT_PAD = 8` bloques de los vecinos, leyendo columnas del array del terreno (`light::compute_columns`). Se guarda en caché y se rehace al generarse un vecino. 441 chunks: ~0,6 s en paralelo |
 | La carga del mundo tardaba muchísimo | (1) Desde la auditoría el terreno se liberaba al minuto de salir, así que volver a entrar regeneraba todo (~10 s). (2) Cada conexión creaba 8 generadores (~2 s) y los tiraba al salir. (3) La sesión generaba los 441 chunks de golpe sin leer paquetes: el jugador se movía y el servidor lo devolvía atrás una y otra vez (las decenas de `[teletransporte]` del registro). (4) El códec de chunks se había vuelto 3 veces más lento | (1) El terreno solo se libera por encima de 2048 chunks, los más lejanos primero, y ocupa la mitad (`u16`). (2) Grupo compartido de generadores entre conexiones. (3) Envío por lotes: el primer lote (lo que pisa el jugador) sale ya y el resto, de lote en lote, entre paquetes del cliente (`stream_chunks`). (4) Paleta con búsqueda lineal para paletas pequeñas |
 | La obsidiana "se teletransporta" al usar el cubo en el agua | (1) `UseItem` no confirmaba la secuencia: el cliente predice el cubo y, sin `BlockChangedAck`, se quedaba con bloques fantasma. (2) El rayo del servidor se muestreaba cada 0,02 bloques y podía dar con otra casilla que el cliente, o con una vecina en diagonal. (3) El cubo lleno solo vertía en aire; vanilla también vierte sobre otro fluido (lava en el agua: obsidiana ahí mismo) | (1) Se confirma cada `UseItem`. (2) Rayo exacto casilla a casilla, como `BlockGetter.clip` (`block_ray::trace`). (3) El cubo lleno vierte en aire o sobre fluido |
-| Ruta estática de los datos del juego | `env!("CARGO_MANIFEST_DIR")` se fija al compilar: en otro equipo o usuario buscaba la ruta de quien compiló | `game_data_dir_for` busca en tiempo de ejecución: `MC_DATA_DIR`, y si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba (`server/minecraft-<v>/data/minecraft`, `original/src/data/minecraft`, `data/minecraft`). Rutas con `join`: vale igual en Windows, macOS y Linux. El servidor imprime al arrancar qué carpeta usa |
+| Ruta estática de los datos del juego | `env!("CARGO_MANIFEST_DIR")` se fija al compilar: en otro equipo o usuario buscaba la ruta de quien compiló | `game_data_dir_for` busca en tiempo de ejecución: `MC_DATA_DIR`, y si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba (`server/minecraft-<v>/data/minecraft`, `data/minecraft`). Rutas con `join`: vale igual en Windows, macOS y Linux. El servidor imprime al arrancar qué carpeta usa |
 
 Medir la entrada al mundo sin cliente:
 
 ```bash
-cargo run -p mc-network --example join_bench -- original/src/data/minecraft 10
+cargo run -p mc-network --example join_bench -- data/minecraft 10
 ```
 
 Hoy: generadores ~2 s (solo la primera conexión), generar 441 chunks ~10 s (repartido en lotes mientras se juega), luz y cargas ~0,6 s, codificar ~0,3 s. Lo siguiente para la carga es acelerar el propio generador (la superficie y la densidad por bloque) y guardar el terreno en disco por regiones, para que reiniciar el servidor no obligue a regenerar.

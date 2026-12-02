@@ -24,8 +24,11 @@ const BLOCKS: &str = r#"{
 
 fn with_blocks(mut host: FakeHost) -> FakeHost {
     let registry = Arc::new(BlockRegistry::parse(BLOCKS).unwrap());
-    host.hub = std::mem::replace(&mut host.hub, crate::application::hub::ServerHub::new(Default::default()))
-        .with_blocks(registry);
+    host.hub = std::mem::replace(
+        &mut host.hub,
+        crate::application::hub::ServerHub::new(Default::default()),
+    )
+    .with_blocks(registry);
     host
 }
 
@@ -33,7 +36,10 @@ fn with_blocks(mut host: FakeHost) -> FakeHost {
 fn a_player_without_permission_cannot_change_their_game_mode() {
     let mut host = FakeHost::player(0);
     assert_eq!(host.run("gamemode creative"), None);
-    assert_eq!(host.feedback[0].plain(), "Unknown or incomplete command. See below for error");
+    assert_eq!(
+        host.feedback[0].plain(),
+        "Unknown or incomplete command. See below for error"
+    );
     assert!(host.self_orders.is_empty());
 }
 
@@ -46,8 +52,13 @@ fn gamemode_applies_to_self_and_to_others() {
     assert_eq!(host.last_feedback(), "Set own game mode to Creative Mode");
     assert_eq!(host.run("gamemode spectator Alex"), Some(1));
     let orders: Vec<PlayerOrder> = alex.try_iter().collect();
-    assert!(orders.iter().any(|order| matches!(order, PlayerOrder::SetGameMode(3))));
-    assert_eq!(host.last_feedback(), "Set Alex's game mode to Spectator Mode");
+    assert!(orders
+        .iter()
+        .any(|order| matches!(order, PlayerOrder::SetGameMode(3))));
+    assert_eq!(
+        host.last_feedback(),
+        "Set Alex's game mode to Spectator Mode"
+    );
 }
 
 #[test]
@@ -93,14 +104,29 @@ fn time_weather_difficulty_and_gamerules_change_the_world() {
     assert_eq!(host.world.lock().unwrap().weather(), 2);
     assert_eq!(host.world.lock().unwrap().weather_remaining(), 200);
     assert_eq!(host.run("difficulty hard"), Some(0));
-    assert!(host.broadcasts.contains(&ClientboundPacket::ChangeDifficulty { level: 3, locked: false }));
+    assert!(host
+        .broadcasts
+        .contains(&ClientboundPacket::ChangeDifficulty {
+            level: 3,
+            locked: false
+        }));
     assert!(host.run("difficulty hard").is_none());
     assert_eq!(host.run("gamerule keep_inventory true"), Some(1));
-    assert!(host.world.lock().unwrap().game_rules().bool("keep_inventory"));
+    assert!(host
+        .world
+        .lock()
+        .unwrap()
+        .game_rules()
+        .bool("keep_inventory"));
     assert!(host.run("gamerule minecraft:keep_inventory true").is_none());
-    assert_eq!(host.last_feedback(), "Game rule keep_inventory is already set to true");
+    assert_eq!(
+        host.last_feedback(),
+        "Game rule keep_inventory is already set to true"
+    );
     assert_eq!(host.run("gamerule random_tick_speed"), Some(3));
-    assert!(host.run("gamerule max_snow_accumulation_height 9").is_none());
+    assert!(host
+        .run("gamerule max_snow_accumulation_height 9")
+        .is_none());
 }
 
 #[test]
@@ -108,8 +134,14 @@ fn ops_bans_and_the_whitelist_follow_vanilla() {
     let mut host = FakeHost::console();
     let alex = host.add_player(snapshot(2, "Alex", 0.0, 0.0));
     assert_eq!(host.run("op Alex"), Some(1));
-    assert_eq!(host.hub.permission_level(crate::domain::Uuid::from_u128(2)), 4);
-    assert!(matches!(alex.try_recv(), Ok(PlayerOrder::RefreshPermissions)));
+    assert_eq!(
+        host.hub.permission_level(crate::domain::Uuid::from_u128(2)),
+        4
+    );
+    assert!(matches!(
+        alex.try_recv(),
+        Ok(PlayerOrder::RefreshPermissions)
+    ));
     assert!(host.run("op Alex").is_none());
     assert_eq!(host.run("deop Alex"), Some(1));
     assert_eq!(host.run("ban Griefer por romper"), Some(1));
@@ -125,7 +157,9 @@ fn ops_bans_and_the_whitelist_follow_vanilla() {
     assert_eq!(host.run("whitelist list"), Some(1));
     assert_eq!(host.run("kick Alex adiós"), Some(1));
     let orders: Vec<PlayerOrder> = alex.try_iter().collect();
-    assert!(orders.iter().any(|order| matches!(order, PlayerOrder::Kick(text) if text.plain() == "adiós")));
+    assert!(orders
+        .iter()
+        .any(|order| matches!(order, PlayerOrder::Kick(text) if text.plain() == "adiós")));
 }
 
 #[test]
@@ -139,13 +173,20 @@ fn chat_commands_send_to_the_right_players() {
     assert_eq!(host.run("say hola a @a"), Some(1));
     assert!(host.broadcasts.iter().any(|packet| matches!(packet,
         ClientboundPacket::Server(ServerPacket::DisguisedChat { message, .. }) if message.plain() == "hola a Steve, Alex")));
-    assert_eq!(host.run(r#"tellraw @a {"text":"aviso","color":"red"}"#), Some(2));
+    assert_eq!(
+        host.run(r#"tellraw @a {"text":"aviso","color":"red"}"#),
+        Some(2)
+    );
     assert_eq!(host.run("title Alex title \"Hola\""), Some(1));
     assert!(host.sent.iter().any(|(id, packet)| *id == 2
-        && *packet == ClientboundPacket::Server(ServerPacket::SetTitleText(Text::literal("Hola")))));
+        && *packet
+            == ClientboundPacket::Server(ServerPacket::SetTitleText(Text::literal("Hola")))));
     assert_eq!(host.run("title @a times 10 70 20"), Some(2));
     assert_eq!(host.run("list"), Some(2));
-    assert_eq!(host.last_feedback(), "There are 2 of a max of 20 players online: Steve, Alex");
+    assert_eq!(
+        host.last_feedback(),
+        "There are 2 of a max of 20 players online: Steve, Alex"
+    );
     assert!(host.run("help").unwrap() > 10);
 }
 
@@ -153,7 +194,13 @@ fn chat_commands_send_to_the_right_players() {
 fn setblock_and_fill_group_changes_by_section() {
     let mut host = with_blocks(FakeHost::console());
     assert_eq!(host.run("setblock 0 70 0 oak_slab[type=top]"), Some(1));
-    assert_eq!(host.world.lock().unwrap().block_state(BlockCoord::new(0, 70, 0)), 10);
+    assert_eq!(
+        host.world
+            .lock()
+            .unwrap()
+            .block_state(BlockCoord::new(0, 70, 0)),
+        10
+    );
     assert!(host.run("setblock 0 70 0 oak_slab[type=top]").is_none());
     assert!(host.run("setblock 0 70 0 oak_slab[color=red]").is_none());
     host.broadcasts.clear();
@@ -161,7 +208,12 @@ fn setblock_and_fill_group_changes_by_section() {
     let sections = host
         .broadcasts
         .iter()
-        .filter(|packet| matches!(packet, ClientboundPacket::Server(ServerPacket::SectionBlocksUpdate { .. })))
+        .filter(|packet| {
+            matches!(
+                packet,
+                ClientboundPacket::Server(ServerPacket::SectionBlocksUpdate { .. })
+            )
+        })
         .count();
     assert_eq!(sections, 1);
     assert_eq!(host.run("fill 0 80 0 3 81 3 air replace stone"), Some(32));
@@ -179,7 +231,10 @@ fn scoreboards_teams_and_bossbars_announce_their_changes() {
     assert_eq!(host.run("scoreboard players set Steve kills 5"), Some(5));
     assert_eq!(host.run("scoreboard players add @s kills 2"), Some(7));
     assert_eq!(host.run("scoreboard players get Steve kills"), Some(7));
-    assert_eq!(host.run("scoreboard objectives setdisplay sidebar kills"), Some(0));
+    assert_eq!(
+        host.run("scoreboard objectives setdisplay sidebar kills"),
+        Some(0)
+    );
     assert!(host.broadcasts.iter().any(|packet| *packet
         == ClientboundPacket::Server(ServerPacket::SetScore {
             holder: "Steve".into(),
@@ -194,7 +249,13 @@ fn scoreboards_teams_and_bossbars_announce_their_changes() {
     assert_eq!(host.run("bossbar add jefe \"El jefe\""), Some(1));
     assert_eq!(host.run("bossbar set minecraft:jefe players @s"), Some(1));
     assert!(host.sent.iter().any(|(id, packet)| *id == 1
-        && matches!(packet, ClientboundPacket::Server(ServerPacket::BossEvent { operation: BossEventOperation::Add { .. }, .. }))));
+        && matches!(
+            packet,
+            ClientboundPacket::Server(ServerPacket::BossEvent {
+                operation: BossEventOperation::Add { .. },
+                ..
+            })
+        )));
     assert_eq!(host.run("bossbar set minecraft:jefe value 50"), Some(50));
     assert_eq!(host.run("bossbar get minecraft:jefe value"), Some(50));
 }
@@ -219,7 +280,10 @@ fn save_and_stop_reach_the_hub() {
     assert!(host.run("save-off").is_none());
     assert_eq!(host.run("save-on"), Some(1));
     assert_eq!(host.run("save-all flush"), Some(1));
-    assert_eq!(host.hub.take_save_request(), crate::application::hub::SAVE_FLUSH);
+    assert_eq!(
+        host.hub.take_save_request(),
+        crate::application::hub::SAVE_FLUSH
+    );
     assert_eq!(host.run("stop"), Some(1));
     assert!(host.hub.stop_requested());
 }

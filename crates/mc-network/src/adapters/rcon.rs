@@ -115,7 +115,14 @@ pub fn handle_connection(
         match stream.read(&mut chunk) {
             Ok(0) => return Ok(()),
             Ok(read) => buffer.extend_from_slice(&chunk[..read]),
-            Err(error) if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => continue,
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                ) =>
+            {
+                continue
+            }
             Err(error) => return Err(error),
         }
         loop {
@@ -226,7 +233,9 @@ mod tests {
         thread::scope(|scope| {
             scope.spawn(|| serve(listener, "secreto", &execute, &stop).unwrap());
             let mut client = TcpStream::connect(address).unwrap();
-            client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
             let read_packet = |client: &mut TcpStream| {
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 512];
@@ -238,15 +247,27 @@ mod tests {
                     buffer.extend_from_slice(&chunk[..read]);
                 }
             };
-            let command = RconPacket { id: 1, kind: SERVERDATA_EXECCOMMAND, body: "list".into() };
+            let command = RconPacket {
+                id: 1,
+                kind: SERVERDATA_EXECCOMMAND,
+                body: "list".into(),
+            };
             client.write_all(&encode(&command)).unwrap();
             assert!(read_packet(&mut client).body.starts_with("Unknown request"));
             client
-                .write_all(&encode(&RconPacket { id: 2, kind: SERVERDATA_AUTH, body: "mala".into() }))
+                .write_all(&encode(&RconPacket {
+                    id: 2,
+                    kind: SERVERDATA_AUTH,
+                    body: "mala".into(),
+                }))
                 .unwrap();
             assert_eq!(read_packet(&mut client).id, -1);
             client
-                .write_all(&encode(&RconPacket { id: 3, kind: SERVERDATA_AUTH, body: "secreto".into() }))
+                .write_all(&encode(&RconPacket {
+                    id: 3,
+                    kind: SERVERDATA_AUTH,
+                    body: "secreto".into(),
+                }))
                 .unwrap();
             assert_eq!(read_packet(&mut client).id, 3);
             client.write_all(&encode(&command)).unwrap();

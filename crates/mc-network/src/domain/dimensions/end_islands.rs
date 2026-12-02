@@ -186,7 +186,9 @@ impl EndIslands {
                 if total_x * total_x + total_z * total_z > 4096
                     && self.noise.get(total_x as f64, total_z as f64) < -0.9
                 {
-                    let size = ((total_x as f32).abs() * 3439.0 + (total_z as f32).abs() * 147.0) % 13.0 + 9.0;
+                    let size = ((total_x as f32).abs() * 3439.0 + (total_z as f32).abs() * 147.0)
+                        % 13.0
+                        + 9.0;
                     let xd = (sub_x - xo * 2) as f32;
                     let zd = (sub_z - zo * 2) as f32;
                     let value = (100.0 - (xd * xd + zd * zd).sqrt() * size).clamp(-100.0, 80.0);
@@ -251,7 +253,12 @@ pub fn eval_other(kind: &str, x: i32, y: i32, z: i32) -> f32 {
 
 /// `TheEndBiomeSource.getNoiseBiome` para una posición de bloque. `erosion` es el campo
 /// del router (en el End, `end/islands`).
-pub fn end_biome(block_x: i32, block_y: i32, block_z: i32, erosion: impl Fn(i32, i32, i32) -> f32) -> &'static str {
+pub fn end_biome(
+    block_x: i32,
+    block_y: i32,
+    block_z: i32,
+    mut erosion: impl FnMut(i32, i32, i32) -> f32,
+) -> &'static str {
     let chunk_x = i64::from(block_x >> 4);
     let chunk_z = i64::from(block_z >> 4);
     if chunk_x * chunk_x + chunk_z * chunk_z <= 4096 {
@@ -297,16 +304,31 @@ mod tests {
         let found = (0..200).any(|step| islands.sample(1100 + step * 40, step * 25) > 0.0);
         assert!(found, "ninguna isla exterior");
         // Determinista.
-        assert_eq!(islands.sample(5000, -7000), EndIslands::new(1234).sample(5000, -7000));
+        assert_eq!(
+            islands.sample(5000, -7000),
+            EndIslands::new(1234).sample(5000, -7000)
+        );
     }
 
     #[test]
     fn el_bioma_del_centro_es_the_end() {
         assert_eq!(end_biome(0, 64, 0, |_, _, _| 1.0), "minecraft:the_end");
-        assert_eq!(end_biome(5000, 64, 0, |_, _, _| 1.0), "minecraft:end_highlands");
-        assert_eq!(end_biome(5000, 64, 0, |_, _, _| 0.0), "minecraft:end_midlands");
-        assert_eq!(end_biome(5000, 64, 0, |_, _, _| -0.1), "minecraft:end_barrens");
-        assert_eq!(end_biome(5000, 64, 0, |_, _, _| -0.5), "minecraft:small_end_islands");
+        assert_eq!(
+            end_biome(5000, 64, 0, |_, _, _| 1.0),
+            "minecraft:end_highlands"
+        );
+        assert_eq!(
+            end_biome(5000, 64, 0, |_, _, _| 0.0),
+            "minecraft:end_midlands"
+        );
+        assert_eq!(
+            end_biome(5000, 64, 0, |_, _, _| -0.1),
+            "minecraft:end_barrens"
+        );
+        assert_eq!(
+            end_biome(5000, 64, 0, |_, _, _| -0.5),
+            "minecraft:small_end_islands"
+        );
     }
 
     #[test]

@@ -70,8 +70,7 @@ pub fn game_data_dir() -> Option<std::path::PathBuf> {
 /// 1. `MC_DATA_DIR`, si apunta a una carpeta.
 /// 2. Si no, se busca desde el directorio de trabajo y desde la carpeta del
 ///    ejecutable, subiendo hasta `SEARCH_DEPTH` niveles, en este orden:
-///    `server/minecraft-<versión>/data/minecraft`, `original/src/data/minecraft`
-///    (la copia del repo, solo para la versión que se porta) y `data/minecraft`.
+///    `server/minecraft-<versión>/data/minecraft` y `data/minecraft`.
 ///
 /// Antes se usaba `env!("CARGO_MANIFEST_DIR")`, que se fija al compilar: un binario
 /// copiado a otro equipo o usuario buscaba los datos en la ruta de quien lo compiló.
@@ -98,20 +97,13 @@ pub fn game_data_dir_for(version: &str) -> Option<PathBuf> {
 /// Rutas relativas donde puede estar `data/minecraft`, construidas con `join` para
 /// que cada sistema use su separador.
 fn data_dir_candidates(version: &str) -> Vec<PathBuf> {
-    let mut candidates = vec![PathBuf::from("server")
-        .join(format!("minecraft-{version}"))
-        .join("data")
-        .join("minecraft")];
-    if version == GAME_VERSION_NAME {
-        candidates.push(
-            PathBuf::from("original")
-                .join("src")
-                .join("data")
-                .join("minecraft"),
-        );
-    }
-    candidates.push(PathBuf::from("data").join("minecraft"));
-    candidates
+    vec![
+        PathBuf::from("server")
+            .join(format!("minecraft-{version}"))
+            .join("data")
+            .join("minecraft"),
+        PathBuf::from("data").join("minecraft"),
+    ]
 }
 
 /// Primera carpeta de datos que exista bajo `roots` o sus padres.
@@ -328,7 +320,7 @@ mod path_tests {
     #[test]
     fn finds_the_vendored_data_from_a_nested_working_directory() {
         let root = temp_root("nested");
-        let data = root.join("original").join("src").join("data").join("minecraft");
+        let data = root.join("data").join("minecraft");
         fs::create_dir_all(&data).unwrap();
         let deep = root.join("target").join("debug");
         fs::create_dir_all(&deep).unwrap();
@@ -345,9 +337,11 @@ mod path_tests {
             .join("data")
             .join("minecraft");
         fs::create_dir_all(&server).unwrap();
-        fs::create_dir_all(root.join("original").join("src").join("data").join("minecraft"))
-            .unwrap();
-        assert_eq!(find_data_dir(std::slice::from_ref(&root), GAME_VERSION_NAME), Some(server));
+        fs::create_dir_all(root.join("data").join("minecraft")).unwrap();
+        assert_eq!(
+            find_data_dir(std::slice::from_ref(&root), GAME_VERSION_NAME),
+            Some(server)
+        );
         fs::remove_dir_all(&root).ok();
     }
 

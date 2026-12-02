@@ -181,7 +181,10 @@ where
                 continue;
             }
             self.inventory.set_slot(menu_slot, ItemStack::empty());
-            self.spawn_drop(position, stack)?;
+            if !crate::domain::combat::enchantments::vanishing_destroys(stack.enchantment_level("vanishing_curse"))
+            {
+                self.spawn_drop(position, stack)?;
+            }
             dropped = true;
         }
         if dropped {
@@ -228,10 +231,25 @@ where
         if wet || lava {
             self.fall_distance = 0.0;
         }
+        let burn_scale = crate::domain::combat::enchantments::burning_time_scale(
+            self.armor_enchants().fire_protection,
+        );
+        let respiration = self.inventory.armor(3).enchantment_level("respiration");
         for _ in 0..ticks {
-            let Some((amount, hazard)) =
-                survival::step_breath(&mut self.breath, eyes, wet, lava)
-            else {
+            let keep_air = eyes
+                && respiration > 0
+                && crate::domain::combat::enchantments::respiration_keeps_air(
+                    respiration,
+                    self.durability_roll(),
+                );
+            let Some((amount, hazard)) = survival::step_breath_scaled(
+                &mut self.breath,
+                eyes,
+                wet,
+                lava,
+                burn_scale,
+                keep_air,
+            ) else {
                 continue;
             };
             if self.hazard_immune(hazard) {

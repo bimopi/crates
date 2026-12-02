@@ -114,7 +114,10 @@ impl CommandSource for FakeHost {
     }
 
     fn player_names(&self) -> Vec<String> {
-        self.players.iter().map(|player| player.name.clone()).collect()
+        self.players
+            .iter()
+            .map(|player| player.name.clone())
+            .collect()
     }
 }
 
@@ -163,7 +166,8 @@ impl CommandHost for FakeHost {
     }
 
     fn allocate_entity_id(&self) -> i32 {
-        self.next_entity.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        self.next_entity
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
     fn legacy(&mut self, _command: LegacyCommand) -> CommandResult {
@@ -173,5 +177,8 @@ impl CommandHost for FakeHost {
 
 /// Para que el candado del mundo no quede envenenado si una prueba falla a medias.
 pub fn world_time(host: &FakeHost) -> i64 {
-    host.world.lock().unwrap_or_else(PoisonError::into_inner).time()
+    host.world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .time()
 }

@@ -17,7 +17,7 @@ vanilla manda al cliente (`Heightmap.Types` con uso `CLIENT`): `WORLD_SURFACE` (
 dibujaba lluvia dentro de las cuevas. La tabla de estados se genera del data pack:
 
 ```bash
-python -I -X utf8 tools/gen_motion_states.py original/src/data/minecraft \
+python -I -X utf8 tools/gen_motion_states.py data/minecraft \
     > crates/mc-network/src/domain/tables/motion_states.rs
 ```
 
@@ -98,7 +98,7 @@ Diferencias con vanilla que quedan apuntadas:
 Medir (generación, decoración, luz y codificación):
 
 ```bash
-cargo run --release -p mc-network --example join_bench -- original/src/data/minecraft 6
+cargo run --release -p mc-network --example join_bench -- data/minecraft 6
 ```
 
 ## Regiones, borde, protección del spawn y distancia de simulación

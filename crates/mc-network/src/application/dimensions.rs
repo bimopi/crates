@@ -45,9 +45,13 @@ impl<B: Broadcaster> Dimensions<B> {
 
     /// Los tres mundos con su dimensión, para el tic y el guardado.
     pub fn each(&self) -> impl Iterator<Item = (Dimension, &Mutex<WorldState>, &B)> {
-        Dimension::ALL
-            .into_iter()
-            .map(move |dimension| (dimension, self.world(dimension), self.broadcaster(dimension)))
+        Dimension::ALL.into_iter().map(move |dimension| {
+            (
+                dimension,
+                self.world(dimension),
+                self.broadcaster(dimension),
+            )
+        })
     }
 
     /// Un marco para todos los jugadores, estén donde estén.
@@ -62,7 +66,8 @@ impl<B: Broadcaster> Dimensions<B> {
     pub fn broadcast_all_except(&self, current: Dimension, exclude: u64, framed: Vec<u8>) {
         for dimension in Dimension::ALL {
             if dimension == current {
-                self.broadcaster(dimension).broadcast_except(exclude, framed.clone());
+                self.broadcaster(dimension)
+                    .broadcast_except(exclude, framed.clone());
             } else {
                 self.broadcaster(dimension).broadcast(framed.clone());
             }
@@ -147,15 +152,33 @@ mod tests {
     #[test]
     fn cada_dimensión_tiene_su_mundo_y_su_difusor() {
         let dimensions = Dimensions::new(
-            [WorldState::default(), WorldState::default(), WorldState::default()],
-            [LocalChat::default(), LocalChat::default(), LocalChat::default()],
+            [
+                WorldState::default(),
+                WorldState::default(),
+                WorldState::default(),
+            ],
+            [
+                LocalChat::default(),
+                LocalChat::default(),
+                LocalChat::default(),
+            ],
         );
-        assert_eq!(dimensions.world(Dimension::Nether).lock().unwrap().dimension(), Dimension::Nether);
+        assert_eq!(
+            dimensions
+                .world(Dimension::Nether)
+                .lock()
+                .unwrap()
+                .dimension(),
+            Dimension::Nether
+        );
         let (_, nether) = dimensions.broadcaster(Dimension::Nether).register();
         let (_, overworld) = dimensions.broadcaster(Dimension::Overworld).register();
         dimensions.broadcaster(Dimension::Nether).broadcast(vec![1]);
         assert!(nether.try_recv().is_ok());
-        assert!(overworld.try_recv().is_err(), "lo del Nether no sale del Nether");
+        assert!(
+            overworld.try_recv().is_err(),
+            "lo del Nether no sale del Nether"
+        );
         dimensions.broadcast_all(vec![2]);
         assert!(nether.try_recv().is_ok() && overworld.try_recv().is_ok());
         dimensions.set_player(7, Dimension::End);

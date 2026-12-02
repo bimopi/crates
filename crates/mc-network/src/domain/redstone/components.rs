@@ -11,7 +11,9 @@ use super::super::level::BlockLevel;
 use super::super::scheduled_ticks::priority;
 use super::super::tnt;
 use super::super::BlockCoord;
-use super::signal::{attached_direction, is_conductor, is_diode, is_sturdy_top, plate_signal, SignalView, Signals};
+use super::signal::{
+    attached_direction, is_conductor, is_diode, is_sturdy_top, plate_signal, SignalView, Signals,
+};
 
 /// Vista de señal sobre un mundo de la simulación (conoce la salida de los comparadores).
 pub struct View<'a, L: ?Sized>(pub &'a L);
@@ -81,7 +83,9 @@ pub fn use_block(state: i32) -> Option<Option<i32>> {
             Some(Some(block_state::with(state, "mode", next)))
         }
         "iron_trapdoor" => Some(None),
-        _ if block_state::in_tag(state, tag::TRAPDOORS) || block_state::in_tag(state, tag::FENCE_GATES) => {
+        _ if block_state::in_tag(state, tag::TRAPDOORS)
+            || block_state::in_tag(state, tag::FENCE_GATES) =>
+        {
             let open = block_state::get_bool(state, "open").unwrap_or(false);
             Some(Some(block_state::with_bool(state, "open", !open)))
         }
@@ -92,7 +96,11 @@ pub fn use_block(state: i32) -> Option<Option<i32>> {
 /// Reacción de un componente a un vecino que cambió. `from` es la casilla vecina
 /// directa que cambió, o `None` si el aviso viene de más lejos. Devuelve `false` si
 /// el bloque no es un componente.
-pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, from: Option<BlockCoord>) -> bool {
+pub fn neighbor_changed<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    from: Option<BlockCoord>,
+) -> bool {
     let state = level.state(position);
     let name = block_state::name(state);
     match name {
@@ -127,7 +135,8 @@ pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCo
         // `DispenserBlock.neighborChanged`: con señal (también la del bloque de encima,
         // la "cuasi-conexión") se arma y dispara a los 4 tics; sin ella se desarma.
         "dispenser" | "dropper" => {
-            let powered = has_neighbor_signal(level, position) || has_neighbor_signal(level, position.offset((0, 1, 0)));
+            let powered = has_neighbor_signal(level, position)
+                || has_neighbor_signal(level, position.offset((0, 1, 0)));
             let triggered = block_state::get_bool(state, "triggered") == Some(true);
             if powered && !triggered {
                 level.schedule(position, DISPENSER_DELAY, priority::NORMAL);
@@ -144,7 +153,9 @@ pub fn neighbor_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCo
             }
         }
         _ if block_state::in_tag(state, tag::DOORS) => door_changed(level, position, state),
-        _ if block_state::in_tag(state, tag::TRAPDOORS) || block_state::in_tag(state, tag::FENCE_GATES) => {
+        _ if block_state::in_tag(state, tag::TRAPDOORS)
+            || block_state::in_tag(state, tag::FENCE_GATES) =>
+        {
             let signal = has_neighbor_signal(level, position);
             if block_state::get_bool(state, "powered") != Some(signal) {
                 let opened = block_state::with_bool(state, "open", signal);
@@ -188,7 +199,9 @@ pub fn tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) -> bool
     let name = block_state::name(state);
     match name {
         "redstone_lamp" => {
-            if block_state::get_bool(state, "lit") == Some(true) && !has_neighbor_signal(level, position) {
+            if block_state::get_bool(state, "lit") == Some(true)
+                && !has_neighbor_signal(level, position)
+            {
                 level.set(position, block_state::with_bool(state, "lit", false));
             }
         }
@@ -312,7 +325,11 @@ fn torch_signal<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, state: 
 }
 
 /// `isToggledTooFrequently`: ocho cambios en tres segundos queman la antorcha.
-fn toggled_too_frequently<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, add: bool) -> bool {
+fn toggled_too_frequently<L: BlockLevel + ?Sized>(
+    level: &mut L,
+    position: BlockCoord,
+    add: bool,
+) -> bool {
     let now = level.game_time();
     let sim = level.sim();
     if add {
@@ -407,7 +424,11 @@ fn comparator_output<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, st
     }
 }
 
-fn diode_should_turn_on<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord, state: i32) -> bool {
+fn diode_should_turn_on<L: BlockLevel + ?Sized>(
+    level: &L,
+    position: BlockCoord,
+    state: i32,
+) -> bool {
     let input = diode_input(level, position, state);
     if !block_state::is(state, "comparator") {
         return input > 0;
@@ -430,7 +451,12 @@ fn diode_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, st
             return;
         }
         let output = comparator_output(level, position, state);
-        let stored = level.sim_ref().comparator_outputs.get(&position).copied().unwrap_or(0);
+        let stored = level
+            .sim_ref()
+            .comparator_outputs
+            .get(&position)
+            .copied()
+            .unwrap_or(0);
         if output != stored || powered != diode_should_turn_on(level, position, state) {
             let urgency = if diode_prioritized(level, position, state) {
                 priority::HIGH
@@ -484,7 +510,11 @@ fn repeater_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, st
 /// `refreshOutputState` del comparador.
 fn comparator_refresh<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, state: i32) {
     let output = comparator_output(level, position, state);
-    let old = level.sim().comparator_outputs.insert(position, output).unwrap_or(0);
+    let old = level
+        .sim()
+        .comparator_outputs
+        .insert(position, output)
+        .unwrap_or(0);
     let compare = block_state::get(state, "mode") != Some("subtract");
     if old != output || compare {
         let should = diode_should_turn_on(level, position, state);
@@ -508,7 +538,13 @@ fn door_changed<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, sta
     if block_state::get_bool(state, "powered") == Some(signal) {
         return;
     }
-    let apply = |door: i32| block_state::with_bool(block_state::with_bool(door, "powered", signal), "open", signal);
+    let apply = |door: i32| {
+        block_state::with_bool(
+            block_state::with_bool(door, "powered", signal),
+            "open",
+            signal,
+        )
+    };
     let other_state = level.state(other);
     level.set(position, apply(state));
     if block_state::same_block(other_state, state) {
@@ -558,7 +594,10 @@ mod tests {
 
     #[test]
     fn a_lamp_lights_at_once_and_turns_off_four_ticks_later() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let lamp = at(0, 1, 0);
         level.named(lamp, "redstone_lamp");
         lever(&mut level, at(1, 1, 0), true);
@@ -573,7 +612,10 @@ mod tests {
 
     #[test]
     fn a_torch_on_a_powered_block_turns_off_and_burns_out_when_clocked() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let support = at(0, 1, 0);
         let torch = at(0, 2, 0);
         level.named(support, "stone");
@@ -609,7 +651,10 @@ mod tests {
         }
         assert!(toggles < 10, "se quema antes de diez ciclos: {toggles}");
         // Apagada la palanca, a los 160 tics vuelve a encenderse.
-        level.set(at(1, 1, 0), block_state::with_bool(wall_lever, "powered", false));
+        level.set(
+            at(1, 1, 0),
+            block_state::with_bool(wall_lever, "powered", false),
+        );
         run(&mut level, 200);
         assert!(lit(&level, torch));
     }
@@ -624,7 +669,10 @@ mod tests {
 
     #[test]
     fn a_repeater_waits_its_delay_and_a_side_repeater_locks_it() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         // Entrada al oeste (x=-1), salida al este: `facing` apunta a la entrada.
         let diode = at(0, 1, 0);
         level.set(diode, repeater("west", 2));
@@ -644,7 +692,10 @@ mod tests {
         level.set(side, repeater("south", 1));
         run(&mut level, 2);
         run(&mut level, 1);
-        assert_eq!(block_state::get_bool(level.state(diode), "locked"), Some(true));
+        assert_eq!(
+            block_state::get_bool(level.state(diode), "locked"),
+            Some(true)
+        );
         lever(&mut level, at(-1, 1, 0), false);
         run(&mut level, 10);
         assert!(powered(&level, diode), "bloqueado conserva la salida");
@@ -663,15 +714,28 @@ mod tests {
     fn dust_line(level: &mut TestLevel, from: BlockCoord, dir: Facing, power: i32) {
         let length = 16 - power;
         for step in 0..length {
-            level.set(dir.step_by(from, step), block_state::default_state("redstone_wire"));
+            level.set(
+                dir.step_by(from, step),
+                block_state::default_state("redstone_wire"),
+            );
         }
-        level.set(dir.step_by(from, length), block_state::default_state("redstone_block"));
+        level.set(
+            dir.step_by(from, length),
+            block_state::default_state("redstone_block"),
+        );
     }
 
     #[test]
     fn a_comparator_compares_and_subtracts() {
-        for (mode, side_power, expected) in [("compare", 10, 15u8), ("compare", 15, 15), ("subtract", 6, 9)] {
-            let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        for (mode, side_power, expected) in [
+            ("compare", 10, 15u8),
+            ("compare", 15, 15),
+            ("subtract", 6, 9),
+        ] {
+            let mut level = TestLevel {
+                floor: 1,
+                ..TestLevel::default()
+            };
             let diode = at(0, 1, 0);
             level.set(diode, comparator(mode));
             level.named(at(-1, 1, 0), "redstone_block");
@@ -688,14 +752,25 @@ mod tests {
             assert_eq!(signals.signal(diode, Facing::West), expected);
         }
         // Comparar con el lado más fuerte que la entrada: apagado.
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let diode = at(0, 1, 0);
         level.set(diode, comparator("compare"));
         dust_line(&mut level, at(-1, 1, 0), Facing::West, 5);
         dust_line(&mut level, at(0, 1, 1), Facing::South, 9);
         run(&mut level, 4);
         assert!(!powered(&level, diode));
-        assert_eq!(level.sim.comparator_outputs.get(&diode).copied().unwrap_or(0), 0);
+        assert_eq!(
+            level
+                .sim
+                .comparator_outputs
+                .get(&diode)
+                .copied()
+                .unwrap_or(0),
+            0
+        );
     }
 
     #[test]
@@ -711,7 +786,10 @@ mod tests {
             level.set(position, pressed);
             run(&mut level, ticks - 1);
             assert!(powered(&level, position), "{name}");
-            assert!(use_block(level.state(position)) == Some(None), "pulsado no se repite");
+            assert!(
+                use_block(level.state(position)) == Some(None),
+                "pulsado no se repite"
+            );
             run(&mut level, 2);
             assert!(!powered(&level, position), "{name}");
         }
@@ -719,7 +797,10 @@ mod tests {
 
     #[test]
     fn a_pressure_plate_follows_what_stands_on_it() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let plate = at(0, 1, 0);
         level.named(plate, "stone_pressure_plate");
         let lamp = at(0, -1, 0);
@@ -732,22 +813,34 @@ mod tests {
         entity_inside(&mut level, plate);
         assert!(powered(&level, plate));
         run(&mut level, 2);
-        assert!(lit(&level, lamp), "la placa alimenta fuerte el bloque de debajo");
+        assert!(
+            lit(&level, lamp),
+            "la placa alimenta fuerte el bloque de debajo"
+        );
         level.entities.clear();
         run(&mut level, 25);
         assert!(!powered(&level, plate));
 
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let weighted = at(0, 1, 0);
         level.named(weighted, "light_weighted_pressure_plate");
         level.entities.insert(weighted, (4, 0));
         entity_inside(&mut level, weighted);
-        assert_eq!(block_state::get_int(level.state(weighted), "power"), Some(4));
+        assert_eq!(
+            block_state::get_int(level.state(weighted), "power"),
+            Some(4)
+        );
     }
 
     #[test]
     fn iron_doors_and_trapdoors_open_with_power() {
-        let mut level = TestLevel { floor: 1, ..TestLevel::default() };
+        let mut level = TestLevel {
+            floor: 1,
+            ..TestLevel::default()
+        };
         let lower = at(0, 1, 0);
         let door = block_state::default_state("iron_door");
         let lower_state = block_state::with(door, "half", "lower");
@@ -761,9 +854,18 @@ mod tests {
         level.named(at(4, 1, 0), "redstone_block");
         level.sim.note_change(at(4, 1, 0));
         run(&mut level, 1);
-        assert_eq!(block_state::get_bool(level.state(lower), "open"), Some(true));
-        assert_eq!(block_state::get_bool(level.state(at(0, 2, 0)), "open"), Some(true));
-        assert_eq!(block_state::get_bool(level.state(trapdoor), "open"), Some(true));
+        assert_eq!(
+            block_state::get_bool(level.state(lower), "open"),
+            Some(true)
+        );
+        assert_eq!(
+            block_state::get_bool(level.state(at(0, 2, 0)), "open"),
+            Some(true)
+        );
+        assert_eq!(
+            block_state::get_bool(level.state(trapdoor), "open"),
+            Some(true)
+        );
         // A mano no se abre la trampilla de hierro; la de roble sí.
         assert_eq!(use_block(level.state(trapdoor)), Some(None));
         let oak = block_state::default_state("oak_trapdoor");
@@ -771,7 +873,10 @@ mod tests {
         assert_eq!(block_state::get_bool(opened, "open"), Some(true));
         level.set(at(1, 2, 0), 0);
         run(&mut level, 1);
-        assert_eq!(block_state::get_bool(level.state(lower), "open"), Some(false));
+        assert_eq!(
+            block_state::get_bool(level.state(lower), "open"),
+            Some(false)
+        );
     }
 
     #[test]
@@ -779,7 +884,10 @@ mod tests {
         let mut level = TestLevel::default();
         let observer = at(0, 1, 0);
         // Mira al este (x=1) y emite al oeste (x=-1).
-        level.put(observer, block_state::with(block_state::default_state("observer"), "facing", "east"));
+        level.put(
+            observer,
+            block_state::with(block_state::default_state("observer"), "facing", "east"),
+        );
         let lamp = at(-1, 1, 0);
         level.named(lamp, "redstone_lamp");
         run(&mut level, 2);
@@ -799,7 +907,10 @@ mod tests {
         level.named(dropper, "dropper");
         level.set(at(1, 1, 0), block_state::default_state("redstone_block"));
         run(&mut level, 1);
-        assert_eq!(block_state::get_bool(level.state(dropper), "triggered"), Some(true));
+        assert_eq!(
+            block_state::get_bool(level.state(dropper), "triggered"),
+            Some(true)
+        );
         assert!(level.sim.dispensed.is_empty(), "dispara a los 4 tics");
         run(&mut level, 5);
         assert_eq!(level.sim.dispensed, vec![dropper]);

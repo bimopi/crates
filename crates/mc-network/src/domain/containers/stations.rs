@@ -191,7 +191,8 @@ fn anvil_result(menu: &mut Menu, env: &MenuEnv) -> ItemStack {
                 let Some(def) = registry.get(&name) else {
                     continue;
                 };
-                let mut compatible = def.can_enchant(input) || env.creative || is_item(input, "enchanted_book");
+                let mut compatible =
+                    def.can_enchant(input) || env.creative || is_item(input, "enchanted_book");
                 for (other, _) in &enchantments.0 {
                     if *other != name && !registry.compatible(&name, other) {
                         compatible = false;
@@ -278,8 +279,10 @@ fn grindstone_result(menu: &mut Menu, env: &MenuEnv) -> ItemStack {
         return ItemStack::empty();
     }
     let curse = |name: &str| {
-        env.enchantments
-            .map_or(super::super::crafting::special::is_curse(name), |registry| registry.is_curse(name))
+        env.enchantments.map_or(
+            super::super::crafting::special::is_curse(name),
+            |registry| registry.is_curse(name),
+        )
     };
     let min_cost = |name: &str, level: i32| {
         env.enchantments
@@ -364,7 +367,8 @@ pub fn refresh(menu: &mut Menu, env: &MenuEnv) {
             menu.container[2] = grindstone_result(menu, env);
         }
         MenuKind::Smithing => {
-            let [template, base, addition] = [menu.container[0], menu.container[1], menu.container[2]];
+            let [template, base, addition] =
+                [menu.container[0], menu.container[1], menu.container[2]];
             let found = env
                 .recipes
                 .and_then(|recipes| recipes.smithing(template, base, addition));
@@ -418,26 +422,33 @@ fn refresh_enchantment(menu: &mut Menu, env: &MenuEnv) {
     state.enchant_costs = [0; 3];
     state.enchant_clues = [-1; 3];
     state.enchant_levels = [-1; 3];
-    let enchantable = !item.is_empty()
-        && item.properties().enchantable > 0
-        && item.enchantments().is_empty();
+    let enchantable =
+        !item.is_empty() && item.properties().enchantable > 0 && item.enchantments().is_empty();
     let Some(registry) = env.enchantments.filter(|_| enchantable) else {
         return;
     };
     let mut random = JavaRandom::new(i64::from(state.enchant_seed));
     for slot in 0..3 {
-        state.enchant_costs[slot] = enchanting::enchantment_cost(&mut random, slot as i32, state.bookcases, item);
+        state.enchant_costs[slot] =
+            enchanting::enchantment_cost(&mut random, slot as i32, state.bookcases, item);
         if state.enchant_costs[slot] < slot as i32 + 1 {
             state.enchant_costs[slot] = 0;
         }
     }
     for slot in 0..3 {
         if state.enchant_costs[slot] > 0 {
-            let list = enchantment_list(registry, state.enchant_seed, item, slot as i32, state.enchant_costs[slot]);
+            let list = enchantment_list(
+                registry,
+                state.enchant_seed,
+                item,
+                slot as i32,
+                state.enchant_costs[slot],
+            );
             if !list.is_empty() {
                 let pick = &list[random.next_int_bounded(list.len() as i32) as usize];
                 state.enchant_clues[slot] =
-                    crate::domain::components::enchantment_ids::enchantment_id(&pick.0).unwrap_or(-1);
+                    crate::domain::components::enchantment_ids::enchantment_id(&pick.0)
+                        .unwrap_or(-1);
                 state.enchant_levels[slot] = pick.1;
             }
         }
@@ -521,12 +532,19 @@ pub fn select_stonecutter(menu: &mut Menu, button: i32) -> bool {
 }
 
 /// Coger el resultado de una mesa: gasta las entradas (`onTake` de cada menú).
-pub fn on_take_result(menu: &mut Menu, env: &MenuEnv, inventory: &mut Inventory, outcome: &mut MenuOutcome) {
+pub fn on_take_result(
+    menu: &mut Menu,
+    env: &MenuEnv,
+    inventory: &mut Inventory,
+    outcome: &mut MenuOutcome,
+) {
     let _ = inventory;
     match menu.kind {
         MenuKind::Anvil => {
             if !env.creative {
-                outcome.events.push(MenuEvent::SpendLevels(menu.station.anvil_cost));
+                outcome
+                    .events
+                    .push(MenuEvent::SpendLevels(menu.station.anvil_cost));
             }
             menu.container[0] = ItemStack::empty();
             let repair = menu.station.anvil_repair_items;
@@ -542,7 +560,8 @@ pub fn on_take_result(menu: &mut Menu, env: &MenuEnv, inventory: &mut Inventory,
             let xp = menu.station.grindstone_xp;
             if xp > 0 {
                 let half = (xp + 1) / 2;
-                let mut random = JavaRandom::new(i64::from(xp) * 31 + i64::from(menu.container[0].item_id));
+                let mut random =
+                    JavaRandom::new(i64::from(xp) * 31 + i64::from(menu.container[0].item_id));
                 outcome
                     .events
                     .push(MenuEvent::Experience(half + random.next_int_bounded(half)));
@@ -593,8 +612,14 @@ mod tests {
             max_level,
             weight: 10,
             anvil_cost,
-            min_cost: Cost { base: 1, per_level: 11 },
-            max_cost: Cost { base: 21, per_level: 11 },
+            min_cost: Cost {
+                base: 1,
+                per_level: 11,
+            },
+            max_cost: Cost {
+                base: 21,
+                per_level: 11,
+            },
             supported: Ingredient::new(items),
             primary: None,
             exclusive: Vec::new(),
@@ -649,7 +674,10 @@ mod tests {
         menu.refresh(&env, &mut inventory);
         assert_eq!(menu.station.anvil_cost, 1);
         assert_eq!(
-            menu.container[2].custom_name().and_then(|text| text.plain_text()).as_deref(),
+            menu.container[2]
+                .custom_name()
+                .and_then(|text| text.plain_text())
+                .as_deref(),
             Some("Roca")
         );
     }
@@ -689,7 +717,10 @@ mod tests {
         assert_eq!(menu.container[2], ItemStack::one(id("diamond_sword")));
         assert_eq!(menu.station.grindstone_xp, 12);
         let outcome = menu.click(&env, &mut inventory, 2, 0, ContainerInput::Pickup);
-        assert!(outcome.events.iter().any(|event| matches!(event, MenuEvent::Experience(xp) if (6..12).contains(xp))));
+        assert!(outcome
+            .events
+            .iter()
+            .any(|event| matches!(event, MenuEvent::Experience(xp) if (6..12).contains(xp))));
     }
 
     #[test]
@@ -714,7 +745,10 @@ mod tests {
         assert!(enchant(&mut menu, &env, 2, &mut outcome));
         let sword = menu.container[0];
         assert!(sword.enchantment_level("sharpness") > 0);
-        assert_eq!(clue, crate::domain::components::enchantment_ids::enchantment_id("sharpness").unwrap());
+        assert_eq!(
+            clue,
+            crate::domain::components::enchantment_ids::enchantment_id("sharpness").unwrap()
+        );
         assert_eq!(menu.container[1].count, 2);
         assert!(outcome.events.contains(&MenuEvent::SpendLevels(3)));
     }

@@ -19,11 +19,11 @@ use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use super::atomic_file;
 use super::block_entity_nbt;
 use super::level_dat::DATA_VERSION;
-use crate::domain::containers::block_entities::BlockEntity;
-use crate::domain::BlockCoord;
 use super::nbt_file::{self, Tag};
 use crate::domain::block_state;
+use crate::domain::containers::block_entities::BlockEntity;
 use crate::domain::dimensions::Dimension;
+use crate::domain::BlockCoord;
 use crate::ports::{ChunkStore, StoredChunk, StoredTerrain};
 
 const SECTOR: usize = 4096;
@@ -65,13 +65,15 @@ fn block_states_tag(cells: &[i32]) -> io::Result<Tag> {
     }
     let mut entries = Vec::with_capacity(palette.len());
     for state in &palette {
-        let block = block_state::block(*state).ok_or_else(|| invalid(format!("estado {state} sin bloque")))?;
+        let block = block_state::block(*state)
+            .ok_or_else(|| invalid(format!("estado {state} sin bloque")))?;
         let name = format!("minecraft:{}", block.name);
         let properties: Vec<(String, Tag)> = block
             .props
             .iter()
             .filter_map(|prop| {
-                block_state::get(*state, prop.name).map(|value| (prop.name.to_owned(), Tag::String(value.into())))
+                block_state::get(*state, prop.name)
+                    .map(|value| (prop.name.to_owned(), Tag::String(value.into())))
             })
             .collect();
         // La forma que escribe Java 26.3: un bloque sin propiedades es su nombre a secas;
@@ -107,7 +109,12 @@ fn biomes_tag(column: &[String; 16]) -> Tag {
     }
     let mut out = vec![(
         "palette".into(),
-        Tag::List(palette.iter().map(|name| Tag::String((*name).into())).collect()),
+        Tag::List(
+            palette
+                .iter()
+                .map(|name| Tag::String((*name).into()))
+                .collect(),
+        ),
     )];
     if palette.len() > 1 {
         let bits = bits_for(palette.len(), 1);
@@ -194,12 +201,18 @@ fn read_entries(path: &Path) -> io::Result<Entries> {
         let sectors = (location & 0xff) as usize;
         let stamp_at = SECTOR + at;
         let stamp = u32::from_be_bytes(bytes[stamp_at..stamp_at + 4].try_into().unwrap_or([0; 4]));
-        let header = bytes
-            .get(offset..offset + 4)
-            .ok_or_else(|| invalid(format!("{}: entrada {index} fuera del archivo", path.display())))?;
+        let header = bytes.get(offset..offset + 4).ok_or_else(|| {
+            invalid(format!(
+                "{}: entrada {index} fuera del archivo",
+                path.display()
+            ))
+        })?;
         let length = u32::from_be_bytes(header.try_into().unwrap_or([0; 4])) as usize;
         if length == 0 || length > sectors * SECTOR || offset + 4 + length > bytes.len() {
-            return Err(invalid(format!("{}: entrada {index} dañada", path.display())));
+            return Err(invalid(format!(
+                "{}: entrada {index} dañada",
+                path.display()
+            )));
         }
         *entry = Some((stamp, bytes[offset + 4..offset + 4 + length].to_vec()));
     }
@@ -211,10 +224,14 @@ fn encode_region(entries: &Entries) -> io::Result<Vec<u8>> {
     let mut body: Vec<u8> = Vec::new();
     let mut next_sector = HEADER_SECTORS;
     for (index, entry) in entries.iter().enumerate() {
-        let Some((stamp, payload)) = entry else { continue };
+        let Some((stamp, payload)) = entry else {
+            continue;
+        };
         let sectors = (4 + payload.len()).div_ceil(SECTOR);
         if sectors > MAX_SECTORS {
-            return Err(invalid(format!("chunk {index} demasiado grande para Anvil")));
+            return Err(invalid(format!(
+                "chunk {index} demasiado grande para Anvil"
+            )));
         }
         let location = ((next_sector as u32) << 8) | sectors as u32;
         header[index * 4..index * 4 + 4].copy_from_slice(&location.to_be_bytes());
@@ -277,7 +294,10 @@ pub fn export_changed_chunks(
 pub fn missing_exports(dir: &Path) -> io::Result<BTreeSet<(i32, i32)>> {
     let mut missing = BTreeSet::new();
     for region in super::region_file::RegionStore::region_files(dir)? {
-        if !dir.join(format!("r.{}.{}.mca", region.0, region.1)).try_exists()? {
+        if !dir
+            .join(format!("r.{}.{}.mca", region.0, region.1))
+            .try_exists()?
+        {
             missing.insert(region);
         }
     }
@@ -303,10 +323,18 @@ fn export_region_entries(
             if changed.is_some_and(|chunks| !chunks.contains(&chunk)) {
                 continue;
             }
-            let Some(StoredChunk { terrain: Some(terrain), edits }) = store.load(chunk)? else {
+            let Some(StoredChunk {
+                terrain: Some(terrain),
+                edits,
+            }) = store.load(chunk)?
+            else {
                 continue;
             };
-            let mut cells: Vec<i32> = terrain.block_states.iter().map(|state| i32::from(*state)).collect();
+            let mut cells: Vec<i32> = terrain
+                .block_states
+                .iter()
+                .map(|state| i32::from(*state))
+                .collect();
             for (index, state) in edits {
                 let slot = cells
                     .get_mut(index)
@@ -366,7 +394,12 @@ pub fn read_region_chunks(path: &Path) -> io::Result<Vec<((i32, i32), Tag)>> {
 }
 
 /// Índices de un array empaquetado como lo escribe Java (sin cruzar entre `i64`).
-fn unpack(data: Option<&[i64]>, palette_len: usize, min_bits: u32, count: usize) -> io::Result<Vec<usize>> {
+fn unpack(
+    data: Option<&[i64]>,
+    palette_len: usize,
+    min_bits: u32,
+    count: usize,
+) -> io::Result<Vec<usize>> {
     let Some(longs) = data else {
         return Ok(vec![0; count]);
     };
@@ -415,11 +448,16 @@ fn state_of(entry: &Tag) -> io::Result<i32> {
             .ok_or_else(|| invalid("entrada de paleta sin nombre de bloque"))?,
     };
     let short = name.strip_prefix("minecraft:").unwrap_or(name);
-    let block = block_state::by_name(short).ok_or_else(|| invalid(format!("bloque desconocido {name}")))?;
+    let block =
+        block_state::by_name(short).ok_or_else(|| invalid(format!("bloque desconocido {name}")))?;
     let mut state = block.default;
-    if let Some(Tag::Compound(properties)) = entry.get("Properties").or_else(|| entry.get("properties")) {
+    if let Some(Tag::Compound(properties)) =
+        entry.get("Properties").or_else(|| entry.get("properties"))
+    {
         for (prop, value) in properties {
-            let value = value.as_str().ok_or_else(|| invalid(format!("propiedad {prop} no textual")))?;
+            let value = value
+                .as_str()
+                .ok_or_else(|| invalid(format!("propiedad {prop} no textual")))?;
             state = block
                 .with(state, prop, value)
                 .ok_or_else(|| invalid(format!("{name}: {prop}={value} no existe")))?;
@@ -437,27 +475,46 @@ pub fn terrain_from_nbt(tag: &Tag, dimension: Dimension) -> io::Result<StoredTer
         .and_then(Tag::as_list)
         .ok_or_else(|| invalid("chunk sin sections"))?;
     if sections.len() != expected {
-        return Err(invalid(format!("{} secciones; la dimensión tiene {expected}", sections.len())));
+        return Err(invalid(format!(
+            "{} secciones; la dimensión tiene {expected}",
+            sections.len()
+        )));
     }
     let mut block_states = Vec::with_capacity(expected * SECTION_CELLS);
     let mut biomes: Option<[String; 16]> = None;
     for section in sections {
-        let states = section.get("block_states").ok_or_else(|| invalid("sección sin block_states"))?;
+        let states = section
+            .get("block_states")
+            .ok_or_else(|| invalid("sección sin block_states"))?;
         let palette = states
             .get("palette")
             .and_then(Tag::as_list)
             .ok_or_else(|| invalid("paleta de bloques ausente"))?;
-        let converted = palette.iter().map(state_of).collect::<io::Result<Vec<i32>>>()?;
-        let indices = unpack(long_array(states.get("data"))?, converted.len(), 4, SECTION_CELLS)?;
+        let converted = palette
+            .iter()
+            .map(state_of)
+            .collect::<io::Result<Vec<i32>>>()?;
+        let indices = unpack(
+            long_array(states.get("data"))?,
+            converted.len(),
+            4,
+            SECTION_CELLS,
+        )?;
         block_states.extend(indices.into_iter().map(|index| converted[index] as u16));
         if biomes.is_none() {
-            let biome = section.get("biomes").ok_or_else(|| invalid("sección sin biomes"))?;
+            let biome = section
+                .get("biomes")
+                .ok_or_else(|| invalid("sección sin biomes"))?;
             let names = biome
                 .get("palette")
                 .and_then(Tag::as_list)
                 .ok_or_else(|| invalid("paleta de biomas ausente"))?
                 .iter()
-                .map(|name| name.as_str().map(str::to_owned).ok_or_else(|| invalid("bioma no textual")))
+                .map(|name| {
+                    name.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| invalid("bioma no textual"))
+                })
                 .collect::<io::Result<Vec<String>>>()?;
             // Las celdas de la primera capa de cuartos (qy = 0): índice qz·4 + qx.
             let cells = unpack(long_array(biome.get("data"))?, names.len(), 1, 64)?;
@@ -480,7 +537,11 @@ fn region_of_file(name: &str) -> Option<(i32, i32)> {
 /// Importa a Crate los chunks completos (`minecraft:full`) de los `.mca` de `dir` que su
 /// almacén aún no tiene. Lo que Crate ya guardó no se reemplaza, y un chunk a medio
 /// generar se deja para que Crate lo genere. Devuelve cuántos chunks se importaron.
-pub fn import_missing(store: &dyn ChunkStore, dimension: Dimension, dir: &Path) -> io::Result<usize> {
+pub fn import_missing(
+    store: &dyn ChunkStore,
+    dimension: Dimension,
+    dir: &Path,
+) -> io::Result<usize> {
     let names = match std::fs::read_dir(dir) {
         Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
@@ -494,7 +555,10 @@ pub fn import_missing(store: &dyn ChunkStore, dimension: Dimension, dir: &Path) 
         };
         for (position, tag) in read_region_chunks(&path)? {
             if position.0.div_euclid(32) != region.0 || position.1.div_euclid(32) != region.1 {
-                return Err(invalid(format!("{}: el chunk {position:?} no pertenece a la región", path.display())));
+                return Err(invalid(format!(
+                    "{}: el chunk {position:?} no pertenece a la región",
+                    path.display()
+                )));
             }
             if store.load(position)?.is_some() {
                 continue;
@@ -502,9 +566,16 @@ pub fn import_missing(store: &dyn ChunkStore, dimension: Dimension, dir: &Path) 
             if tag.get("Status").and_then(Tag::as_str) != Some("minecraft:full") {
                 continue;
             }
-            let terrain = terrain_from_nbt(&tag, dimension)
-                .map_err(|error| invalid(format!("{} chunk {position:?}: {error}", path.display())))?;
-            store.save(position, &StoredChunk { terrain: Some(terrain), edits: Vec::new() })?;
+            let terrain = terrain_from_nbt(&tag, dimension).map_err(|error| {
+                invalid(format!("{} chunk {position:?}: {error}", path.display()))
+            })?;
+            store.save(
+                position,
+                &StoredChunk {
+                    terrain: Some(terrain),
+                    edits: Vec::new(),
+                },
+            )?;
             imported += 1;
         }
     }
@@ -521,7 +592,12 @@ pub fn import_block_entities(dir: &Path) -> io::Result<Vec<(BlockCoord, BlockEnt
     let mut out = Vec::new();
     for entry in names {
         let path = entry.path();
-        if entry.file_name().to_str().and_then(region_of_file).is_none() {
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(region_of_file)
+            .is_none()
+        {
             continue;
         }
         for (_, tag) in read_region_chunks(&path)? {
@@ -565,13 +641,20 @@ mod tests {
         let terrain = imported.terrain.expect("terreno importado");
         assert_eq!(terrain.block_states, expected);
         assert_eq!(terrain.biomes[0], "minecraft:plains");
-        assert_eq!(import_missing(&target, Dimension::Overworld, &mca)?, 0, "no reimporta");
+        assert_eq!(
+            import_missing(&target, Dimension::Overworld, &mca)?,
+            0,
+            "no reimporta"
+        );
         std::fs::remove_dir_all(dir)
     }
 
     #[test]
     fn a_plain_name_in_the_palette_is_a_block_without_properties() -> io::Result<()> {
-        assert_eq!(state_of(&Tag::String("minecraft:air".into()))?, block_state::default_state("air"));
+        assert_eq!(
+            state_of(&Tag::String("minecraft:air".into()))?,
+            block_state::default_state("air")
+        );
         let wrapped = Tag::Compound(vec![(String::new(), Tag::String("minecraft:air".into()))]);
         assert_eq!(state_of(&wrapped)?, block_state::default_state("air"));
         let by_id = Tag::Compound(vec![
@@ -582,16 +665,18 @@ mod tests {
             ),
         ]);
         let leaves = block_state::by_name("oak_leaves").expect("hojas de roble");
-        assert_eq!(state_of(&by_id)?, leaves.with(leaves.default, "distance", "2").expect("distancia"));
+        assert_eq!(
+            state_of(&by_id)?,
+            leaves
+                .with(leaves.default, "distance", "2")
+                .expect("distancia")
+        );
         Ok(())
     }
 
     #[test]
     fn an_unknown_block_stops_the_import_instead_of_corrupting_the_world() -> io::Result<()> {
-        let tag = Tag::Compound(vec![(
-            "sections".into(),
-            Tag::List(vec![]),
-        )]);
+        let tag = Tag::Compound(vec![("sections".into(), Tag::List(vec![]))]);
         assert!(terrain_from_nbt(&tag, Dimension::Overworld).is_err());
         Ok(())
     }
@@ -607,7 +692,10 @@ mod tests {
                 biomes: std::array::from_fn(|_| "minecraft:plains".to_owned()),
                 decorated: true,
             }),
-            edits: vec![(1, stone as i32), (2, block_state::default_state("oak_leaves"))],
+            edits: vec![
+                (1, stone as i32),
+                (2, block_state::default_state("oak_leaves")),
+            ],
         }
     }
 
@@ -618,12 +706,18 @@ mod tests {
         let out_dir = dir.join("mca");
         let store = RegionStore::open(&store_dir)?;
         store.save((0, 0), &stone_column_chunk())?;
-        assert_eq!(export_region(&store, Dimension::Overworld, (0, 0), &out_dir)?, 1);
+        assert_eq!(
+            export_region(&store, Dimension::Overworld, (0, 0), &out_dir)?,
+            1
+        );
         let chunks = read_region_chunks(&out_dir.join("r.0.0.mca"))?;
         assert_eq!(chunks.len(), 1);
         let (position, tag) = &chunks[0];
         assert_eq!(*position, (0, 0));
-        let sections = tag.get("sections").and_then(Tag::as_list).expect("secciones");
+        let sections = tag
+            .get("sections")
+            .and_then(Tag::as_list)
+            .expect("secciones");
         assert_eq!(sections.len(), SECTION_BLOCKS);
         let first = sections[0].get("block_states").expect("estados");
         let palette = first.get("palette").and_then(Tag::as_list).expect("paleta");
@@ -656,27 +750,37 @@ mod tests {
             .into_iter()
             .map(|(position, _)| position)
             .collect();
-        assert!(positions.contains(&(0, 0)) && positions.contains(&(3, 4)), "{positions:?}");
+        assert!(
+            positions.contains(&(0, 0)) && positions.contains(&(3, 4)),
+            "{positions:?}"
+        );
         std::fs::remove_dir_all(dir)
     }
 
     #[test]
     fn changed_chunks_backfill_a_missing_region_then_update_it_incrementally() -> io::Result<()> {
-        let dir = std::env::temp_dir().join(format!("crate-anvil-incremental-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("crate-anvil-incremental-{}", std::process::id()));
         let store = RegionStore::open(&dir)?;
         let region = (-1, -1);
         let changed = BTreeSet::from([(-2, -2)]);
         store.save((-2, -2), &stone_column_chunk())?;
         store.save((-3, -3), &stone_column_chunk())?;
         assert_eq!(missing_exports(&dir)?, BTreeSet::from([region]));
-        assert_eq!(export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?, 2);
+        assert_eq!(
+            export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?,
+            2
+        );
         assert!(missing_exports(&dir)?.is_empty());
         let path = dir.join("r.-1.-1.mca");
         let original = read_entries(&path)?;
         let mut chunk = stone_column_chunk();
         chunk.edits.push((3, block_state::default_state("glass")));
         store.save((-2, -2), &chunk)?;
-        assert_eq!(export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?, 1);
+        assert_eq!(
+            export_changed_chunks(&store, Dimension::Overworld, region, &dir, &[], &changed)?,
+            1
+        );
         let updated = read_entries(&path)?;
         assert_eq!(original[29 * 32 + 29], updated[29 * 32 + 29]);
         assert_ne!(original[30 * 32 + 30], updated[30 * 32 + 30]);
@@ -692,7 +796,8 @@ mod tests {
             return Ok(());
         };
         let world = std::path::PathBuf::from(world);
-        let region_dir = crate::adapters::dimension_worlds::region_dir(&world, Dimension::Overworld);
+        let region_dir =
+            crate::adapters::dimension_worlds::region_dir(&world, Dimension::Overworld);
         let store = RegionStore::open(&region_dir)?;
         store.save((0, 0), &stone_column_chunk())?;
         export_region(&store, Dimension::Overworld, (0, 0), &region_dir)?;

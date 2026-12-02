@@ -82,7 +82,11 @@ pub fn use_bed(dimension: Dimension, state: i32, position: BlockCoord) -> BlockU
         return BlockUse::Explode(vec![position, other]);
     }
     // Como vanilla, la reaparición queda en la cabecera.
-    let head = if (state - BED_FIRST) % 2 == 0 { position } else { other };
+    let head = if (state - BED_FIRST) % 2 == 0 {
+        position
+    } else {
+        other
+    };
     BlockUse::SetSpawn(RespawnPoint {
         dimension,
         position: head,
@@ -91,7 +95,12 @@ pub fn use_bed(dimension: Dimension, state: i32, position: BlockCoord) -> BlockU
 
 /// `RespawnAnchorBlock`: con piedra luminosa se carga (si no está llena); sin ella, en el
 /// Nether fija la reaparición si tiene carga, y en otra dimensión explota.
-pub fn use_anchor(dimension: Dimension, state: i32, position: BlockCoord, holding_glowstone: bool) -> BlockUse {
+pub fn use_anchor(
+    dimension: Dimension,
+    state: i32,
+    position: BlockCoord,
+    holding_glowstone: bool,
+) -> BlockUse {
     let Some(charges) = anchor_charges(state) else {
         return BlockUse::Pass;
     };
@@ -104,32 +113,52 @@ pub fn use_anchor(dimension: Dimension, state: i32, position: BlockCoord, holdin
     if !dimension.respawn_anchor_works() {
         return BlockUse::Explode(vec![position]);
     }
-    BlockUse::SetSpawn(RespawnPoint { dimension, position })
+    BlockUse::SetSpawn(RespawnPoint {
+        dimension,
+        position,
+    })
 }
 
 /// ¿Puede estar de pie un jugador con los pies en `feet`? Suelo sólido, y dos casillas
 /// libres sin fluido.
 fn can_stand(get: &impl Fn(BlockCoord) -> i32, feet: BlockCoord) -> bool {
     let free = |state: i32| !heightmap::blocks_motion(state) && !fluid::is_fluid(state);
-    heightmap::blocks_motion(get(feet.offset((0, -1, 0)))) && free(get(feet)) && free(get(feet.offset((0, 1, 0))))
+    heightmap::blocks_motion(get(feet.offset((0, -1, 0))))
+        && free(get(feet))
+        && free(get(feet.offset((0, 1, 0))))
 }
 
 /// Dónde se reaparece junto a una cama o un ancla, o `None` si el bloque ya no está o
 /// está tapado. Busca, como `BedBlock.findStandUpPosition` y
 /// `RespawnAnchorBlock.findStandUpPosition`, en las casillas de alrededor a la misma
 /// altura, una por debajo y una por encima.
-pub fn stand_up_position(get: &impl Fn(BlockCoord) -> i32, point: RespawnPoint) -> Option<(f64, f64, f64)> {
+pub fn stand_up_position(
+    get: &impl Fn(BlockCoord) -> i32,
+    point: RespawnPoint,
+) -> Option<(f64, f64, f64)> {
     let state = get(point.position);
     let valid = match point.dimension {
         dimension if is_bed(state) => dimension.bed_works(),
-        dimension => anchor_charges(state).is_some_and(|charges| charges > 0) && dimension.respawn_anchor_works(),
+        dimension => {
+            anchor_charges(state).is_some_and(|charges| charges > 0)
+                && dimension.respawn_anchor_works()
+        }
     };
     if !valid {
         return None;
     }
     let mut cells = Vec::new();
     for dy in [0, 1, -1] {
-        for (dx, dz) in [(0, -1), (-1, 0), (0, 1), (1, 0), (-1, -1), (1, -1), (-1, 1), (1, 1)] {
+        for (dx, dz) in [
+            (0, -1),
+            (-1, 0),
+            (0, 1),
+            (1, 0),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+            (1, 1),
+        ] {
             cells.push(point.position.offset((dx, dy, dz)));
         }
     }
@@ -144,7 +173,13 @@ pub fn stand_up_position(get: &impl Fn(BlockCoord) -> i32, point: RespawnPoint) 
     cells
         .into_iter()
         .find(|&feet| get(feet) == BLOCK_STATE_AIR && can_stand(get, feet))
-        .map(|feet| (f64::from(feet.x) + 0.5, f64::from(feet.y), f64::from(feet.z) + 0.5))
+        .map(|feet| {
+            (
+                f64::from(feet.x) + 0.5,
+                f64::from(feet.y),
+                f64::from(feet.z) + 0.5,
+            )
+        })
 }
 
 #[cfg(test)]
@@ -158,8 +193,14 @@ mod tests {
     #[test]
     fn las_dos_mitades_de_la_cama() {
         let head = BlockCoord::new(0, 64, 0);
-        assert_eq!(bed_other_half(RED_HEAD_NORTH, head), Some(BlockCoord::new(0, 64, 1)));
-        assert_eq!(bed_other_half(RED_FOOT_NORTH, BlockCoord::new(0, 64, 1)), Some(head));
+        assert_eq!(
+            bed_other_half(RED_HEAD_NORTH, head),
+            Some(BlockCoord::new(0, 64, 1))
+        );
+        assert_eq!(
+            bed_other_half(RED_FOOT_NORTH, BlockCoord::new(0, 64, 1)),
+            Some(head)
+        );
         assert_eq!(bed_other_half(1, head), None);
     }
 
@@ -173,15 +214,26 @@ mod tests {
                 position: BlockCoord::new(0, 64, 0),
             })
         );
-        assert!(matches!(use_bed(Dimension::Nether, RED_FOOT_NORTH, foot), BlockUse::Explode(cells) if cells.len() == 2));
-        assert!(matches!(use_bed(Dimension::End, RED_HEAD_NORTH, foot), BlockUse::Explode(_)));
+        assert!(
+            matches!(use_bed(Dimension::Nether, RED_FOOT_NORTH, foot), BlockUse::Explode(cells) if cells.len() == 2)
+        );
+        assert!(matches!(
+            use_bed(Dimension::End, RED_HEAD_NORTH, foot),
+            BlockUse::Explode(_)
+        ));
     }
 
     #[test]
     fn el_ancla_se_carga_y_solo_vale_en_el_nether() {
         let at = BlockCoord::new(0, 40, 0);
-        assert_eq!(use_anchor(Dimension::Nether, ANCHOR_EMPTY, at, true), BlockUse::Charge(ANCHOR_EMPTY + 1));
-        assert_eq!(use_anchor(Dimension::Nether, ANCHOR_EMPTY, at, false), BlockUse::Pass);
+        assert_eq!(
+            use_anchor(Dimension::Nether, ANCHOR_EMPTY, at, true),
+            BlockUse::Charge(ANCHOR_EMPTY + 1)
+        );
+        assert_eq!(
+            use_anchor(Dimension::Nether, ANCHOR_EMPTY, at, false),
+            BlockUse::Pass
+        );
         assert_eq!(
             use_anchor(Dimension::Nether, anchor_with(4), at, true),
             BlockUse::SetSpawn(RespawnPoint {
@@ -189,7 +241,10 @@ mod tests {
                 position: at
             })
         );
-        assert_eq!(use_anchor(Dimension::Overworld, anchor_with(2), at, false), BlockUse::Explode(vec![at]));
+        assert_eq!(
+            use_anchor(Dimension::Overworld, anchor_with(2), at, false),
+            BlockUse::Explode(vec![at])
+        );
     }
 
     #[test]

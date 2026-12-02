@@ -323,14 +323,23 @@ impl Biome {
     /// Bloque de la superficie. La nieve, los árboles y las flores van encima.
     fn surface(self) -> i32 {
         match self {
-            Biome::SnowyPlains | Biome::IceSpikes | Biome::Grove | Biome::SnowySlopes => GRASS_SNOWY,
+            Biome::SnowyPlains | Biome::IceSpikes | Biome::Grove | Biome::SnowySlopes => {
+                GRASS_SNOWY
+            }
             Biome::SnowyTaiga => PODZOL_SNOWY,
             Biome::Taiga | Biome::OldGrowthSpruceTaiga | Biome::OldGrowthPineTaiga => PODZOL,
-            Biome::Desert | Biome::Beach | Biome::SnowyBeach | Biome::WarmOcean | Biome::LukewarmOcean => {
-                SAND
-            }
-            Biome::Ocean | Biome::ColdOcean | Biome::FrozenOcean | Biome::River | Biome::DeepOcean
-            | Biome::DeepColdOcean | Biome::DeepFrozenOcean => GRAVEL,
+            Biome::Desert
+            | Biome::Beach
+            | Biome::SnowyBeach
+            | Biome::WarmOcean
+            | Biome::LukewarmOcean => SAND,
+            Biome::Ocean
+            | Biome::ColdOcean
+            | Biome::FrozenOcean
+            | Biome::River
+            | Biome::DeepOcean
+            | Biome::DeepColdOcean
+            | Biome::DeepFrozenOcean => GRAVEL,
             Biome::DeepLukewarmOcean => SAND,
             Biome::FrozenRiver => DIRT,
             Biome::MangroveSwamp => MUD,
@@ -348,7 +357,11 @@ impl Biome {
     /// Relleno bajo la superficie, antes de la piedra.
     fn soil(self) -> i32 {
         match self {
-            Biome::Desert | Biome::Beach | Biome::SnowyBeach | Biome::WarmOcean | Biome::LukewarmOcean
+            Biome::Desert
+            | Biome::Beach
+            | Biome::SnowyBeach
+            | Biome::WarmOcean
+            | Biome::LukewarmOcean
             | Biome::DeepLukewarmOcean => SAND,
             Biome::Ocean
             | Biome::ColdOcean
@@ -631,11 +644,16 @@ const MOUNTAIN_HEIGHT: f64 = 30.0;
 
 fn raw_height(biome: Biome, x: i32, z: i32) -> i32 {
     let relief = (sample(x, z, RELIEF_SCALE, 2) + 1.0) * 0.5;
-    let uplift = smoothstep(MOUNTAIN_FROM, MOUNTAIN_FULL, sample(x, z, MOUNTAIN_SCALE, 8));
+    let uplift = smoothstep(
+        MOUNTAIN_FROM,
+        MOUNTAIN_FULL,
+        sample(x, z, MOUNTAIN_SCALE, 8),
+    );
     let mut height = match biome {
-        Biome::DeepOcean | Biome::DeepColdOcean | Biome::DeepLukewarmOcean | Biome::DeepFrozenOcean => {
-            51 + (relief * 3.0) as i32
-        }
+        Biome::DeepOcean
+        | Biome::DeepColdOcean
+        | Biome::DeepLukewarmOcean
+        | Biome::DeepFrozenOcean => 51 + (relief * 3.0) as i32,
         Biome::Ocean
         | Biome::ColdOcean
         | Biome::LukewarmOcean
@@ -798,7 +816,10 @@ mod tests {
                 other => panic!("capa de bedrock inesperada {other}"),
             }
         }
-        assert!(bedrock > 0 && deepslate > 0, "bedrock {bedrock}, pizarra {deepslate}");
+        assert!(
+            bedrock > 0 && deepslate > 0,
+            "bedrock {bedrock}, pizarra {deepslate}"
+        );
     }
 
     #[test]

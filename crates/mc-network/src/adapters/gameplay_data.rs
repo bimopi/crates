@@ -12,19 +12,54 @@ use mc_registry::domain::item_registry::item_id;
 use serde_json::Value;
 
 use crate::domain::block_states::{BlockStateRegistry, StateInfo};
-use crate::domain::components::{full_name, Component, ComponentsRef, DataComponentPatch, PotionContents};
+use crate::domain::components::{
+    full_name, Component, ComponentsRef, DataComponentPatch, PotionContents,
+};
 use crate::domain::crafting::{CookingKind, Ingredient, Recipe, RecipeEntry, Recipes, Template};
 use crate::domain::enchanting::{Cost, EnchantmentDef, EnchantmentRegistry};
 
 /// Efectos de estado de 26.3 en orden de registro (`MobEffects.java`).
 const MOB_EFFECTS: &[&str] = &[
-    "speed", "slowness", "haste", "mining_fatigue", "strength", "instant_health",
-    "instant_damage", "jump_boost", "nausea", "regeneration", "resistance", "fire_resistance",
-    "water_breathing", "invisibility", "blindness", "night_vision", "hunger", "weakness",
-    "poison", "wither", "health_boost", "absorption", "saturation", "glowing", "levitation",
-    "luck", "unluck", "slow_falling", "conduit_power", "dolphins_grace", "bad_omen",
-    "hero_of_the_village", "darkness", "trial_omen", "raid_omen", "wind_charged", "weaving",
-    "oozing", "infested", "breath_of_the_nautilus",
+    "speed",
+    "slowness",
+    "haste",
+    "mining_fatigue",
+    "strength",
+    "instant_health",
+    "instant_damage",
+    "jump_boost",
+    "nausea",
+    "regeneration",
+    "resistance",
+    "fire_resistance",
+    "water_breathing",
+    "invisibility",
+    "blindness",
+    "night_vision",
+    "hunger",
+    "weakness",
+    "poison",
+    "wither",
+    "health_boost",
+    "absorption",
+    "saturation",
+    "glowing",
+    "levitation",
+    "luck",
+    "unluck",
+    "slow_falling",
+    "conduit_power",
+    "dolphins_grace",
+    "bad_omen",
+    "hero_of_the_village",
+    "darkness",
+    "trial_omen",
+    "raid_omen",
+    "wind_charged",
+    "weaving",
+    "oozing",
+    "infested",
+    "breath_of_the_nautilus",
 ];
 
 /// Lo que se carga, junto con lo que no se pudo leer.
@@ -41,9 +76,16 @@ pub fn load(data_root: &Path) -> LoadedGameplay {
     let mut loaded = LoadedGameplay::default();
     let raw_item_tags = read_tags(&data_root.join("tags").join("item"), &mut loaded.errors);
     loaded.item_tags = resolve_tags(&raw_item_tags, item_id);
-    let raw_enchantment_tags = read_tags(&data_root.join("tags").join("enchantment"), &mut loaded.errors);
+    let raw_enchantment_tags = read_tags(
+        &data_root.join("tags").join("enchantment"),
+        &mut loaded.errors,
+    );
     let enchantment_tags = resolve_names(&raw_enchantment_tags);
-    loaded.recipes = load_recipes(&data_root.join("recipe"), &loaded.item_tags, &mut loaded.errors);
+    loaded.recipes = load_recipes(
+        &data_root.join("recipe"),
+        &loaded.item_tags,
+        &mut loaded.errors,
+    );
     loaded.recipes.item_tags = loaded.item_tags.clone();
     loaded.enchantments = load_enchantments(
         &data_root.join("enchantment"),
@@ -68,16 +110,29 @@ fn json_files(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut entries: Vec<PathBuf> = entries.filter_map(|entry| entry.ok().map(|entry| entry.path())).collect();
+    let mut entries: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .collect();
     entries.sort();
     for path in entries {
-        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()).map(str::to_owned) else {
+        let Some(stem) = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .map(str::to_owned)
+        else {
             continue;
         };
         if path.is_dir() {
-            let name = path.file_name().and_then(|name| name.to_str()).unwrap_or("").to_owned();
+            let name = path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("")
+                .to_owned();
             json_files(&path, &format!("{prefix}{name}/"), out);
-        } else if path.extension().is_some_and(|extension| extension == "json") {
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             out.push((format!("{prefix}{stem}"), path));
         }
     }
@@ -89,7 +144,8 @@ fn read_tags(dir: &Path, errors: &mut Vec<String>) -> HashMap<String, Vec<String
     json_files(dir, "", &mut files);
     let mut tags = HashMap::new();
     for (name, path) in files {
-        let value = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text)) {
+        let value = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text))
+        {
             Ok(Ok(value)) => value,
             Ok(Err(error)) => {
                 errors.push(format!("{}: {error}", path.display()));
@@ -115,7 +171,10 @@ fn read_tags(dir: &Path, errors: &mut Vec<String>) -> HashMap<String, Vec<String
     tags
 }
 
-fn resolve_tags(raw: &HashMap<String, Vec<String>>, id: impl Fn(&str) -> Option<i32>) -> HashMap<String, Vec<i32>> {
+fn resolve_tags(
+    raw: &HashMap<String, Vec<String>>,
+    id: impl Fn(&str) -> Option<i32>,
+) -> HashMap<String, Vec<i32>> {
     fn walk(
         raw: &HashMap<String, Vec<String>>,
         name: &str,
@@ -186,7 +245,9 @@ fn ingredient(value: &Value, tags: &HashMap<String, Vec<i32>>) -> Option<Ingredi
                 add(entry.as_str()?)?;
             }
         }
-        Value::Object(object) => add(object.get("item").or_else(|| object.get("tag"))?.as_str()?)?,
+        Value::Object(object) => {
+            add(object.get("item").or_else(|| object.get("tag"))?.as_str()?)?
+        }
         _ => return None,
     }
     let ingredient = Ingredient::new(items);
@@ -209,7 +270,8 @@ fn template(value: &Value, errors: &mut Vec<String>, recipe: &str) -> Option<Tem
                     for entry in entries {
                         let effect = entry["id"].as_str().unwrap_or("");
                         let effect = effect.strip_prefix("minecraft:").unwrap_or(effect);
-                        let Some(index) = MOB_EFFECTS.iter().position(|name| *name == effect) else {
+                        let Some(index) = MOB_EFFECTS.iter().position(|name| *name == effect)
+                        else {
                             errors.push(format!("{recipe}: efecto desconocido {effect}"));
                             return None;
                         };
@@ -228,7 +290,9 @@ fn template(value: &Value, errors: &mut Vec<String>, recipe: &str) -> Option<Tem
                         custom_color: component["custom_color"].as_i64().map(|color| color as i32),
                     }));
                 }
-                other => errors.push(format!("{recipe}: componente de resultado sin portar {other}")),
+                other => errors.push(format!(
+                    "{recipe}: componente de resultado sin portar {other}"
+                )),
             }
         }
     }
@@ -251,8 +315,16 @@ fn write_varint(out: &mut Vec<u8>, value: i32) {
     }
 }
 
-fn recipe(json: &Value, tags: &HashMap<String, Vec<i32>>, errors: &mut Vec<String>, id: &str) -> Option<Recipe> {
-    let kind = json["type"].as_str()?.strip_prefix("minecraft:").unwrap_or("");
+fn recipe(
+    json: &Value,
+    tags: &HashMap<String, Vec<i32>>,
+    errors: &mut Vec<String>,
+    id: &str,
+) -> Option<Recipe> {
+    let kind = json["type"]
+        .as_str()?
+        .strip_prefix("minecraft:")
+        .unwrap_or("");
     let ing = |key: &str| ingredient(&json[key], tags);
     let cooking = |kind: CookingKind, errors: &mut Vec<String>| -> Option<Recipe> {
         Some(Recipe::Cooking {
@@ -267,7 +339,11 @@ fn recipe(json: &Value, tags: &HashMap<String, Vec<i32>>, errors: &mut Vec<Strin
     };
     Some(match kind {
         "crafting_shaped" => {
-            let pattern: Vec<&str> = json["pattern"].as_array()?.iter().filter_map(Value::as_str).collect();
+            let pattern: Vec<&str> = json["pattern"]
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .collect();
             let height = pattern.len();
             let width = pattern.iter().map(|row| row.chars().count()).max()?;
             let mut keys = HashMap::new();
@@ -328,7 +404,9 @@ fn recipe(json: &Value, tags: &HashMap<String, Vec<i32>>, errors: &mut Vec<Strin
                 material: ing("material")?,
                 min_materials: min,
                 max_materials: max,
-                add_material_count: json["add_material_count_to_result"].as_bool().unwrap_or(false),
+                add_material_count: json["add_material_count_to_result"]
+                    .as_bool()
+                    .unwrap_or(false),
                 result,
             }
         }
@@ -377,7 +455,13 @@ fn recipe(json: &Value, tags: &HashMap<String, Vec<i32>>, errors: &mut Vec<Strin
         "brewing" => {
             let potions = match &json["input"]["potion_contents"]["potions"] {
                 Value::String(potion) => Some(vec![full_name(potion)]),
-                Value::Array(potions) => Some(potions.iter().filter_map(Value::as_str).map(full_name).collect()),
+                Value::Array(potions) => Some(
+                    potions
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(full_name)
+                        .collect(),
+                ),
                 _ => None,
             };
             Recipe::Brewing {
@@ -397,7 +481,8 @@ fn load_recipes(dir: &Path, tags: &HashMap<String, Vec<i32>>, errors: &mut Vec<S
     let mut entries = Vec::with_capacity(files.len());
     for (name, path) in files {
         let id = format!("minecraft:{name}");
-        let json = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text)) {
+        let json = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text))
+        {
             Ok(Ok(json)) => json,
             _ => {
                 errors.push(format!("{id}: no se pudo leer"));
@@ -435,7 +520,8 @@ fn load_enchantments(
     json_files(dir, "", &mut files);
     let mut registry = EnchantmentRegistry::default();
     for (name, path) in files {
-        let json = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text)) {
+        let json = match fs::read_to_string(&path).map(|text| serde_json::from_str::<Value>(&text))
+        {
             Ok(Ok(json)) => json,
             _ => {
                 errors.push(format!("encantamiento {name}: no se pudo leer"));
@@ -445,15 +531,24 @@ fn load_enchantments(
         let names = |value: &Value| -> Vec<String> {
             match value {
                 Value::String(entry) => match entry.strip_prefix('#') {
-                    Some(tag) => enchantment_tags.get(&full_name(tag)).cloned().unwrap_or_default(),
+                    Some(tag) => enchantment_tags
+                        .get(&full_name(tag))
+                        .cloned()
+                        .unwrap_or_default(),
                     None => vec![full_name(entry)],
                 },
-                Value::Array(entries) => entries.iter().filter_map(Value::as_str).map(full_name).collect(),
+                Value::Array(entries) => entries
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(full_name)
+                    .collect(),
                 _ => Vec::new(),
             }
         };
         let Some(supported) = ingredient(&json["supported_items"], item_tags) else {
-            errors.push(format!("encantamiento {name}: objetos admitidos desconocidos"));
+            errors.push(format!(
+                "encantamiento {name}: objetos admitidos desconocidos"
+            ));
             continue;
         };
         registry.defs.push(EnchantmentDef {
@@ -473,7 +568,10 @@ fn load_enchantments(
         .get("minecraft:in_enchanting_table")
         .cloned()
         .unwrap_or_default();
-    registry.curses = enchantment_tags.get("minecraft:curse").cloned().unwrap_or_default();
+    registry.curses = enchantment_tags
+        .get("minecraft:curse")
+        .cloned()
+        .unwrap_or_default();
     registry
 }
 
@@ -518,8 +616,7 @@ mod tests {
     use crate::domain::item_stack::ItemStack;
 
     fn data_root() -> Option<PathBuf> {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-        root.is_dir().then_some(root)
+        crate::adapters::data_pack::game_data_dir()
     }
 
     #[test]
@@ -557,22 +654,37 @@ mod tests {
         let e = ItemStack::empty();
         // Tablones de cualquier tronco de roble.
         let grid = [ItemStack::one(id("oak_log")), e, e, e];
-        assert_eq!(recipes.find_crafting(2, &grid).unwrap().result, ItemStack::new(id("oak_planks"), 4));
+        assert_eq!(
+            recipes.find_crafting(2, &grid).unwrap().result,
+            ItemStack::new(id("oak_planks"), 4)
+        );
         // Mesa de crafteo 2×2.
         let planks = ItemStack::one(id("birch_planks"));
         let grid = [planks, planks, planks, planks];
-        assert_eq!(recipes.find_crafting(2, &grid).unwrap().result, ItemStack::one(id("crafting_table")));
+        assert_eq!(
+            recipes.find_crafting(2, &grid).unwrap().result,
+            ItemStack::one(id("crafting_table"))
+        );
         // Pico de diamante en la mesa 3×3.
         let diamond = ItemStack::one(id("diamond"));
         let stick = ItemStack::one(id("stick"));
         let grid = [diamond, diamond, diamond, e, stick, e, e, stick, e];
-        assert_eq!(recipes.find_crafting(3, &grid).unwrap().result, ItemStack::one(id("diamond_pickaxe")));
+        assert_eq!(
+            recipes.find_crafting(3, &grid).unwrap().result,
+            ItemStack::one(id("diamond_pickaxe"))
+        );
         // Un arco espejado también vale.
         let string = ItemStack::one(id("string"));
         let left = [e, stick, string, stick, e, string, e, stick, string];
         let right = [string, stick, e, string, e, stick, string, stick, e];
-        assert_eq!(recipes.find_crafting(3, &left).unwrap().result, ItemStack::one(id("bow")));
-        assert_eq!(recipes.find_crafting(3, &right).unwrap().result, ItemStack::one(id("bow")));
+        assert_eq!(
+            recipes.find_crafting(3, &left).unwrap().result,
+            ItemStack::one(id("bow"))
+        );
+        assert_eq!(
+            recipes.find_crafting(3, &right).unwrap().result,
+            ItemStack::one(id("bow"))
+        );
         // Cocinar: hierro en bruto a lingote con 0,7 de experiencia.
         let (_, result, xp, time) = recipes
             .find_cooking(CookingKind::Smelting, ItemStack::one(id("raw_iron")))
@@ -620,15 +732,23 @@ mod tests {
         let registry = &loaded.enchantments;
         assert_eq!(registry.defs.len(), 43);
         let names: Vec<&str> = registry.defs.iter().map(|def| def.name.as_str()).collect();
-        assert_eq!(names, crate::domain::components::enchantment_ids::VANILLA_ENCHANTMENTS);
+        assert_eq!(
+            names,
+            crate::domain::components::enchantment_ids::VANILLA_ENCHANTMENTS
+        );
         let sharpness = registry.get("sharpness").unwrap();
-        assert_eq!((sharpness.max_level, sharpness.weight, sharpness.anvil_cost), (5, 10, 1));
+        assert_eq!(
+            (sharpness.max_level, sharpness.weight, sharpness.anvil_cost),
+            (5, 10, 1)
+        );
         assert!(sharpness.can_enchant(ItemStack::one(id("diamond_sword"))));
         assert!(sharpness.can_enchant(ItemStack::one(id("iron_axe"))));
         assert!(!sharpness.is_primary(ItemStack::one(id("iron_axe"))));
         assert!(!registry.compatible("minecraft:fortune", "minecraft:silk_touch"));
         assert!(!registry.compatible("minecraft:sharpness", "minecraft:smite"));
-        assert!(registry.in_table.contains(&"minecraft:sharpness".to_owned()));
+        assert!(registry
+            .in_table
+            .contains(&"minecraft:sharpness".to_owned()));
         assert!(!registry.in_table.contains(&"minecraft:mending".to_owned()));
         assert!(registry.is_curse("minecraft:vanishing_curse"));
         assert!(loaded.block_states.len() > 20000);

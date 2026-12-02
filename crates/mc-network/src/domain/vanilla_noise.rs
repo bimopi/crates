@@ -112,7 +112,11 @@ impl PerlinNoise {
         let relative_x = (x - f64::from(floor_x)) as f32;
         let relative_y = (y - f64::from(floor_y)) as f32;
         let relative_z = (z - f64::from(floor_z)) as f32;
-        self.sample_and_lerp((floor_x, floor_y, floor_z), [relative_x, relative_y, relative_z], relative_y)
+        self.sample_and_lerp(
+            (floor_x, floor_y, floor_z),
+            [relative_x, relative_y, relative_z],
+            relative_y,
+        )
     }
 
     fn grad_dot(hash: i32, x: f32, y: f32, z: f32) -> f32 {
@@ -131,7 +135,12 @@ impl PerlinNoise {
         self.sample_and_lerp(cell, relative, original_relative_y)
     }
 
-    fn sample_and_lerp(&self, cell: (i32, i32, i32), rel: [f32; 3], original_relative_y: f32) -> f32 {
+    fn sample_and_lerp(
+        &self,
+        cell: (i32, i32, i32),
+        rel: [f32; 3],
+        original_relative_y: f32,
+    ) -> f32 {
         let (x, y, z) = cell;
         let [relative_x, relative_y, relative_z] = rel;
         let x0 = self.permute(x);
@@ -186,7 +195,10 @@ impl PerlinNoise {
         let x_alpha = smoothstep(relative_x);
         let y_alpha = smoothstep(original_relative_y);
         let z_alpha = smoothstep(relative_z);
-        lerp3([x_alpha, y_alpha, z_alpha], [d000, d100, d010, d110, d001, d101, d011, d111])
+        lerp3(
+            [x_alpha, y_alpha, z_alpha],
+            [d000, d100, d010, d110, d001, d101, d011, d111],
+        )
     }
 }
 
@@ -349,11 +361,7 @@ impl NormalNoise {
             let second = PerlinNoise::new(&mut second_random.from_hash_of(&seed));
             let value_factor = (normalization_factor * octave.amplitude) as f32;
             layers.push((first, octave.frequency, value_factor));
-            layers.push((
-                second,
-                octave.frequency * INPUT_FACTOR,
-                value_factor,
-            ));
+            layers.push((second, octave.frequency * INPUT_FACTOR, value_factor));
         }
         Self { layers }
     }
@@ -378,8 +386,14 @@ mod tests {
     fn perlin_matches_vanilla_bit_for_bit() {
         let perlin = PerlinNoise::new(&mut XoroshiroRandomSource::new(12345));
         assert_eq!(perlin.get(1.5, 2.25, -3.75).to_bits(), 1_054_723_834_u32);
-        assert_eq!(perlin.get(100.3, -7.9, 55.5).to_bits(), (-1_112_314_609_i32) as u32);
-        assert_eq!(perlin.get(-1000.125, 300.5, 0.0).to_bits(), (-1_091_930_098_i32) as u32);
+        assert_eq!(
+            perlin.get(100.3, -7.9, 55.5).to_bits(),
+            (-1_112_314_609_i32) as u32
+        );
+        assert_eq!(
+            perlin.get(-1000.125, 300.5, 0.0).to_bits(),
+            (-1_091_930_098_i32) as u32
+        );
     }
 
     #[test]
@@ -387,6 +401,9 @@ mod tests {
         let mut random = XoroshiroRandomSource::new(12345);
         let noise = NormalNoise::new(&NoiseParameters::new(-4, 4), &mut random);
         assert_eq!(noise.get(1.5, 2.25, -3.75).to_bits(), 1_023_227_960_u32);
-        assert_eq!(noise.get(100.3, -7.9, 55.5).to_bits(), (-1_099_392_323_i32) as u32);
+        assert_eq!(
+            noise.get(100.3, -7.9, 55.5).to_bits(),
+            (-1_099_392_323_i32) as u32
+        );
     }
 }

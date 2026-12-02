@@ -10,14 +10,19 @@ use crate::domain::combat::damage::DamageKind;
 use crate::domain::combat::packets::{self as combat_packets, CombatPacket};
 use crate::domain::experience::{self as xp, ExperienceOrb};
 use crate::domain::flat_world::BLOCK_STATE_AIR;
-use crate::domain::mobs::{self, Mob, MobDeath, MobEvents, MobExplosion, MobKind, MobTarget, XpReward};
+use crate::domain::mobs::{
+    self, Mob, MobDeath, MobEvents, MobExplosion, MobKind, MobTarget, XpReward,
+};
 use crate::domain::projectiles::{Projectile, ProjectileKind, Shooter, ENDER_PEARL_DAMAGE};
 use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt;
 use crate::domain::world_state::{MobHit, OrbEvents, ProjectileEvents};
-use crate::domain::{light_dependents, BlockCoord, ClientboundPacket, GroundDrop, ItemStack, Uuid, WorldState};
+use crate::domain::{
+    light_dependents, BlockCoord, ClientboundPacket, GroundDrop, ItemStack, Uuid, WorldState,
+};
 use crate::ports::{
-    BlockBreak, BlockDrops, Broadcaster, EntityDeath, EntityDrops, JsonEncoder, PlayerDamage, PlayerRegistry,
+    BlockBreak, BlockDrops, Broadcaster, EntityDeath, EntityDrops, JsonEncoder, PlayerDamage,
+    PlayerRegistry,
 };
 
 /// Fuentes de botín que usa el tic: bloques (para lo que rompe un creeper) y criaturas.
@@ -97,9 +102,18 @@ pub fn tick_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     };
     let names: Vec<(i32, MobKind)> = {
         let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-        guard.mobs().iter().map(|mob| (mob.entity_id, mob.kind)).collect()
+        guard
+            .mobs()
+            .iter()
+            .map(|mob| (mob.entity_id, mob.kind))
+            .collect()
     };
-    let kind_of = |id: i32| names.iter().find(|(entity, _)| *entity == id).map(|(_, kind)| *kind);
+    let kind_of = |id: i32| {
+        names
+            .iter()
+            .find(|(entity, _)| *entity == id)
+            .map(|(_, kind)| *kind)
+    };
     publish_mobs(world, players, broadcaster, encoder, &mob_events, loot);
     publish_projectiles(players, broadcaster, encoder, &projectile_events, &kind_of);
     publish_orbs(broadcaster, encoder, &orb_events);
@@ -146,7 +160,11 @@ fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         };
         let mut damage = PlayerDamage::new(
             attack.damage,
-            format!("{} fue asesinado por {}", victim.name, display_name(attack.kind)),
+            format!(
+                "{} fue asesinado por {}",
+                victim.name,
+                display_name(attack.kind)
+            ),
         )
         .with_kind(DamageKind::MobAttack);
         damage.attacker = Some(attack.mob_id);
@@ -168,7 +186,14 @@ fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         bury(world, players, broadcaster, encoder, death, loot.entities);
     }
     for &(x, y, z, item_id) in &events.laid {
-        drop_item(world, players, broadcaster, encoder, (x, y, z), ItemStack::one(item_id));
+        drop_item(
+            world,
+            players,
+            broadcaster,
+            encoder,
+            (x, y, z),
+            ItemStack::one(item_id),
+        );
     }
     for &(x, y, z, points) in &events.experience {
         award(world, players, broadcaster, encoder, (x, y, z), points);
@@ -187,7 +212,13 @@ fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         );
     }
     if !events.removed.is_empty() {
-        send(broadcaster, encoder, &ClientboundPacket::RemoveEntities { ids: events.removed.clone() });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.removed.clone(),
+            },
+        );
     }
 }
 
@@ -302,7 +333,9 @@ fn bury<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         }),
     );
     let killer = death.killer.and_then(|id| players.get(id));
-    let weapon = killer.as_ref().and_then(|player| (!player.held.is_empty()).then_some(player.held));
+    let weapon = killer
+        .as_ref()
+        .and_then(|player| (!player.held.is_empty()).then_some(player.held));
     let stacks = tables
         .and_then(|tables| {
             tables.drops(&EntityDeath {
@@ -311,7 +344,11 @@ fn bury<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 weapon,
                 on_fire: mob.fire_ticks > 0,
                 baby: mob.is_baby(),
-                damage_type: if killer.is_some() { "minecraft:player_attack" } else { "minecraft:generic" },
+                damage_type: if killer.is_some() {
+                    "minecraft:player_attack"
+                } else {
+                    "minecraft:generic"
+                },
                 direct_attacker: killer.as_ref().map(|_| "player"),
             })
         })
@@ -349,7 +386,10 @@ fn drop_item<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         at.2,
         stack,
     );
-    world.lock().unwrap_or_else(PoisonError::into_inner).spawn_drop(drop);
+    world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .spawn_drop(drop);
     send(
         broadcaster,
         encoder,
@@ -363,8 +403,18 @@ fn drop_item<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             data: 0,
         },
     );
-    send(broadcaster, encoder, &ClientboundPacket::SetItemEntity { entity_id, item: stack });
-    world.lock().unwrap_or_else(PoisonError::into_inner).reveal_drop(entity_id);
+    send(
+        broadcaster,
+        encoder,
+        &ClientboundPacket::SetItemEntity {
+            entity_id,
+            item: stack,
+        },
+    );
+    world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .reveal_drop(entity_id);
 }
 
 /// Orbes de experiencia en un punto.
@@ -435,7 +485,11 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 ) {
     let center = explosion.center;
     let at = (center.0, center.1 + 0.85, center.2);
-    let cell = BlockCoord::new(center.0.floor() as i32, center.1.floor() as i32, center.2.floor() as i32);
+    let cell = BlockCoord::new(
+        center.0.floor() as i32,
+        center.1.floor() as i32,
+        center.2.floor() as i32,
+    );
     let radius = explosion.radius;
     let mut updates = Vec::new();
     let mut loot = Vec::new();
@@ -450,7 +504,8 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             if guard.set_block_state(target, BLOCK_STATE_AIR) {
                 updates.push(target);
                 if let Some(tables) = tables {
-                    let neighbour = |dx: i32, dy: i32, dz: i32| guard.block_state(target.offset((dx, dy, dz)));
+                    let neighbour =
+                        |dx: i32, dy: i32, dz: i32| guard.block_state(target.offset((dx, dy, dz)));
                     let stacks = tables.drops(&BlockBreak {
                         state,
                         held_item: None,
@@ -483,15 +538,21 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             if !players.is_vulnerable(player.entity_id) {
                 continue;
             }
-            let distance = ((player.x - at.0).powi(2) + (player.y + 0.9 - at.1).powi(2) + (player.z - at.2).powi(2)).sqrt();
+            let distance = ((player.x - at.0).powi(2)
+                + (player.y + 0.9 - at.1).powi(2)
+                + (player.z - at.2).powi(2))
+            .sqrt();
             if distance > f64::from(radius) * 2.0 {
                 continue;
             }
             let exposure = guard.explosion_exposure(at, player.position());
             let damage = blast_damage(radius, distance, exposure);
             if damage > 0.0 {
-                let mut hurt = PlayerDamage::new(damage, format!("{} voló por los aires por un creeper", player.name))
-                    .with_kind(DamageKind::Explosion);
+                let mut hurt = PlayerDamage::new(
+                    damage,
+                    format!("{} voló por los aires por un creeper", player.name),
+                )
+                .with_kind(DamageKind::Explosion);
                 hurt.attacker = Some(explosion.mob_id);
                 hurt.source = Some(at);
                 hurt.from_mob = true;
@@ -509,14 +570,25 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         }),
     );
     for position in &updates {
-        send(broadcaster, encoder, &ClientboundPacket::BlockUpdate { position: *position, state: BLOCK_STATE_AIR });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate {
+                position: *position,
+                state: BLOCK_STATE_AIR,
+            },
+        );
     }
     for entity_id in hurt {
         damage_event(broadcaster, encoder, entity_id, DamageKind::Explosion, None);
     }
     // El botín de una explosión: cada pila en el centro de su casilla.
     for (target, stack) in loot {
-        let at = (f64::from(target.x) + 0.5, f64::from(target.y) + 0.5, f64::from(target.z) + 0.5);
+        let at = (
+            f64::from(target.x) + 0.5,
+            f64::from(target.y) + 0.5,
+            f64::from(target.z) + 0.5,
+        );
         drop_item(world, players, broadcaster, encoder, at, stack);
     }
     if !updates.is_empty() {
@@ -535,7 +607,11 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 .collect()
         };
         for (x, z, light) in lights {
-            send(broadcaster, encoder, &ClientboundPacket::LightUpdate { x, z, light });
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::LightUpdate { x, z, light },
+            );
         }
     }
 }
@@ -580,21 +656,45 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         };
         let projectile = hit.projectile;
         let who = match projectile.shooter {
-            Shooter::Player(id) => players.get(id).map(|player| player.name).unwrap_or_else(|| "alguien".into()),
+            Shooter::Player(id) => players
+                .get(id)
+                .map(|player| player.name)
+                .unwrap_or_else(|| "alguien".into()),
             Shooter::Mob(id) => kind_of(id).map_or("una criatura", display_name).to_owned(),
             Shooter::Nobody => "una flecha".into(),
         };
-        let kind = if projectile.kind == ProjectileKind::Arrow { DamageKind::Arrow } else { DamageKind::Thrown };
-        let mut damage = PlayerDamage::new(hit.damage, format!("{} fue disparado por {}", victim.name, who)).with_kind(kind);
+        let kind = if projectile.kind == ProjectileKind::Arrow {
+            DamageKind::Arrow
+        } else {
+            DamageKind::Thrown
+        };
+        let mut damage = PlayerDamage::new(
+            hit.damage,
+            format!("{} fue disparado por {}", victim.name, who),
+        )
+        .with_kind(kind);
         damage.attacker = projectile.shooter.entity_id();
         damage.from_mob = matches!(projectile.shooter, Shooter::Mob(_));
         let (vx, _, vz) = projectile.velocity;
         damage.source = Some((projectile.x - vx, projectile.y, projectile.z - vz));
+        if projectile.punch > 0 {
+            damage.extra_push = Some((
+                crate::domain::combat::enchantments::knockback_power(projectile.punch),
+                (-vx, -vz),
+            ));
+        }
+        damage.ignite_ticks = projectile.ignite_ticks;
         players.enqueue_damage(hit.player, damage);
     }
     for hurt in &events.mob_hits {
         if hurt.full {
-            damage_event(broadcaster, encoder, hurt.mob.entity_id, DamageKind::Arrow, None);
+            damage_event(
+                broadcaster,
+                encoder,
+                hurt.mob.entity_id,
+                DamageKind::Arrow,
+                None,
+            );
             send(
                 broadcaster,
                 encoder,
@@ -611,8 +711,11 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         let Some(player) = players.get(owner) else {
             continue;
         };
-        let mut damage = PlayerDamage::new(ENDER_PEARL_DAMAGE, format!("{} cayó desde muy alto", player.name))
-            .with_kind(DamageKind::EnderPearl);
+        let mut damage = PlayerDamage::new(
+            ENDER_PEARL_DAMAGE,
+            format!("{} cayó desde muy alto", player.name),
+        )
+        .with_kind(DamageKind::EnderPearl);
         damage.teleport = Some(to);
         players.enqueue_damage(owner, damage);
     }
@@ -630,11 +733,21 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         );
     }
     if !events.removed.is_empty() {
-        send(broadcaster, encoder, &ClientboundPacket::RemoveEntities { ids: events.removed.clone() });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.removed.clone(),
+            },
+        );
     }
 }
 
-fn sync_projectile<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, projectile: &Projectile) {
+fn sync_projectile<B: Broadcaster, E: JsonEncoder>(
+    broadcaster: &B,
+    encoder: &E,
+    projectile: &Projectile,
+) {
     let (yaw, pitch) = projectile.rotation();
     send(
         broadcaster,
@@ -668,7 +781,13 @@ fn publish_orbs<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, ev
         );
     }
     if !events.removed.is_empty() {
-        send(broadcaster, encoder, &ClientboundPacket::RemoveEntities { ids: events.removed.clone() });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.removed.clone(),
+            },
+        );
     }
 }
 
@@ -708,14 +827,26 @@ mod tests {
         let mut sorted = DAMAGE_TYPES.to_vec();
         sorted.sort_unstable();
         assert_eq!(sorted, DAMAGE_TYPES.to_vec());
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft/damage_type");
-        if let Ok(entries) = std::fs::read_dir(&root) {
+        let root = crate::adapters::data_pack::game_data_dir().map(|dir| dir.join("damage_type"));
+        if let Some(entries) = root.and_then(|root| std::fs::read_dir(root).ok()) {
             let mut names: Vec<String> = entries
                 .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().trim_end_matches(".json").to_owned())
+                .map(|entry| {
+                    entry
+                        .file_name()
+                        .to_string_lossy()
+                        .trim_end_matches(".json")
+                        .to_owned()
+                })
                 .collect();
             names.sort();
-            assert_eq!(names, DAMAGE_TYPES.iter().map(|name| (*name).to_owned()).collect::<Vec<_>>());
+            assert_eq!(
+                names,
+                DAMAGE_TYPES
+                    .iter()
+                    .map(|name| (*name).to_owned())
+                    .collect::<Vec<_>>()
+            );
         }
         assert_eq!(damage_type_index(DamageKind::Arrow), 0);
     }

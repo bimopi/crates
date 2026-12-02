@@ -63,7 +63,10 @@ fn write_heightmaps(out: &mut Vec<u8>, block_states: &[i32]) {
     }
 }
 
-fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result<Vec<u8>, CodecError> {
+fn section_buffer(
+    biomes: &[i32; BIOME_COLUMNS],
+    block_states: &[i32],
+) -> Result<Vec<u8>, CodecError> {
     // Los biomas son iguales en todas las secciones: su contenedor se codifica una vez.
     let mut biome_container = Vec::new();
     write_palette(
@@ -85,7 +88,13 @@ fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result
             .count() as i16;
         out.extend_from_slice(&non_air.to_be_bytes());
         out.extend_from_slice(&0i16.to_be_bytes());
-        write_palette(&mut out, cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS, GLOBAL_BLOCK_BITS)?;
+        write_palette(
+            &mut out,
+            cells,
+            MIN_BLOCK_BITS,
+            MAX_BLOCK_BITS,
+            GLOBAL_BLOCK_BITS,
+        )?;
         out.extend_from_slice(&biome_container);
     }
     Ok(out)
@@ -93,7 +102,9 @@ fn section_buffer(biomes: &[i32; BIOME_COLUMNS], block_states: &[i32]) -> Result
 
 /// Las 64 celdas de bioma de una sección: la de la fila de 4×4 se repite en cada altura.
 fn biome_cells(biomes: &[i32; BIOME_COLUMNS]) -> Vec<i32> {
-    (0..BIOME_CELLS).map(|index| biomes[index % BIOME_COLUMNS]).collect()
+    (0..BIOME_CELLS)
+        .map(|index| biomes[index % BIOME_COLUMNS])
+        .collect()
 }
 
 /// Contenedor paletizado de vanilla: si todas las celdas son iguales va un solo valor;
@@ -137,7 +148,13 @@ fn write_palette(
                     if let Some(map) = map.as_mut() {
                         map.insert(state, index);
                     } else if palette.len() > 32 {
-                        map = Some(palette.iter().enumerate().map(|(i, s)| (*s, i as u64)).collect());
+                        map = Some(
+                            palette
+                                .iter()
+                                .enumerate()
+                                .map(|(i, s)| (*s, i as u64))
+                                .collect(),
+                        );
                     }
                     index
                 });
@@ -153,11 +170,19 @@ fn write_palette(
         bits += 1;
     }
     if bits > max_bits {
-        if cells.iter().any(|state| *state < 0 || (*state as u64) >> global_bits != 0) {
+        if cells
+            .iter()
+            .any(|state| *state < 0 || (*state as u64) >> global_bits != 0)
+        {
             return Err(CodecError::PaletteTooLarge(palette.len()));
         }
         out.push(global_bits as u8);
-        write_packed(out, cells.iter().map(|state| *state as u64), cells.len(), global_bits);
+        write_packed(
+            out,
+            cells.iter().map(|state| *state as u64),
+            cells.len(),
+            global_bits,
+        );
         return Ok(());
     }
 
@@ -344,7 +369,11 @@ fn read_palette(
     let per_long = (64 / bits) as usize;
     let longs = count.div_ceil(per_long);
     let mut values = Vec::with_capacity(count);
-    let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
+    let mask = if bits >= 64 {
+        u64::MAX
+    } else {
+        (1u64 << bits) - 1
+    };
     for _ in 0..longs {
         let mut word = reader.read_i64()? as u64;
         for _ in 0..per_long {
@@ -404,7 +433,14 @@ mod tests {
     #[test]
     fn one_biome_everywhere_is_a_single_value_container() {
         let mut out = Vec::new();
-        write_palette(&mut out, &biome_cells(&[7; 16]), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS).unwrap();
+        write_palette(
+            &mut out,
+            &biome_cells(&[7; 16]),
+            MIN_BIOME_BITS,
+            MAX_BIOME_BITS,
+            GLOBAL_BIOME_BITS,
+        )
+        .unwrap();
         assert_eq!(out, vec![0, 7]);
     }
 
@@ -413,7 +449,14 @@ mod tests {
         let mut biomes = [1; 16];
         biomes[15] = 2;
         let mut out = Vec::new();
-        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS).unwrap();
+        write_palette(
+            &mut out,
+            &biome_cells(&biomes),
+            MIN_BIOME_BITS,
+            MAX_BIOME_BITS,
+            GLOBAL_BIOME_BITS,
+        )
+        .unwrap();
         // Bits por índice, tamaño de la paleta y las dos entradas.
         assert_eq!(out[0], 1);
         assert_eq!(out[1], 2);
@@ -428,8 +471,14 @@ mod tests {
             biomes[index] = biome;
         }
         let mut out = Vec::new();
-        write_palette(&mut out, &biome_cells(&biomes), MIN_BIOME_BITS, MAX_BIOME_BITS, GLOBAL_BIOME_BITS)
-            .unwrap();
+        write_palette(
+            &mut out,
+            &biome_cells(&biomes),
+            MIN_BIOME_BITS,
+            MAX_BIOME_BITS,
+            GLOBAL_BIOME_BITS,
+        )
+        .unwrap();
         // 7 bits, sin paleta, 64 celdas a 9 por long = 8 longs.
         assert_eq!(out[0], 7);
         assert_eq!(out.len(), 1 + 8 * 8);
@@ -442,7 +491,14 @@ mod tests {
     fn a_section_with_300_states_uses_16_bit_global_ids() {
         let cells: Vec<i32> = (0..4096).map(|index| index % 300 + 1).collect();
         let mut out = Vec::new();
-        write_palette(&mut out, &cells, MIN_BLOCK_BITS, MAX_BLOCK_BITS, GLOBAL_BLOCK_BITS).unwrap();
+        write_palette(
+            &mut out,
+            &cells,
+            MIN_BLOCK_BITS,
+            MAX_BLOCK_BITS,
+            GLOBAL_BLOCK_BITS,
+        )
+        .unwrap();
         assert_eq!(out[0], 16);
         // 4096 celdas a 4 por long.
         assert_eq!(out.len(), 1 + 1024 * 8);

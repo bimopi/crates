@@ -253,9 +253,25 @@ pub fn decode_clientbound_id(
             reader.skip(1)?; // cabeza; el servidor anuncia su rotación por separado
             let data = reader.read_varint()?;
             if entity_type == PLAYER_ENTITY_TYPE {
-                ClientboundPacket::AddPlayerEntity { entity_id, uuid, x, y, z, yaw, pitch }
+                ClientboundPacket::AddPlayerEntity {
+                    entity_id,
+                    uuid,
+                    x,
+                    y,
+                    z,
+                    yaw,
+                    pitch,
+                }
             } else {
-                ClientboundPacket::AddEntity { entity_id, uuid, entity_type, x, y, z, data }
+                ClientboundPacket::AddEntity {
+                    entity_id,
+                    uuid,
+                    entity_type,
+                    x,
+                    y,
+                    z,
+                    data,
+                }
             }
         }
         // `BlockUpdate`
@@ -266,7 +282,10 @@ pub fn decode_clientbound_id(
         }
         0x26 => {
             let packed = reader.read_i64()?;
-            ClientboundPacket::ForgetLevelChunk { x: packed as i32, z: (packed >> 32) as i32 }
+            ClientboundPacket::ForgetLevelChunk {
+                x: packed as i32,
+                z: (packed >> 32) as i32,
+            }
         }
         // `LevelChunkWithLight`: el cuerpo es el de `write_chunk`, entero.
         0x2e => {
@@ -299,10 +318,16 @@ pub fn decode_clientbound_id(
             let on_ground = properties & 1 != 0;
             let delta = (reader.read_i16()?, reader.read_i16()?, reader.read_i16()?);
             if id == 0x36 {
-                ClientboundPacket::MoveEntityPos { entity_id, delta, on_ground }
+                ClientboundPacket::MoveEntityPos {
+                    entity_id,
+                    delta,
+                    on_ground,
+                }
             } else {
                 ClientboundPacket::MoveEntityPosRot {
-                    entity_id, delta, on_ground,
+                    entity_id,
+                    delta,
+                    on_ground,
                     yaw: unpack_degrees(reader.read_u8()?),
                     pitch: unpack_degrees(reader.read_u8()?),
                 }
@@ -316,13 +341,18 @@ pub fn decode_clientbound_id(
         },
         0x23 => {
             let entity_id = reader.read_varint()?;
-            if reader.read_varint()? != 0 { // PositionPath lineal
+            if reader.read_varint()? != 0 {
+                // PositionPath lineal
                 return Ok(None);
             }
             ClientboundPacket::SyncEntityPosition {
                 entity_id,
-                x: reader.read_f64()?, y: reader.read_f64()?, z: reader.read_f64()?,
-                yaw: reader.read_f32()?, pitch: reader.read_f32()?, on_ground: reader.read_bool()?,
+                x: reader.read_f64()?,
+                y: reader.read_f64()?,
+                z: reader.read_f64()?,
+                yaw: reader.read_f32()?,
+                pitch: reader.read_f32()?,
+                on_ground: reader.read_bool()?,
             }
         }
         0x46 => {
@@ -365,7 +395,8 @@ pub fn decode_clientbound_id(
             yaw: unpack_degrees(reader.read_u8()?),
         },
         0x60 => ClientboundPacket::SetChunkCacheCenter {
-            x: reader.read_varint()?, z: reader.read_varint()?,
+            x: reader.read_varint()?,
+            z: reader.read_varint()?,
         },
         // `SetContainerContent` de la ventana del jugador (id 0). Otra ventana no es su inventario.
         0x12 => {
@@ -392,7 +423,11 @@ pub fn decode_clientbound_id(
             let state_id = reader.read_varint()?;
             let slot = reader.read_i16()?;
             let item = item::read(reader)?;
-            ClientboundPacket::SetContainerSlot { state_id, slot, item }
+            ClientboundPacket::SetContainerSlot {
+                state_id,
+                slot,
+                item,
+            }
         }
         // `GameEvent`: el modo real llega aquí (el login anuncia creativo y luego lo corrige).
         0x27 => ClientboundPacket::GameEvent {
@@ -412,7 +447,9 @@ pub fn decode_clientbound_id(
             ClientboundPacket::SetItemEntity { entity_id, item }
         }
         // `SetHeldSlot`
-        0x6b => ClientboundPacket::SetHeldSlot { slot: reader.read_varint()? },
+        0x6b => ClientboundPacket::SetHeldSlot {
+            slot: reader.read_varint()?,
+        },
         // `SetPlayerInventory`
         0x6e => {
             let slot = reader.read_varint()?;

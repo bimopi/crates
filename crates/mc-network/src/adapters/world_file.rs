@@ -122,7 +122,11 @@ pub fn render(world: &WorldState) -> String {
         return text;
     }
     for (position, state) in world.overrides() {
-        let _ = writeln!(text, "{} {} {} {}", position.x, position.y, position.z, state);
+        let _ = writeln!(
+            text,
+            "{} {} {} {}",
+            position.x, position.y, position.z, state
+        );
     }
     text
 }
@@ -138,11 +142,7 @@ mod tests {
     /// Ruta única bajo el directorio temporal para no chocar entre pruebas.
     fn temp_path(name: &str) -> std::path::PathBuf {
         let mut path = std::env::temp_dir();
-        path.push(format!(
-            "mc-world-file-{}-{}.txt",
-            name,
-            std::process::id()
-        ));
+        path.push(format!("mc-world-file-{}-{}.txt", name, std::process::id()));
         path
     }
 

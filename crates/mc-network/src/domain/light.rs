@@ -500,7 +500,10 @@ mod tests {
         // La sección 9 (y 64..79): la mitad de arriba es cielo a 15 y la de abajo no.
         assert_eq!(sky_at(&light, 3, 71, 3), 15);
         assert_eq!(sky_at(&light, 3, 70, 3), 0);
-        assert!(light.block.iter().all(|section| section.iter().all(|b| *b == 0)));
+        assert!(light
+            .block
+            .iter()
+            .all(|section| section.iter().all(|b| *b == 0)));
     }
 
     #[test]

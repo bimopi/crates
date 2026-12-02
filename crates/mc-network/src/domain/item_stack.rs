@@ -178,7 +178,9 @@ impl ItemStack {
 
     /// Pone (o quita, con `None`) la poción base por su id de registro.
     pub fn with_potion(self, potion: Option<i32>) -> Self {
-        let name = potion.and_then(|id| usize::try_from(id).ok()).and_then(|id| POTIONS.get(id));
+        let name = potion
+            .and_then(|id| usize::try_from(id).ok())
+            .and_then(|id| POTIONS.get(id));
         self.edit(|patch| match name {
             Some(name) => patch.set(Component::PotionContents(PotionContents {
                 potion: Some((*name).to_owned()),
@@ -320,7 +322,13 @@ mod tests {
         let pick = ItemStack::one(DIAMOND_PICKAXE).with_enchantments(enchantments);
         assert_eq!(pick.enchantment_level("minecraft:silk_touch"), 1);
         let named = pick.with_custom_name(Some(Text::plain("Pico")));
-        assert_eq!(named.custom_name().and_then(|text| text.plain_text()).as_deref(), Some("Pico"));
+        assert_eq!(
+            named
+                .custom_name()
+                .and_then(|text| text.plain_text())
+                .as_deref(),
+            Some("Pico")
+        );
         assert_eq!(named.with_custom_name(None), pick);
         assert_eq!(pick.with_count(0), ItemStack::empty());
         assert_eq!(pick.with_count(1).components, pick.components);

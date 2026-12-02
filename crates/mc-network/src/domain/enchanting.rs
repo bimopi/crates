@@ -72,7 +72,10 @@ impl EnchantmentRegistry {
         if a == b {
             return false;
         }
-        let excludes = |x: &str, y: &str| self.get(x).is_some_and(|def| def.exclusive.iter().any(|name| name == y));
+        let excludes = |x: &str, y: &str| {
+            self.get(x)
+                .is_some_and(|def| def.exclusive.iter().any(|name| name == y))
+        };
         !excludes(a, b) && !excludes(b, a)
     }
 
@@ -127,12 +130,18 @@ impl JavaRandom {
 }
 
 /// `EnchantmentHelper.getEnchantmentCost`: coste de la fila `slot` con `bookcases` estanterías.
-pub fn enchantment_cost(random: &mut JavaRandom, slot: i32, bookcases: i32, stack: ItemStack) -> i32 {
+pub fn enchantment_cost(
+    random: &mut JavaRandom,
+    slot: i32,
+    bookcases: i32,
+    stack: ItemStack,
+) -> i32 {
     if stack.properties().enchantable <= 0 {
         return 0;
     }
     let bookcases = bookcases.min(15);
-    let selected = random.next_int_bounded(8) + 1 + (bookcases >> 1) + random.next_int_bounded(bookcases + 1);
+    let selected =
+        random.next_int_bounded(8) + 1 + (bookcases >> 1) + random.next_int_bounded(bookcases + 1);
     match slot {
         0 => (selected / 3).max(1),
         1 => selected * 2 / 3 + 1,
@@ -183,7 +192,11 @@ pub fn select_enchantments(
 
 /// `getAvailableEnchantmentResults`: para cada encantamiento de la mesa, el nivel
 /// más alto cuyo coste encaja.
-fn available_enchantments(registry: &EnchantmentRegistry, value: i32, stack: ItemStack) -> Vec<(String, i32)> {
+fn available_enchantments(
+    registry: &EnchantmentRegistry,
+    value: i32,
+    stack: ItemStack,
+) -> Vec<(String, i32)> {
     let is_book = mc_registry::domain::item_registry::item_name(stack.item_id) == Some("book");
     let mut results = Vec::new();
     for name in &registry.in_table {
@@ -246,8 +259,14 @@ mod tests {
             max_level,
             weight: 10,
             anvil_cost: 1,
-            min_cost: Cost { base: 1, per_level: 10 },
-            max_cost: Cost { base: 51, per_level: 10 },
+            min_cost: Cost {
+                base: 1,
+                per_level: 10,
+            },
+            max_cost: Cost {
+                base: 51,
+                per_level: 10,
+            },
             supported: Ingredient::new(vec![pick]),
             primary: None,
             exclusive: exclusive.into_iter().map(str::to_owned).collect(),
@@ -272,13 +291,16 @@ mod tests {
         let registry = registry();
         assert!(!registry.compatible("minecraft:fortune", "minecraft:silk_touch"));
         assert!(registry.compatible("minecraft:fortune", "minecraft:efficiency"));
-        let pick = ItemStack::one(mc_registry::domain::item_registry::item_id("diamond_pickaxe").unwrap());
+        let pick =
+            ItemStack::one(mc_registry::domain::item_registry::item_id("diamond_pickaxe").unwrap());
         for seed in 0..200 {
             let mut random = JavaRandom::new(seed);
             let chosen = select_enchantments(&registry, &mut random, pick, 30);
             assert!(!chosen.is_empty());
             let names: Vec<&str> = chosen.iter().map(|(name, _)| name.as_str()).collect();
-            assert!(!(names.contains(&"minecraft:fortune") && names.contains(&"minecraft:silk_touch")));
+            assert!(
+                !(names.contains(&"minecraft:fortune") && names.contains(&"minecraft:silk_touch"))
+            );
         }
         let mut random = JavaRandom::new(1);
         assert!(select_enchantments(&registry, &mut random, ItemStack::one(1), 30).is_empty());

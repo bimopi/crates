@@ -8,8 +8,8 @@ use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::tnt::{self, PrimedBody};
 use crate::domain::weather;
 use crate::domain::{
-    falling_entity_uuid, light_dependents, BlockCoord, ClientboundPacket, DropEvents, GroundDrop, ItemStack, Uuid,
-    WorldState, FALLING_ENTITY_TYPE,
+    falling_entity_uuid, light_dependents, BlockCoord, ClientboundPacket, DropEvents, GroundDrop,
+    ItemStack, Uuid, WorldState, FALLING_ENTITY_TYPE,
 };
 use crate::ports::{
     BlockBreak, BlockDrops, Broadcaster, JsonEncoder, PlayerDamage, PlayerRegistry,
@@ -497,7 +497,11 @@ fn send_lights<B: Broadcaster, E: JsonEncoder>(
     lights: Vec<((i32, i32), light::ChunkLight)>,
 ) {
     for ((x, z), light) in lights {
-        send(broadcaster, encoder, &ClientboundPacket::LightUpdate { x, z, light });
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::LightUpdate { x, z, light },
+        );
     }
 }
 

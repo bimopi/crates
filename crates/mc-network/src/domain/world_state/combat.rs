@@ -28,6 +28,8 @@ pub struct MobHit {
     pub source: Option<(f64, f64, f64)>,
     /// Empuje extra en la dirección del golpe (`causeExtraKnockback`): fuerza y dirección.
     pub extra_push: Option<(f64, (f64, f64))>,
+    /// Tics de fuego del golpe (Aspecto ígneo o Llama).
+    pub ignite_ticks: i32,
 }
 
 impl MobHit {
@@ -38,6 +40,7 @@ impl MobHit {
             player: None,
             source: None,
             extra_push: None,
+            ignite_ticks: 0,
         }
     }
 }
@@ -183,6 +186,9 @@ impl WorldState {
                 })
             }
         };
+        if hit.ignite_ticks > 0 {
+            mob.fire_ticks = mob.fire_ticks.max(hit.ignite_ticks);
+        }
         mob.health -= dealt;
         if let Some(player) = hit.player {
             mob.blame = Some(Blame {
@@ -351,10 +357,11 @@ impl WorldState {
                 },
                 Impact::Entity(target, at) => {
                     let roll = self.random_unit();
-                    let damage = match projectile.kind {
+                    let mut damage = match projectile.kind {
                         ProjectileKind::Arrow => projectile.arrow_damage(roll),
                         _ => 0.0,
                     };
+                    damage += projectile.enchant_damage;
                     let kind = match projectile.kind {
                         ProjectileKind::Arrow => DamageKind::Arrow,
                         _ => DamageKind::Thrown,
@@ -371,6 +378,14 @@ impl WorldState {
                             hit.player = Some(id);
                         }
                         hit.source = Some((at.0 - projectile.velocity.0, at.1, at.2 - projectile.velocity.2));
+                        if projectile.punch > 0 {
+                            let (vx, _, vz) = projectile.velocity;
+                            hit.extra_push = Some((
+                                super::combat::enchantments::knockback_power(projectile.punch),
+                                (-vx, -vz),
+                            ));
+                        }
+                        hit.ignite_ticks = projectile.ignite_ticks;
                         if let Some(hurt) = self.hurt_mob(target, hit) {
                             events.mob_hits.push(hurt);
                         }

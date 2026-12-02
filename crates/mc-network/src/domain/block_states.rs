@@ -31,7 +31,10 @@ pub struct BlockStateRegistry {
 
 impl BlockStateRegistry {
     pub fn insert(&mut self, id: i32, info: StateInfo, is_default: bool) {
-        self.by_block.entry(info.block.clone()).or_default().push(id);
+        self.by_block
+            .entry(info.block.clone())
+            .or_default()
+            .push(id);
         if is_default {
             self.defaults.insert(info.block.clone(), id);
         }
@@ -56,7 +59,9 @@ impl BlockStateRegistry {
 
     /// Id del registro de bloques (`BlockEvent`, estadística `mined`).
     pub fn block_id(&self, block: &str) -> Option<i32> {
-        self.block_ids.get(&super::components::full_name(block)).copied()
+        self.block_ids
+            .get(&super::components::full_name(block))
+            .copied()
     }
 
     pub fn len(&self) -> usize {
@@ -82,7 +87,9 @@ impl BlockStateRegistry {
     }
 
     pub fn default_state(&self, block: &str) -> Option<i32> {
-        self.defaults.get(&super::components::full_name(block)).copied()
+        self.defaults
+            .get(&super::components::full_name(block))
+            .copied()
     }
 
     /// El mismo bloque con una propiedad cambiada.
@@ -116,7 +123,10 @@ mod tests {
         let mut registry = BlockStateRegistry::default();
         let state = |lit: &str| StateInfo {
             block: "minecraft:furnace".into(),
-            properties: vec![("facing".into(), "north".into()), ("lit".into(), lit.into())],
+            properties: vec![
+                ("facing".into(), "north".into()),
+                ("lit".into(), lit.into()),
+            ],
         };
         registry.insert(10, state("true"), false);
         registry.insert(11, state("false"), true);

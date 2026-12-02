@@ -192,7 +192,12 @@ fn rule_densities<'a>(rule: &'a Rule, out: &mut Vec<&'a Arc<Density>>) {
         Rule::Block(_) | Rule::Bandlands => {}
         Rule::Condition { then_run, .. } => rule_densities(then_run, out),
         Rule::Sequence(rules) => rules.iter().for_each(|rule| rule_densities(rule, out)),
-        Rule::OreVein { density, richness, filler_gap, .. } => {
+        Rule::OreVein {
+            density,
+            richness,
+            filler_gap,
+            ..
+        } => {
             out.extend([density, richness, filler_gap]);
         }
     }
@@ -200,11 +205,17 @@ fn rule_densities<'a>(rule: &'a Rule, out: &mut Vec<&'a Arc<Density>>) {
 
 /// Generadores ya construidos, por carpeta y semilla. El primero lee el data pack; los
 /// demás (uno por hilo y por conexión) comparten el mismo `Arc`.
-static SHARED: std::sync::Mutex<Vec<(PathBuf, i64, Arc<WorldgenShared>)>> = std::sync::Mutex::new(Vec::new());
+static SHARED: std::sync::Mutex<Vec<(PathBuf, i64, Arc<WorldgenShared>)>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn shared_for(data_root: &Path, seed: i64) -> Result<Arc<WorldgenShared>, String> {
-    let mut shared = SHARED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some((_, _, found)) = shared.iter().find(|(root, stored, _)| root == data_root && *stored == seed) {
+    let mut shared = SHARED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((_, _, found)) = shared
+        .iter()
+        .find(|(root, stored, _)| root == data_root && *stored == seed)
+    {
         return Ok(Arc::clone(found));
     }
     let built = Arc::new(WorldgenShared::build(data_root, seed)?);
@@ -277,10 +288,13 @@ impl VanillaChunkGen {
                         let x = chunk_x * 16 + local_x;
                         let z = chunk_z * 16 + local_z;
                         for y in MIN_Y..=MAX_Y {
-                            let density = self.scratch.sample(program, shared.final_density, x, y, z);
-                            self.densities[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = density;
+                            let density =
+                                self.scratch.sample(program, shared.final_density, x, y, z);
+                            self.densities[cell_index(local_x, (y - MIN_Y) as usize, local_z)] =
+                                density;
                             if density > 0.0 {
-                                states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] = BLOCK_STATE_STONE;
+                                states[cell_index(local_x, (y - MIN_Y) as usize, local_z)] =
+                                    BLOCK_STATE_STONE;
                             }
                         }
                     }
@@ -293,13 +307,25 @@ impl VanillaChunkGen {
         // todo hueco bajo el nivel del mar (la aproximación de antes).
         if let Some((aquifer, nodes)) = &shared.aquifer {
             self.aquifer_scratch.set_chunk(chunk_x, chunk_z);
-            let mut noise = CompiledAquifer { program, nodes, scratch: &mut self.aquifer_scratch };
+            let mut noise = CompiledAquifer {
+                program,
+                nodes,
+                scratch: &mut self.aquifer_scratch,
+            };
             let densities = &self.densities;
             let (min_x, min_z) = (chunk_x * 16, chunk_z * 16);
             let density = |x: i32, y: i32, z: i32| {
                 f64::from(densities[cell_index(x - min_x, (y - MIN_Y) as usize, z - min_z)])
             };
-            aquifer.fill_chunk(&mut noise, chunk_x, chunk_z, MIN_Y, WORLD_HEIGHT as i32, &density, &mut states);
+            aquifer.fill_chunk(
+                &mut noise,
+                chunk_x,
+                chunk_z,
+                MIN_Y,
+                WORLD_HEIGHT as i32,
+                &density,
+                &mut states,
+            );
         } else {
             for state in &mut states[..=(SEA_LEVEL - MIN_Y) as usize * 256 + 255] {
                 if *state == BLOCK_STATE_AIR {
@@ -333,7 +359,10 @@ impl VanillaChunkGen {
         };
         shared.surface.build_surface(&shared.rule, &mut world);
 
-        Ok(GeneratedChunk { block_states: states, biomes })
+        Ok(GeneratedChunk {
+            block_states: states,
+            biomes,
+        })
     }
 
     /// El bioma de cada celda horizontal de 4×4 del chunk, en orden de filas de z. Se
@@ -399,7 +428,8 @@ impl VanillaChunkGen {
                 for j in 0..corners_y {
                     let y = MIN_Y + j as i32 * cell_y;
                     for (function, &node) in shape.inputs.iter().enumerate() {
-                        self.corners[at(function, i, j, k)] = self.scratch.sample(program, node, x, y, z);
+                        self.corners[at(function, i, j, k)] =
+                            self.scratch.sample(program, node, x, y, z);
                     }
                 }
             }
@@ -438,15 +468,16 @@ impl VanillaChunkGen {
                                 ];
                                 let squeezed = squeeze(lerp3(alpha, terrain_corners));
                                 let sample = lerp3(alpha, noodle_corners);
-                                let noodle_value = if sample >= shape.noodle_min && sample < shape.noodle_max {
-                                    shape.in_value
-                                } else {
-                                    let thick = lerp3(alpha, thickness_corners);
-                                    let ridge = lerp3(alpha, ridge_a_corners)
-                                        .abs()
-                                        .max(lerp3(alpha, ridge_b_corners).abs());
-                                    thick + ridge * shape.ridge_scale
-                                };
+                                let noodle_value =
+                                    if sample >= shape.noodle_min && sample < shape.noodle_max {
+                                        shape.in_value
+                                    } else {
+                                        let thick = lerp3(alpha, thickness_corners);
+                                        let ridge = lerp3(alpha, ridge_a_corners)
+                                            .abs()
+                                            .max(lerp3(alpha, ridge_b_corners).abs());
+                                        thick + ridge * shape.ridge_scale
+                                    };
                                 let y = base_y + dy;
                                 let density = squeezed.min(noodle_value);
                                 let local_x = cell_x as i32 * cell_xz + dx;
@@ -480,7 +511,13 @@ impl AquiferEval for CompiledAquifer<'_> {
 }
 
 /// `Climate.Sampler.sample`: los seis valores del router en la posición del bloque.
-fn target_at(shared: &WorldgenShared, scratch: &mut DensityScratch, x: i32, y: i32, z: i32) -> TargetPoint {
+fn target_at(
+    shared: &WorldgenShared,
+    scratch: &mut DensityScratch,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> TargetPoint {
     let program = &shared.program;
     let climate = &shared.climate;
     TargetPoint {
@@ -515,19 +552,41 @@ struct FinalParts<'a> {
 /// y todo interpolado en celdas del mismo tamaño. Si la forma no es esa, `None` y el
 /// llamante usa el recorrido bloque a bloque.
 fn final_parts(node: &Density) -> Option<FinalParts<'_>> {
-    let Density::Binary { op: BinaryOp::Add, left, right } = node else {
+    let Density::Binary {
+        op: BinaryOp::Add,
+        left,
+        right,
+    } = node
+    else {
         return None;
     };
-    if !matches!(right.as_ref(), Density::Simple(Simple::Beardifier) | Density::Constant(0.0)) {
+    if !matches!(
+        right.as_ref(),
+        Density::Simple(Simple::Beardifier) | Density::Constant(0.0)
+    ) {
         return None;
     }
-    let Density::Binary { op: BinaryOp::Min, left, right: noodle } = left.as_ref() else {
+    let Density::Binary {
+        op: BinaryOp::Min,
+        left,
+        right: noodle,
+    } = left.as_ref()
+    else {
         return None;
     };
-    let Density::Unary { op: UnaryOp::Squeeze, input } = left.as_ref() else {
+    let Density::Unary {
+        op: UnaryOp::Squeeze,
+        input,
+    } = left.as_ref()
+    else {
         return None;
     };
-    let Density::Interpolated { input: terrain, cell_size_xz, cell_size_y } = input.as_ref() else {
+    let Density::Interpolated {
+        input: terrain,
+        cell_size_xz,
+        cell_size_y,
+    } = input.as_ref()
+    else {
         return None;
     };
     let (cell_xz, cell_y) = (*cell_size_xz, *cell_size_y);
@@ -540,16 +599,21 @@ fn final_parts(node: &Density) -> Option<FinalParts<'_>> {
     }
     fn interpolated(node: &Density, cell_xz: i32, cell_y: i32) -> Option<&Density> {
         match node {
-            Density::Interpolated { input, cell_size_xz, cell_size_y }
-                if *cell_size_xz == cell_xz && *cell_size_y == cell_y =>
-            {
-                Some(input.as_ref())
-            }
+            Density::Interpolated {
+                input,
+                cell_size_xz,
+                cell_size_y,
+            } if *cell_size_xz == cell_xz && *cell_size_y == cell_y => Some(input.as_ref()),
             _ => None,
         }
     }
-    let Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } =
-        noodle.as_ref()
+    let Density::RangeChoice {
+        input,
+        min_inclusive,
+        max_exclusive,
+        when_in_range,
+        when_out_of_range,
+    } = noodle.as_ref()
     else {
         return None;
     };
@@ -558,27 +622,57 @@ fn final_parts(node: &Density) -> Option<FinalParts<'_>> {
         return None;
     };
     // La rama cara de noodle también es suma de tres celdas interpoladas del mismo tamaño.
-    let Density::Binary { op: BinaryOp::Add, left: thickness, right: ridges } = when_out_of_range.as_ref() else {
-        return None;
-    };
-    let thickness = interpolated(thickness, cell_xz, cell_y)?;
-    let Density::Binary { op: BinaryOp::Mul, left: ridge, right: scale } = ridges.as_ref() else {
-        return None;
-    };
-    let (Density::Binary { op: BinaryOp::Max, left: ridge_a, right: ridge_b }, Density::Constant(scale)) =
-        (ridge.as_ref(), scale.as_ref())
+    let Density::Binary {
+        op: BinaryOp::Add,
+        left: thickness,
+        right: ridges,
+    } = when_out_of_range.as_ref()
     else {
         return None;
     };
-    let (Density::Unary { op: UnaryOp::Abs, input: ridge_a }, Density::Unary { op: UnaryOp::Abs, input: ridge_b }) =
-        (ridge_a.as_ref(), ridge_b.as_ref())
+    let thickness = interpolated(thickness, cell_xz, cell_y)?;
+    let Density::Binary {
+        op: BinaryOp::Mul,
+        left: ridge,
+        right: scale,
+    } = ridges.as_ref()
+    else {
+        return None;
+    };
+    let (
+        Density::Binary {
+            op: BinaryOp::Max,
+            left: ridge_a,
+            right: ridge_b,
+        },
+        Density::Constant(scale),
+    ) = (ridge.as_ref(), scale.as_ref())
+    else {
+        return None;
+    };
+    let (
+        Density::Unary {
+            op: UnaryOp::Abs,
+            input: ridge_a,
+        },
+        Density::Unary {
+            op: UnaryOp::Abs,
+            input: ridge_b,
+        },
+    ) = (ridge_a.as_ref(), ridge_b.as_ref())
     else {
         return None;
     };
     Some(FinalParts {
         cell_xz,
         cell_y,
-        inputs: [terrain, noodle_input, thickness, interpolated(ridge_a, cell_xz, cell_y)?, interpolated(ridge_b, cell_xz, cell_y)?],
+        inputs: [
+            terrain,
+            noodle_input,
+            thickness,
+            interpolated(ridge_a, cell_xz, cell_y)?,
+            interpolated(ridge_b, cell_xz, cell_y)?,
+        ],
         noodle_min: *min_inclusive,
         noodle_max: *max_exclusive,
         in_value: *in_value,
@@ -665,7 +759,9 @@ impl SurfaceWorld for ChunkWorld<'_> {
             return BLOCK_STATE_AIR;
         }
         match self.local(x, z) {
-            Some((local_x, local_z)) => self.states[cell_index(local_x, (y - MIN_Y) as usize, local_z)],
+            Some((local_x, local_z)) => {
+                self.states[cell_index(local_x, (y - MIN_Y) as usize, local_z)]
+            }
             None => BLOCK_STATE_AIR,
         }
     }
@@ -692,7 +788,10 @@ impl SurfaceWorld for ChunkWorld<'_> {
         let cell_x = key.0 - self.min_x.div_euclid(4);
         let cell_z = key.2 - self.min_z.div_euclid(4);
         let cell_y = key.1 - MIN_Y.div_euclid(4);
-        let index = if (0..4).contains(&cell_x) && (0..4).contains(&cell_z) && (0..BIOME_CELLS_Y as i32).contains(&cell_y) {
+        let index = if (0..4).contains(&cell_x)
+            && (0..4).contains(&cell_z)
+            && (0..BIOME_CELLS_Y as i32).contains(&cell_y)
+        {
             Some(((cell_z * 4 + cell_x) as usize) * BIOME_CELLS_Y + cell_y as usize)
         } else {
             None
@@ -702,7 +801,13 @@ impl SurfaceWorld for ChunkWorld<'_> {
                 return found == name;
             }
         }
-        let target = target_at(self.shared, &mut self.climate_scratch.borrow_mut(), key.0 * 4, key.1 * 4, key.2 * 4);
+        let target = target_at(
+            self.shared,
+            &mut self.climate_scratch.borrow_mut(),
+            key.0 * 4,
+            key.1 * 4,
+            key.2 * 4,
+        );
         let found = self.biomes.find_value(&target);
         if let Some(index) = index {
             self.biome_cells.borrow_mut()[index] = Some(found);
@@ -726,7 +831,10 @@ impl SurfaceWorld for ChunkWorld<'_> {
             .find(|(stored, _)| *stored == address)
             .map(|(_, node)| *node)
             .expect("función de densidad de superficie sin compilar");
-        let v = self.scratch.borrow_mut().sample(&self.shared.program, node, x, y, z);
+        let v = self
+            .scratch
+            .borrow_mut()
+            .sample(&self.shared.program, node, x, y, z);
         v
     }
 }
@@ -797,7 +905,11 @@ mod tests {
         println!(
             "CHUNK_TIMING construccion={buildup:?} un_chunk={:?} no_aire={}",
             started.elapsed(),
-            chunk.block_states.iter().filter(|state| **state != BLOCK_STATE_AIR).count()
+            chunk
+                .block_states
+                .iter()
+                .filter(|state| **state != BLOCK_STATE_AIR)
+                .count()
         );
     }
 
@@ -827,9 +939,16 @@ mod tests {
             .count();
         // Ni un chunk vacío de aire ni uno macizo de piedra de arriba abajo.
         assert!(non_air > total / 20, "casi todo aire: {non_air} de {total}");
-        assert!(non_air < total, "todo el chunk es sólido: {non_air} de {total}");
+        assert!(
+            non_air < total,
+            "todo el chunk es sólido: {non_air} de {total}"
+        );
         // En (0,0) hay superficie de océano: una parte importante es agua.
-        let water = chunk.block_states.iter().filter(|state| fluid::is_water(**state)).count();
+        let water = chunk
+            .block_states
+            .iter()
+            .filter(|state| fluid::is_water(**state))
+            .count();
         assert!(water > 1000, "sin agua en un océano: {water}");
     }
 
@@ -855,7 +974,10 @@ mod tests {
         let (px, pz) = find_chunk(&mut gen, "minecraft:plains");
         let plains = gen.generate(px, pz).expect("chunk de llanura");
         assert!(
-            plains.biomes.iter().any(|biome| biome == "minecraft:plains"),
+            plains
+                .biomes
+                .iter()
+                .any(|biome| biome == "minecraft:plains"),
             "la celda de llanura no se guardó: {:?}",
             plains.biomes
         );
@@ -882,7 +1004,15 @@ mod tests {
         // Nieve: un bioma nevado pone nieve encima de la hierba.
         let (sx, sz) = find_chunk(&mut gen, "minecraft:snowy_plains");
         let snowy = gen.generate(sx, sz).expect("chunk nevado");
-        let snow = snowy.block_states.iter().filter(|state| **state == 8598).count();
-        assert!(snow > 0, "un chunk nevado sin nieve, biomas {:?}", snowy.biomes);
+        let snow = snowy
+            .block_states
+            .iter()
+            .filter(|state| **state == 8598)
+            .count();
+        assert!(
+            snow > 0,
+            "un chunk nevado sin nieve, biomas {:?}",
+            snowy.biomes
+        );
     }
 }

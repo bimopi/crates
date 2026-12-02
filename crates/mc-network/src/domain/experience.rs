@@ -75,10 +75,7 @@ impl Experience {
 /// `ExperienceOrb.getExperienceValue`: el mayor tamaño de orbe que cabe en `amount`.
 pub fn orb_value(amount: i32) -> i32 {
     const SIZES: [i32; 11] = [2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 1];
-    SIZES
-        .into_iter()
-        .find(|size| amount >= *size)
-        .unwrap_or(1)
+    SIZES.into_iter().find(|size| amount >= *size).unwrap_or(1)
 }
 
 /// Reparte `amount` puntos en orbes como `ExperienceOrb.award`.

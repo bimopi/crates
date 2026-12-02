@@ -17,9 +17,17 @@ fn main() {
         .collect();
 
     let started = Instant::now();
-    let pool = WorldgenPool::start(&root, WORLD_SEED, mc_network::application::worldgen_pool::server_threads())
-        .unwrap();
-    println!("grupo de generación ({} hilos): {:?}", pool.threads(), started.elapsed());
+    let pool = WorldgenPool::start(
+        &root,
+        WORLD_SEED,
+        mc_network::application::worldgen_pool::server_threads(),
+    )
+    .unwrap();
+    println!(
+        "grupo de generación ({} hilos): {:?}",
+        pool.threads(),
+        started.elapsed()
+    );
 
     let started = Instant::now();
     let generated = pool.generate(&chunks).unwrap();
@@ -84,5 +92,9 @@ fn main() {
         let encoded = packet::encode_clientbound(&packet, &StdJsonEncoder).unwrap();
         bytes += frame::encode_compressed(&encoded).len();
     }
-    println!("codificar + comprimir: {:?} ({} KB)", started.elapsed(), bytes / 1024);
+    println!(
+        "codificar + comprimir: {:?} ({} KB)",
+        started.elapsed(),
+        bytes / 1024
+    );
 }

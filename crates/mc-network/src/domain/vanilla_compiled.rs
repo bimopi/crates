@@ -24,6 +24,7 @@ use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::sync::Arc;
 
+use super::dimensions::end_islands::EndIslands;
 use super::vanilla_density::{Axis, BinaryOp, Density, RoundOp, Simple, Spline, UnaryOp};
 use super::vanilla_noise::{lerp, lerp3, NormalNoise};
 use super::vanilla_worldgen::{BlendedFbm, VanillaWorldgen};
@@ -104,6 +105,10 @@ enum Op {
     },
     Spline(Box<CSpline>),
     OldBlendedNoise(u32),
+    /// `end_outer_islands`. No depende de `y`. El ruido vive en el programa.
+    EndIslands,
+    /// `distance_to_point` del End: distancia euclídea al origen, en `f32`.
+    DistanceToPoint,
 }
 
 /// Rejilla de esquinas de un nodo `interpolated` dentro de un chunk de 16×16.
@@ -132,6 +137,8 @@ pub struct DensityProgram {
     blended: Vec<BlendedFbm>,
     slots: Vec<SlotShape>,
     min_y: i32,
+    /// Islas exteriores del End, si el programa las usa.
+    end_islands: Option<EndIslands>,
 }
 
 /// Construye un `DensityProgram` a partir de árboles de `Density` ya resueltos.
@@ -147,6 +154,7 @@ pub struct DensityCompiler<'a> {
     slots: Vec<SlotShape>,
     min_y: i32,
     height: i32,
+    end_islands: Option<EndIslands>,
 }
 
 impl<'a> DensityCompiler<'a> {
@@ -164,7 +172,14 @@ impl<'a> DensityCompiler<'a> {
             slots: Vec::new(),
             min_y,
             height,
+            end_islands: None,
         }
+    }
+
+    /// Prepara `end_outer_islands` con la semilla del mundo. Sin esto, un árbol del
+    /// End no se puede compilar. El Nether no la necesita.
+    pub fn enable_end_islands(&mut self, seed: i64) {
+        self.end_islands = Some(EndIslands::new(seed));
     }
 
     /// Añade un árbol y devuelve su nodo raíz. Dos árboles iguales dan el mismo nodo.
@@ -187,6 +202,7 @@ impl<'a> DensityCompiler<'a> {
             blended: self.blended,
             slots: self.slots,
             min_y: self.min_y,
+            end_islands: self.end_islands,
         }
     }
 
@@ -256,11 +272,22 @@ impl<'a> DensityCompiler<'a> {
                 let uses_y = self.y(input);
                 self.intern(Op::Unary(*op, input), uses_y)
             }
-            Density::Round { op, input, multiple } => {
+            Density::Round {
+                op,
+                input,
+                multiple,
+            } => {
                 let input = self.node(input)?;
                 let multiple = self.node(multiple)?;
                 let uses_y = self.y(input) || self.y(multiple);
-                self.intern(Op::Round { op: *op, input, multiple }, uses_y)
+                self.intern(
+                    Op::Round {
+                        op: *op,
+                        input,
+                        multiple,
+                    },
+                    uses_y,
+                )
             }
             Density::Binary { op, left, right } => {
                 let left = self.node(left)?;
@@ -273,14 +300,26 @@ impl<'a> DensityCompiler<'a> {
                 let uses_y = self.y(input);
                 self.intern(Op::Clamp(input, *min, *max), uses_y)
             }
-            Density::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => {
+            Density::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+                shift_x,
+                shift_z,
+            } => {
                 let shift_x = self.node(shift_x)?;
                 let shift_z = self.node(shift_z)?;
                 let noise = self.noise_index(noise);
                 // Con `y_scale` 0 la coordenada `y` del ruido es siempre ±0, que da lo mismo.
                 let uses_y = *y_scale != 0.0 || self.y(shift_x) || self.y(shift_z);
                 self.intern(
-                    Op::Noise { noise, xz_scale: *xz_scale, y_scale: *y_scale, shift_x, shift_z },
+                    Op::Noise {
+                        noise,
+                        xz_scale: *xz_scale,
+                        y_scale: *y_scale,
+                        shift_x,
+                        shift_z,
+                    },
                     uses_y,
                 )
             }
@@ -292,7 +331,13 @@ impl<'a> DensityCompiler<'a> {
                 let noise = self.noise_index(noise);
                 self.intern(Op::ShiftB(noise), false)
             }
-            Density::Gradient { axis, from_coordinate, to_coordinate, from_value, to_value } => self.intern(
+            Density::Gradient {
+                axis,
+                from_coordinate,
+                to_coordinate,
+                from_value,
+                to_value,
+            } => self.intern(
                 Op::Gradient {
                     axis: *axis,
                     from_coordinate: *from_coordinate,
@@ -302,14 +347,24 @@ impl<'a> DensityCompiler<'a> {
                 },
                 *axis == Axis::Y,
             ),
-            Density::Lerp { alpha, first, second } => {
+            Density::Lerp {
+                alpha,
+                first,
+                second,
+            } => {
                 let alpha = self.node(alpha)?;
                 let first = self.node(first)?;
                 let second = self.node(second)?;
                 let uses_y = self.y(alpha) || self.y(first) || self.y(second);
                 self.intern(Op::Lerp(alpha, first, second), uses_y)
             }
-            Density::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
+            Density::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                when_in_range,
+                when_out_of_range,
+            } => {
                 let input = self.node(input)?;
                 let when_in_range = self.node(when_in_range)?;
                 let when_out_of_range = self.node(when_out_of_range)?;
@@ -325,7 +380,11 @@ impl<'a> DensityCompiler<'a> {
                     uses_y,
                 )
             }
-            Density::IntervalSelect { input, thresholds, functions } => {
+            Density::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
                 let input = self.node(input)?;
                 let mut uses_y = self.y(input);
                 let mut ids = Vec::with_capacity(functions.len());
@@ -343,12 +402,21 @@ impl<'a> DensityCompiler<'a> {
                     uses_y,
                 )
             }
-            Density::Interpolated { input, cell_size_xz, cell_size_y } => {
+            Density::Interpolated {
+                input,
+                cell_size_xz,
+                cell_size_y,
+            } => {
                 let input = self.node(input)?;
                 let (cell_xz, cell_y) = (*cell_size_xz, *cell_size_y);
                 // La rejilla se busca antes de crear el nodo: el mismo `input` y tamaño
                 // comparten rejilla (y nodo).
-                let probe = Op::Interpolated { input, cell_size_xz: cell_xz, cell_size_y: cell_y, slot: u32::MAX };
+                let probe = Op::Interpolated {
+                    input,
+                    cell_size_xz: cell_xz,
+                    cell_size_y: cell_y,
+                    slot: u32::MAX,
+                };
                 let mut probe_key = String::new();
                 let _ = write!(probe_key, "{probe:?}");
                 if let Some(&id) = self.dedup.get(&probe_key) {
@@ -365,21 +433,44 @@ impl<'a> DensityCompiler<'a> {
                     cell_y,
                     count_xz: if fits { 16 / cell_xz + 1 } else { 0 },
                     count_y: if fits { self.height / cell_y + 1 } else { 0 },
-                    shifts: (fits && (cell_xz as u32).is_power_of_two() && (cell_y as u32).is_power_of_two())
-                        .then(|| (cell_xz.trailing_zeros(), cell_y.trailing_zeros())),
+                    shifts: (fits
+                        && (cell_xz as u32).is_power_of_two()
+                        && (cell_y as u32).is_power_of_two())
+                    .then(|| (cell_xz.trailing_zeros(), cell_y.trailing_zeros())),
                 });
                 let id = self.ops.len() as NodeId;
-                self.ops.push(Op::Interpolated { input, cell_size_xz: cell_xz, cell_size_y: cell_y, slot });
+                self.ops.push(Op::Interpolated {
+                    input,
+                    cell_size_xz: cell_xz,
+                    cell_size_y: cell_y,
+                    slot,
+                });
                 self.uses_y.push(true);
                 self.dedup.insert(probe_key, id);
                 id
             }
-            Density::Slice { axis, coordinate, input } => {
+            Density::Slice {
+                axis,
+                coordinate,
+                input,
+            } => {
                 let input = self.node(input)?;
                 let uses_y = *axis != Axis::Y && self.y(input);
-                self.intern(Op::Slice { axis: *axis, coordinate: *coordinate, input }, uses_y)
+                self.intern(
+                    Op::Slice {
+                        axis: *axis,
+                        coordinate: *coordinate,
+                        input,
+                    },
+                    uses_y,
+                )
             }
-            Density::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
+            Density::FindTopSurface {
+                density,
+                upper_bound,
+                lower_bound,
+                cell_height,
+            } => {
                 let density = self.node(density)?;
                 let upper_bound = self.node(upper_bound)?;
                 self.intern(
@@ -396,7 +487,13 @@ impl<'a> DensityCompiler<'a> {
                 let (spline, uses_y) = self.spline(spline)?;
                 self.intern(Op::Spline(Box::new(spline)), uses_y)
             }
-            Density::OldBlendedNoise { xz_scale, y_scale, xz_factor, y_factor, smear_scale_multiplier } => {
+            Density::OldBlendedNoise {
+                xz_scale,
+                y_scale,
+                xz_factor,
+                y_factor,
+                smear_scale_multiplier,
+            } => {
                 let mut key = String::new();
                 let _ = write!(key, "{xz_scale:?} {y_scale:?} {xz_factor:?} {y_factor:?} {smear_scale_multiplier:?}");
                 let index = match self.blended_keys.iter().position(|stored| *stored == key) {
@@ -424,7 +521,17 @@ impl<'a> DensityCompiler<'a> {
                 };
                 self.intern(Op::Constant(value), false)
             }
-            Density::Other(kind) => return Err(format!("función no soportada en el overworld: {kind}")),
+            Density::Other(kind) => match kind.as_str() {
+                "end_outer_islands" => {
+                    if self.end_islands.is_none() {
+                        return Err("end_outer_islands sin semilla".to_owned());
+                    }
+                    // No depende de y: una muestra sirve para toda la columna.
+                    self.intern(Op::EndIslands, false)
+                }
+                "distance_to_point" => self.intern(Op::DistanceToPoint, true),
+                other => return Err(format!("función de densidad no soportada: {other}")),
+            },
         })
     }
 }
@@ -461,7 +568,10 @@ impl DensityScratch {
             .iter()
             .map(|shape| {
                 let size = (shape.count_xz * shape.count_xz * shape.count_y) as usize;
-                Grid { values: vec![0.0; size], stamps: vec![0; size] }
+                Grid {
+                    values: vec![0.0; size],
+                    stamps: vec![0; size],
+                }
             })
             .collect();
         Self {
@@ -515,7 +625,14 @@ impl DensityScratch {
 
     /// Valor de un nodo en un bloque.
     #[inline]
-    pub fn sample(&mut self, program: &DensityProgram, node: NodeId, x: i32, y: i32, z: i32) -> f32 {
+    pub fn sample(
+        &mut self,
+        program: &DensityProgram,
+        node: NodeId,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f32 {
         if x != self.x || y != self.y || z != self.z {
             self.enter(x, y, z);
         }
@@ -524,7 +641,14 @@ impl DensityScratch {
 
     /// Esquina de la rejilla de un nodo `interpolated` (posición de bloque de la esquina).
     /// La calcula una vez por chunk si cae dentro; si no, la calcula sin guardarla.
-    pub fn corner(&mut self, program: &DensityProgram, node: NodeId, x: i32, y: i32, z: i32) -> f32 {
+    pub fn corner(
+        &mut self,
+        program: &DensityProgram,
+        node: NodeId,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f32 {
         let Op::Interpolated { input, slot, .. } = program.ops[node as usize] else {
             return self.sample(program, node, x, y, z);
         };
@@ -533,7 +657,14 @@ impl DensityScratch {
 
     /// Índice en la rejilla de la esquina `(x, y, z)`, si cae dentro del chunk en curso.
     #[inline]
-    fn grid_index(&self, program: &DensityProgram, shape: SlotShape, x: i32, y: i32, z: i32) -> Option<usize> {
+    fn grid_index(
+        &self,
+        program: &DensityProgram,
+        shape: SlotShape,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> Option<usize> {
         let (min_x, min_z) = self.chunk?;
         if shape.count_xz == 0 || x < min_x || z < min_z || y < program.min_y {
             return None;
@@ -548,7 +679,15 @@ impl DensityScratch {
         }
     }
 
-    fn corner_value(&mut self, program: &DensityProgram, input: NodeId, slot: u32, x: i32, y: i32, z: i32) -> f32 {
+    fn corner_value(
+        &mut self,
+        program: &DensityProgram,
+        input: NodeId,
+        slot: u32,
+        x: i32,
+        y: i32,
+        z: i32,
+    ) -> f32 {
         let shape = program.slots[slot as usize];
         let index = self.grid_index(program, shape, x, y, z);
         self.corner_at(program, input, slot, index, x, y, z)
@@ -623,7 +762,16 @@ impl DensityScratch {
         let (cell_xz, cell_y) = (shape.cell_xz, shape.cell_y);
         let (base_x, base_y, base_z) = (x - in_cell_x, y - in_cell_y, z - in_cell_z);
         let base = k as usize * step_z + i as usize * step_x + j as usize;
-        let offsets = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)];
+        let offsets = [
+            (0, 0, 0),
+            (1, 0, 0),
+            (0, 1, 0),
+            (1, 1, 0),
+            (0, 0, 1),
+            (1, 0, 1),
+            (0, 1, 1),
+            (1, 1, 1),
+        ];
         let mut corners = [0.0; 8];
         for (corner, (dx, dy, dz)) in corners.iter_mut().zip(offsets) {
             let index = base + dx * step_x + dy + dz * step_z;
@@ -661,9 +809,24 @@ impl DensityScratch {
     ) -> [f32; 8] {
         let shape = program.slots[slot as usize];
         let (cell_xz, cell_y) = (shape.cell_xz, shape.cell_y);
-        let offsets = [(0, 0, 0), (1, 0, 0), (0, 1, 0), (1, 1, 0), (0, 0, 1), (1, 0, 1), (0, 1, 1), (1, 1, 1)];
+        let offsets = [
+            (0, 0, 0),
+            (1, 0, 0),
+            (0, 1, 0),
+            (1, 1, 0),
+            (0, 0, 1),
+            (1, 0, 1),
+            (0, 1, 1),
+            (1, 1, 1),
+        ];
         let base = self.grid_index(program, shape, base_x, base_y, base_z);
-        let far = self.grid_index(program, shape, base_x + cell_xz, base_y + cell_y, base_z + cell_xz);
+        let far = self.grid_index(
+            program,
+            shape,
+            base_x + cell_xz,
+            base_y + cell_y,
+            base_z + cell_xz,
+        );
         let mut corners = [0.0; 8];
         match (base, far) {
             (Some(base), Some(_)) => {
@@ -705,7 +868,11 @@ impl DensityScratch {
         if !program.memo[index] {
             return self.compute(program, node);
         }
-        let stamp = if program.uses_y[index] { self.point_stamp } else { self.column_stamp };
+        let stamp = if program.uses_y[index] {
+            self.point_stamp
+        } else {
+            self.column_stamp
+        };
         if self.stamps[index] == stamp {
             return self.values[index];
         }
@@ -747,7 +914,11 @@ impl DensityScratch {
                     UnaryOp::Sign => value.signum(),
                 }
             }
-            Op::Round { op, input, multiple } => {
+            Op::Round {
+                op,
+                input,
+                multiple,
+            } => {
                 let value = self.eval(program, *input);
                 let multiple = self.eval(program, *multiple);
                 if multiple == 0.0 {
@@ -782,7 +953,13 @@ impl DensityScratch {
                 }
             }
             Op::Clamp(input, min, max) => self.eval(program, *input).clamp(*min, *max),
-            Op::Noise { noise, xz_scale, y_scale, shift_x, shift_z } => {
+            Op::Noise {
+                noise,
+                xz_scale,
+                y_scale,
+                shift_x,
+                shift_z,
+            } => {
                 let shift_x = f64::from(self.eval(program, *shift_x));
                 let shift_z = f64::from(self.eval(program, *shift_z));
                 program.noises[*noise as usize].get(
@@ -792,12 +969,20 @@ impl DensityScratch {
                 )
             }
             Op::ShiftA(noise) => {
-                program.noises[*noise as usize].get(f64::from(x) * 0.25, 0.0, f64::from(z) * 0.25) * 4.0
+                program.noises[*noise as usize].get(f64::from(x) * 0.25, 0.0, f64::from(z) * 0.25)
+                    * 4.0
             }
             Op::ShiftB(noise) => {
-                program.noises[*noise as usize].get(f64::from(z) * 0.25, f64::from(x) * 0.25, 0.0) * 4.0
+                program.noises[*noise as usize].get(f64::from(z) * 0.25, f64::from(x) * 0.25, 0.0)
+                    * 4.0
             }
-            Op::Gradient { axis, from_coordinate, to_coordinate, from_value, to_value } => {
+            Op::Gradient {
+                axis,
+                from_coordinate,
+                to_coordinate,
+                from_value,
+                to_value,
+            } => {
                 let coordinate = match axis {
                     Axis::X => x,
                     Axis::Y => y,
@@ -822,7 +1007,13 @@ impl DensityScratch {
                     first + alpha * (second - first)
                 }
             }
-            Op::RangeChoice { input, min_inclusive, max_exclusive, when_in_range, when_out_of_range } => {
+            Op::RangeChoice {
+                input,
+                min_inclusive,
+                max_exclusive,
+                when_in_range,
+                when_out_of_range,
+            } => {
                 let value = self.eval(program, *input);
                 if value >= *min_inclusive && value < *max_exclusive {
                     self.eval(program, *when_in_range)
@@ -830,7 +1021,11 @@ impl DensityScratch {
                     self.eval(program, *when_out_of_range)
                 }
             }
-            Op::IntervalSelect { input, thresholds, functions } => {
+            Op::IntervalSelect {
+                input,
+                thresholds,
+                functions,
+            } => {
                 let value = self.eval(program, *input);
                 let mut index = functions.len() - 1;
                 for (position, threshold) in thresholds.iter().enumerate() {
@@ -841,26 +1036,53 @@ impl DensityScratch {
                 }
                 self.eval(program, functions[index])
             }
-            Op::Interpolated { input, cell_size_xz, cell_size_y, slot } => {
-                self.interpolated(program, *input, *cell_size_xz, *cell_size_y, *slot)
-            }
-            Op::Slice { axis, coordinate, input } => match axis {
+            Op::Interpolated {
+                input,
+                cell_size_xz,
+                cell_size_y,
+                slot,
+            } => self.interpolated(program, *input, *cell_size_xz, *cell_size_y, *slot),
+            Op::Slice {
+                axis,
+                coordinate,
+                input,
+            } => match axis {
                 Axis::X => self.eval_at(program, *input, *coordinate, y, z),
                 Axis::Y => self.eval_at(program, *input, x, *coordinate, z),
                 Axis::Z => self.eval_at(program, *input, x, y, *coordinate),
             },
-            Op::FindTopSurface { density, upper_bound, lower_bound, cell_height } => {
-                self.find_top_surface(program, *density, *upper_bound, *lower_bound, *cell_height)
-            }
+            Op::FindTopSurface {
+                density,
+                upper_bound,
+                lower_bound,
+                cell_height,
+            } => self.find_top_surface(program, *density, *upper_bound, *lower_bound, *cell_height),
             Op::Spline(spline) => self.spline(program, spline),
             Op::OldBlendedNoise(index) => program.blended[*index as usize].sample_lazy(x, y, z),
+            Op::EndIslands => program
+                .end_islands
+                .as_ref()
+                .expect("end_outer_islands compilado sin ruido")
+                .sample(x, z),
+            Op::DistanceToPoint => {
+                // La misma cuenta que `end_islands::eval_other`: el signo no cambia el cuadrado.
+                let (dx, dy, dz) = (-x as f32, -y as f32, -z as f32);
+                (dx * dx + dy * dy + dz * dz).sqrt()
+            }
         }
     }
 
     /// Un nodo `interpolated` en el punto actual (fuera de `compute` para que su marco de
     /// pila, con las esquinas, no pese en cada nodo sencillo).
     #[inline(never)]
-    fn interpolated(&mut self, program: &DensityProgram, input: NodeId, cell_xz: i32, cell_y: i32, slot: u32) -> f32 {
+    fn interpolated(
+        &mut self,
+        program: &DensityProgram,
+        input: NodeId,
+        cell_xz: i32,
+        cell_y: i32,
+        slot: u32,
+    ) -> f32 {
         let (x, y, z) = (self.x, self.y, self.z);
         if let Some(value) = self.interpolate_in_grid(program, input, slot, x, y, z) {
             return value;
@@ -885,7 +1107,14 @@ impl DensityScratch {
 
     /// `find_top_surface`: la primera celda desde arriba con densidad positiva.
     #[inline(never)]
-    fn find_top_surface(&mut self, program: &DensityProgram, density: NodeId, upper_bound: NodeId, lower_bound: i32, cell_height: i32) -> f32 {
+    fn find_top_surface(
+        &mut self,
+        program: &DensityProgram,
+        density: NodeId,
+        upper_bound: NodeId,
+        lower_bound: i32,
+        cell_height: i32,
+    ) -> f32 {
         let (x, z) = (self.x, self.z);
         let upper = self.eval_at(program, upper_bound, x, 0, z);
         let top_y = (f64::from(upper) / f64::from(cell_height)).floor() as i32 * cell_height;
@@ -905,11 +1134,19 @@ impl DensityScratch {
     fn spline(&mut self, program: &DensityProgram, spline: &CSpline) -> f32 {
         match spline {
             CSpline::Constant(value) => *value,
-            CSpline::Multipoint { coordinate, locations, values, derivatives } => {
+            CSpline::Multipoint {
+                coordinate,
+                locations,
+                values,
+                derivatives,
+            } => {
                 let input = self.eval(program, *coordinate);
                 // El inicio del intervalo es la última localización menor o igual que
                 // el valor: primera localización mayor, menos uno.
-                let count_above = locations.iter().filter(|location| input < **location).count();
+                let count_above = locations
+                    .iter()
+                    .filter(|location| input < **location)
+                    .count();
                 let lower = locations.len() - count_above;
                 let last = locations.len() - 1;
                 if lower == 0 {
@@ -977,16 +1214,38 @@ mod tests {
             ("erosion", router.erosion.clone()),
             ("depth", router.depth.clone()),
             ("ridges", router.ridges.clone()),
-            ("preliminary", world.resolved("minecraft:overworld/preliminary_surface_level").unwrap()),
-            ("copper", world.resolved("minecraft:overworld/ore_vein/copper_density").unwrap()),
-            ("noodle", world.resolved("minecraft:overworld/caves/noodle").unwrap()),
+            (
+                "preliminary",
+                world
+                    .resolved("minecraft:overworld/preliminary_surface_level")
+                    .unwrap(),
+            ),
+            (
+                "copper",
+                world
+                    .resolved("minecraft:overworld/ore_vein/copper_density")
+                    .unwrap(),
+            ),
+            (
+                "noodle",
+                world.resolved("minecraft:overworld/caves/noodle").unwrap(),
+            ),
         ];
         let mut compiler = DensityCompiler::new(&world, -64, 384);
-        let ids: Vec<NodeId> = trees.iter().map(|(_, tree)| compiler.add(tree).unwrap()).collect();
+        let ids: Vec<NodeId> = trees
+            .iter()
+            .map(|(_, tree)| compiler.add(tree).unwrap())
+            .collect();
         let program = compiler.finish();
         let mut scratch = DensityScratch::new(&program);
         scratch.set_chunk(3, -2);
-        let mut points = vec![(0, 64, 0), (1000, -30, 2000), (-9999, 300, 999), (5, 5, 5), (255, -64, 255)];
+        let mut points = vec![
+            (0, 64, 0),
+            (1000, -30, 2000),
+            (-9999, 300, 999),
+            (5, 5, 5),
+            (255, -64, 255),
+        ];
         for y in (-64..320).step_by(7) {
             points.push((3 * 16 + 5, y, -2 * 16 + 9));
             points.push((3 * 16 + 4, y, -2 * 16 + 8));
@@ -995,8 +1254,70 @@ mod tests {
             for ((name, tree), id) in trees.iter().zip(&ids) {
                 let expected = world.eval(tree, x, y, z);
                 let got = scratch.sample(&program, *id, x, y, z);
-                assert_eq!(got.to_bits(), expected.to_bits(), "{name} en ({x}, {y}, {z}): {got} contra {expected}");
+                assert_eq!(
+                    got.to_bits(),
+                    expected.to_bits(),
+                    "{name} en ({x}, {y}, {z}): {got} contra {expected}"
+                );
             }
+        }
+    }
+
+    /// Nether y End, incluidas las islas (`end_outer_islands`) y la distancia al origen.
+    #[test]
+    fn nether_and_end_match_the_tree_interpreter_bit_for_bit() {
+        let Some(root) = game_data_dir() else {
+            eprintln!("sin MC_DATA_DIR: prueba omitida");
+            return;
+        };
+        let seed = 12_345i64;
+        let world = Arc::new(VanillaWorldgen::load(&root, seed).expect("generador"));
+        for (settings, min_y, height) in [("nether", 0, 128), ("end", 0, 128)] {
+            let router = Router::build(&world, settings).expect("router");
+            let trees = [
+                ("final_density", router.final_density.clone()),
+                ("temperature", router.temperature.clone()),
+                ("vegetation", router.vegetation.clone()),
+                ("continents", router.continents.clone()),
+                ("erosion", router.erosion.clone()),
+                ("depth", router.depth.clone()),
+                ("ridges", router.ridges.clone()),
+            ];
+            let mut compiler = DensityCompiler::new(&world, min_y, height);
+            if settings == "end" {
+                compiler.enable_end_islands(seed);
+            }
+            let ids: Vec<NodeId> = trees
+                .iter()
+                .map(|(_, tree)| compiler.add(tree).unwrap())
+                .collect();
+            let program = compiler.finish();
+            let mut scratch = DensityScratch::new(&program);
+            scratch.set_chunk(2, -1);
+            let mut points = vec![
+                (0, 32, 0),
+                (8, 64, 8),
+                (64, 1, -32),
+                (2000, 40, -1500),
+                (1100, 20, 25),
+            ];
+            for y in (0..128).step_by(9) {
+                points.push((2 * 16 + 5, y, -1 * 16 + 9));
+                points.push((2 * 16 + 4, y, -1 * 16 + 8));
+            }
+            crate::domain::dimensions::end_islands::with_seed(seed, || {
+                for &(x, y, z) in &points {
+                    for ((name, tree), id) in trees.iter().zip(&ids) {
+                        let expected = world.eval(tree, x, y, z);
+                        let got = scratch.sample(&program, *id, x, y, z);
+                        assert_eq!(
+                            got.to_bits(),
+                            expected.to_bits(),
+                            "{settings} {name} en ({x}, {y}, {z}): {got} contra {expected}"
+                        );
+                    }
+                }
+            });
         }
     }
 }

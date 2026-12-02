@@ -45,7 +45,10 @@ fn to_tag(name: &str, player: &StoredPlayer) -> io::Result<Tag> {
         let item_name = item_registry::item_name(*item)
             .ok_or_else(|| invalid(format!("objeto {item} sin nombre en el registro")))?;
         let mut entry = vec![
-            ("Slot".into(), Tag::Byte(i8::try_from(*slot).map_err(|_| invalid("casilla fuera de rango"))?)),
+            (
+                "Slot".into(),
+                Tag::Byte(i8::try_from(*slot).map_err(|_| invalid("casilla fuera de rango"))?),
+            ),
             ("id".into(), Tag::String(format!("minecraft:{item_name}"))),
             ("count".into(), Tag::Int(*count)),
         ];
@@ -61,8 +64,14 @@ fn to_tag(name: &str, player: &StoredPlayer) -> io::Result<Tag> {
             "Pos".into(),
             Tag::List(vec![Tag::Double(p.x), Tag::Double(p.y), Tag::Double(p.z)]),
         ),
-        ("Rotation".into(), Tag::List(vec![Tag::Float(p.yaw), Tag::Float(p.pitch)])),
-        ("Dimension".into(), Tag::String(player.dimension.key().into())),
+        (
+            "Rotation".into(),
+            Tag::List(vec![Tag::Float(p.yaw), Tag::Float(p.pitch)]),
+        ),
+        (
+            "Dimension".into(),
+            Tag::String(player.dimension.key().into()),
+        ),
         ("playerGameType".into(), Tag::Int(player.mode)),
         ("Health".into(), Tag::Float(player.health)),
         ("foodLevel".into(), Tag::Int(player.food)),
@@ -75,7 +84,10 @@ fn to_tag(name: &str, player: &StoredPlayer) -> io::Result<Tag> {
         entries.push((
             "respawn".into(),
             Tag::Compound(vec![
-                ("dimension".into(), Tag::String(point.dimension.key().into())),
+                (
+                    "dimension".into(),
+                    Tag::String(point.dimension.key().into()),
+                ),
                 (
                     "pos".into(),
                     Tag::List(vec![
@@ -95,7 +107,11 @@ fn doubles(tag: Option<&Tag>, key: &str) -> io::Result<Vec<f64>> {
     tag.and_then(Tag::as_list)
         .ok_or_else(|| invalid(format!("falta {key}")))?
         .iter()
-        .map(|value| value.as_double().ok_or_else(|| invalid(format!("{key} no numérico"))))
+        .map(|value| {
+            value
+                .as_double()
+                .ok_or_else(|| invalid(format!("{key} no numérico")))
+        })
         .collect()
 }
 
@@ -113,16 +129,30 @@ fn from_tag(root: &Tag) -> io::Result<(String, StoredPlayer)> {
     let [yaw, pitch] = rot[..] else {
         return Err(invalid("Rotation debe tener dos valores"));
     };
-    let dimension_key = root.get("Dimension").and_then(Tag::as_str).ok_or_else(|| invalid("falta Dimension"))?;
-    let dimension = Dimension::from_key(dimension_key).ok_or_else(|| invalid("dimensión desconocida"))?;
+    let dimension_key = root
+        .get("Dimension")
+        .and_then(Tag::as_str)
+        .ok_or_else(|| invalid("falta Dimension"))?;
+    let dimension =
+        Dimension::from_key(dimension_key).ok_or_else(|| invalid("dimensión desconocida"))?;
     let mut items = Vec::new();
     let mut item_components = Vec::new();
     for entry in root.get("Inventory").and_then(Tag::as_list).unwrap_or(&[]) {
-        let slot = entry.get("Slot").and_then(Tag::as_int).ok_or_else(|| invalid("Slot"))?;
-        let id = entry.get("id").and_then(Tag::as_str).ok_or_else(|| invalid("id de objeto"))?;
+        let slot = entry
+            .get("Slot")
+            .and_then(Tag::as_int)
+            .ok_or_else(|| invalid("Slot"))?;
+        let id = entry
+            .get("id")
+            .and_then(Tag::as_str)
+            .ok_or_else(|| invalid("id de objeto"))?;
         let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-        let item = item_registry::item_id(bare).ok_or_else(|| invalid(format!("objeto desconocido {id}")))?;
-        let count = entry.get("count").and_then(Tag::as_int).ok_or_else(|| invalid("count"))?;
+        let item = item_registry::item_id(bare)
+            .ok_or_else(|| invalid(format!("objeto desconocido {id}")))?;
+        let count = entry
+            .get("count")
+            .and_then(Tag::as_int)
+            .ok_or_else(|| invalid("count"))?;
         let slot = usize::try_from(slot).map_err(|_| invalid("casilla negativa"))?;
         if let Some(text) = entry.get("crate_components").and_then(Tag::as_str) {
             item_components.push((slot, text.to_owned()));
@@ -132,13 +162,20 @@ fn from_tag(root: &Tag) -> io::Result<(String, StoredPlayer)> {
     let respawn = match root.get("respawn") {
         None => None,
         Some(point) => {
-            let key = point.get("dimension").and_then(Tag::as_str).ok_or_else(|| invalid("respawn.dimension"))?;
-            let at = point.get("pos").and_then(Tag::as_list).ok_or_else(|| invalid("respawn.pos"))?;
+            let key = point
+                .get("dimension")
+                .and_then(Tag::as_str)
+                .ok_or_else(|| invalid("respawn.dimension"))?;
+            let at = point
+                .get("pos")
+                .and_then(Tag::as_list)
+                .ok_or_else(|| invalid("respawn.pos"))?;
             let [px, py, pz] = at else {
                 return Err(invalid("respawn.pos debe tener tres valores"));
             };
             Some(RespawnPoint {
-                dimension: Dimension::from_key(key).ok_or_else(|| invalid("respawn.dimension desconocida"))?,
+                dimension: Dimension::from_key(key)
+                    .ok_or_else(|| invalid("respawn.dimension desconocida"))?,
                 position: BlockCoord::new(
                     px.as_int().ok_or_else(|| invalid("respawn.x"))?,
                     py.as_int().ok_or_else(|| invalid("respawn.y"))?,
@@ -155,11 +192,20 @@ fn from_tag(root: &Tag) -> io::Result<(String, StoredPlayer)> {
             yaw: yaw as f32,
             pitch: pitch as f32,
         },
-        mode: root.get("playerGameType").and_then(Tag::as_int).unwrap_or(1),
+        mode: root
+            .get("playerGameType")
+            .and_then(Tag::as_int)
+            .unwrap_or(1),
         health: root.get("Health").and_then(Tag::as_float).unwrap_or(20.0),
         food: root.get("foodLevel").and_then(Tag::as_int).unwrap_or(20),
-        saturation: root.get("foodSaturationLevel").and_then(Tag::as_float).unwrap_or(5.0),
-        exhaustion: root.get("foodExhaustionLevel").and_then(Tag::as_float).unwrap_or(0.0),
+        saturation: root
+            .get("foodSaturationLevel")
+            .and_then(Tag::as_float)
+            .unwrap_or(5.0),
+        exhaustion: root
+            .get("foodExhaustionLevel")
+            .and_then(Tag::as_float)
+            .unwrap_or(0.0),
         items,
         dimension,
         respawn,
@@ -189,7 +235,9 @@ pub fn load_dir(dir: &Path) -> io::Result<HashMap<String, StoredPlayer>> {
         }
         let (name, player) = nbt_file::read_gzip(&path)
             .and_then(|tag| from_tag(&tag))
-            .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
         players.insert(name, player);
     }
     Ok(players)
@@ -221,7 +269,13 @@ mod tests {
     fn a_player_survives_a_write_and_a_read() -> io::Result<()> {
         let dir = std::env::temp_dir().join(format!("crate-player-nbt-{}", std::process::id()));
         let player = StoredPlayer {
-            position: StoredPosition { x: 1.5, y: 64.0, z: -3.25, yaw: 90.0, pitch: 10.0 },
+            position: StoredPosition {
+                x: 1.5,
+                y: 64.0,
+                z: -3.25,
+                yaw: 90.0,
+                pitch: 10.0,
+            },
             mode: 0,
             health: 12.5,
             food: 17,

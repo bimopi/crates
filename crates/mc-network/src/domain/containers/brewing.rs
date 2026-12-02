@@ -12,7 +12,10 @@ use crate::domain::item_stack::ItemStack;
 pub fn accepts(slot: usize, stack: ItemStack) -> bool {
     let name = item_name(stack.item_id).unwrap_or("");
     match slot {
-        0..=2 => matches!(name, "potion" | "splash_potion" | "lingering_potion" | "glass_bottle"),
+        0..=2 => matches!(
+            name,
+            "potion" | "splash_potion" | "lingering_potion" | "glass_bottle"
+        ),
         3 => super::stations::is_brewing_ingredient(stack),
         _ => name == "blaze_powder",
     }
@@ -32,22 +35,27 @@ pub fn brew(recipes: &Recipes, input: ItemStack, reagent: ItemStack) -> Option<I
         return None;
     }
     let potion = potion_of(input);
-    recipes.entries.iter().find_map(|entry| match &entry.recipe {
-        Recipe::Brewing {
-            input: item,
-            potions,
-            reagent: wanted,
-            output,
-        } if item.test(input)
-            && wanted.test(reagent)
-            && potions
-                .as_ref()
-                .is_none_or(|potions| potion.as_ref().is_some_and(|potion| potions.contains(potion))) =>
-        {
-            Some(output.create())
-        }
-        _ => None,
-    })
+    recipes
+        .entries
+        .iter()
+        .find_map(|entry| match &entry.recipe {
+            Recipe::Brewing {
+                input: item,
+                potions,
+                reagent: wanted,
+                output,
+            } if item.test(input)
+                && wanted.test(reagent)
+                && potions.as_ref().is_none_or(|potions| {
+                    potion
+                        .as_ref()
+                        .is_some_and(|potion| potions.contains(potion))
+                }) =>
+            {
+                Some(output.create())
+            }
+            _ => None,
+        })
 }
 
 fn is_brewable(recipes: &Recipes, entity: &BlockEntity) -> bool {
@@ -59,7 +67,10 @@ fn is_brewable(recipes: &Recipes, entity: &BlockEntity) -> bool {
 pub fn tick(entity: &mut BlockEntity, recipes: &Recipes) -> bool {
     let mut changed = false;
     let fuel = entity.items[4];
-    if entity.brewing.fuel <= 0 && item_name(fuel.item_id) == Some("blaze_powder") && !fuel.is_empty() {
+    if entity.brewing.fuel <= 0
+        && item_name(fuel.item_id) == Some("blaze_powder")
+        && !fuel.is_empty()
+    {
         entity.brewing.fuel = BLAZE_POWDER_USES;
         entity.items[4] = fuel.shrink(1);
         changed = true;
@@ -151,8 +162,14 @@ mod tests {
         for _ in 0..BREWING_TIME {
             tick(&mut stand, &recipes);
         }
-        assert_eq!(potion_of(stand.items[0]).as_deref(), Some("minecraft:awkward"));
-        assert_eq!(potion_of(stand.items[2]).as_deref(), Some("minecraft:awkward"));
+        assert_eq!(
+            potion_of(stand.items[0]).as_deref(),
+            Some("minecraft:awkward")
+        );
+        assert_eq!(
+            potion_of(stand.items[2]).as_deref(),
+            Some("minecraft:awkward")
+        );
         assert!(stand.items[1].is_empty());
         assert!(stand.items[3].is_empty());
     }

@@ -242,13 +242,10 @@ impl mc_network::ports::ContainerLoot for ChestLoot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn drops() -> Option<LootBlockDrops> {
-        let root =
-            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-        root.is_dir()
-            .then(|| LootBlockDrops::load(&root).expect("carga").0)
+        let root = mc_network::adapters::data_pack::game_data_dir()?;
+        Some(LootBlockDrops::load(&root).expect("carga").0)
     }
 
     fn break_with(drops: &LootBlockDrops, state: i32, held_item: Option<i32>) -> Vec<ItemStack> {

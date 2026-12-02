@@ -71,7 +71,10 @@ mod tests {
         assert_eq!(interaction(on), Interaction::Toggle(off));
         assert_eq!(interaction(off), Interaction::Toggle(on));
         for &(from, to) in LEVER_TOGGLES {
-            assert!(LEVER_TOGGLES.contains(&(to, from)), "la palanca {from} no vuelve");
+            assert!(
+                LEVER_TOGGLES.contains(&(to, from)),
+                "la palanca {from} no vuelve"
+            );
         }
     }
 

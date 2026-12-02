@@ -9,8 +9,8 @@
 //! (creativo) con su tamaño delimitado y se guarda tal cual (`Component::Raw`), así
 //! que vuelve al cliente idéntico aunque el servidor no lo entienda.
 
-mod interner;
 pub mod enchantment_ids;
+mod interner;
 pub mod text_format;
 
 pub use interner::ComponentsRef;
@@ -138,7 +138,11 @@ impl Enchantments {
             return;
         }
         let level = level.min(255);
-        match self.0.iter_mut().find(|(enchantment, _)| *enchantment == name) {
+        match self
+            .0
+            .iter_mut()
+            .find(|(enchantment, _)| *enchantment == name)
+        {
             Some(entry) => entry.1 = level,
             None => self.0.push((name, level)),
         }
@@ -186,7 +190,10 @@ pub enum Component {
     /// Contenido de una caja de shulker o similar: casillas en orden, vacías incluidas.
     Container(Vec<ItemStack>),
     /// Un componente que el servidor no interpreta, con su valor tal como llegó.
-    Raw { type_id: i32, bytes: Vec<u8> },
+    Raw {
+        type_id: i32,
+        bytes: Vec<u8>,
+    },
 }
 
 impl Component {
@@ -237,7 +244,9 @@ pub struct DataComponentPatch {
 
 impl DataComponentPatch {
     pub const fn new() -> Self {
-        Self { entries: Vec::new() }
+        Self {
+            entries: Vec::new(),
+        }
     }
 
     pub fn is_empty(&self) -> bool {

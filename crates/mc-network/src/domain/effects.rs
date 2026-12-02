@@ -195,7 +195,11 @@ impl ActiveEffects {
         if incoming.effect.is_instant() {
             return None;
         }
-        match self.effects.iter_mut().find(|active| active.effect == incoming.effect) {
+        match self
+            .effects
+            .iter_mut()
+            .find(|active| active.effect == incoming.effect)
+        {
             None => {
                 self.effects.push(incoming);
                 Some(incoming)
@@ -274,14 +278,19 @@ impl ActiveEffects {
                 out.expired.push(active.effect);
             }
         }
-        self.effects.retain(|active| !out.expired.contains(&active.effect));
+        self.effects
+            .retain(|active| !out.expired.contains(&active.effect));
         out
     }
 
     /// Daño extra al pegar: Fuerza +3 por nivel y Debilidad −4 por nivel (`ATTACK_DAMAGE`).
     pub fn attack_bonus(&self) -> f32 {
-        let strength = self.amplifier(Effect::STRENGTH).map_or(0, |amp| 3 * (amp + 1));
-        let weakness = self.amplifier(Effect::WEAKNESS).map_or(0, |amp| 4 * (amp + 1));
+        let strength = self
+            .amplifier(Effect::STRENGTH)
+            .map_or(0, |amp| 3 * (amp + 1));
+        let weakness = self
+            .amplifier(Effect::WEAKNESS)
+            .map_or(0, |amp| 4 * (amp + 1));
         (strength - weakness) as f32
     }
 
@@ -418,7 +427,10 @@ mod tests {
 
     #[test]
     fn effect_ids_follow_the_registry() {
-        assert_eq!(Effect::from_name("minecraft:regeneration"), Some(Effect::REGENERATION));
+        assert_eq!(
+            Effect::from_name("minecraft:regeneration"),
+            Some(Effect::REGENERATION)
+        );
         assert_eq!(Effect::POISON.name(), Some("poison"));
         assert_eq!(Effect(39).name(), Some("breath_of_the_nautilus"));
         assert_eq!(potion_id("strong_healing"), Some(25));
@@ -447,7 +459,9 @@ mod tests {
     fn poison_never_kills_and_wither_does_damage() {
         let mut effects = ActiveEffects::default();
         effects.add(EffectInstance::new(Effect::POISON, 900, 0));
-        let at_one = (0..100).map(|_| effects.tick(1.0, 20.0, 0.0).poison).sum::<f32>();
+        let at_one = (0..100)
+            .map(|_| effects.tick(1.0, 20.0, 0.0).poison)
+            .sum::<f32>();
         assert_eq!(at_one, 0.0);
         let mut effects = ActiveEffects::default();
         effects.add(EffectInstance::new(Effect::WITHER, 80, 0));
@@ -458,8 +472,12 @@ mod tests {
     #[test]
     fn a_stronger_effect_replaces_and_a_longer_equal_one_extends() {
         let mut effects = ActiveEffects::default();
-        assert!(effects.add(EffectInstance::new(Effect::STRENGTH, 100, 0)).is_some());
-        assert!(effects.add(EffectInstance::new(Effect::STRENGTH, 50, 0)).is_none());
+        assert!(effects
+            .add(EffectInstance::new(Effect::STRENGTH, 100, 0))
+            .is_some());
+        assert!(effects
+            .add(EffectInstance::new(Effect::STRENGTH, 50, 0))
+            .is_none());
         assert_eq!(effects.get(Effect::STRENGTH).unwrap().duration, 100);
         effects.add(EffectInstance::new(Effect::STRENGTH, 300, 0));
         assert_eq!(effects.get(Effect::STRENGTH).unwrap().duration, 300);
@@ -468,14 +486,19 @@ mod tests {
         assert_eq!(effects.attack_bonus(), 6.0);
         effects.add(EffectInstance::new(Effect::WEAKNESS, 20, 0));
         assert_eq!(effects.attack_bonus(), 2.0);
-        assert!(effects.add(EffectInstance::new(Effect::INSTANT_HEALTH, 1, 0)).is_none());
+        assert!(effects
+            .add(EffectInstance::new(Effect::INSTANT_HEALTH, 1, 0))
+            .is_none());
     }
 
     #[test]
     fn instant_effects_heal_and_harm_by_level() {
         assert_eq!(instant(Effect::INSTANT_HEALTH, 0), Some(Instant::Heal(4.0)));
         assert_eq!(instant(Effect::INSTANT_HEALTH, 1), Some(Instant::Heal(8.0)));
-        assert_eq!(instant(Effect::INSTANT_DAMAGE, 1), Some(Instant::Harm(12.0)));
+        assert_eq!(
+            instant(Effect::INSTANT_DAMAGE, 1),
+            Some(Instant::Harm(12.0))
+        );
         assert_eq!(instant(Effect::POISON, 0), None);
     }
 
@@ -484,7 +507,10 @@ mod tests {
         let mut effects = ActiveEffects::default();
         effects.add(EffectInstance::new(Effect::ABSORPTION, 2400, 0));
         assert!(effects.tick(20.0, 20.0, 4.0).expired.is_empty());
-        assert_eq!(effects.tick(20.0, 20.0, 0.0).expired, vec![Effect::ABSORPTION]);
+        assert_eq!(
+            effects.tick(20.0, 20.0, 0.0).expired,
+            vec![Effect::ABSORPTION]
+        );
         assert_eq!(ActiveEffects::absorption_on_start(1), 8.0);
     }
 }

@@ -37,7 +37,9 @@ pub fn next_step(
             break;
         }
         expanded += 1;
-        if (node.0 - origin.0).abs() > HORIZONTAL_LIMIT || (node.2 - origin.2).abs() > HORIZONTAL_LIMIT {
+        if (node.0 - origin.0).abs() > HORIZONTAL_LIMIT
+            || (node.2 - origin.2).abs() > HORIZONTAL_LIMIT
+        {
             continue;
         }
         for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
@@ -134,7 +136,19 @@ mod tests {
 
     #[test]
     fn a_passive_does_not_step_off_a_cliff_a_monster_can() {
-        let cliff = |x, y, _z| if x >= 1 { if y < 62 { SOLID } else { AIR } } else if y < 64 { SOLID } else { AIR };
+        let cliff = |x, y, _z| {
+            if x >= 1 {
+                if y < 62 {
+                    SOLID
+                } else {
+                    AIR
+                }
+            } else if y < 64 {
+                SOLID
+            } else {
+                AIR
+            }
+        };
         assert!(next_step((0, 64, 0), (2, 0), 2, false, cliff).is_none());
         let down = next_step((0, 64, 0), (2, 0), 2, true, cliff).unwrap();
         assert_eq!(down.0, 1);

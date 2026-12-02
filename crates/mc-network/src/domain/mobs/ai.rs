@@ -58,7 +58,11 @@ fn horizontal_distance_sq(mob: &Mob, target: &MobTarget) -> f64 {
 }
 
 fn distance_sq(mob: &Mob, target: &MobTarget) -> f64 {
-    let dy = if target.y.is_nan() { 0.0 } else { target.y - mob.y };
+    let dy = if target.y.is_nan() {
+        0.0
+    } else {
+        target.y - mob.y
+    };
     horizontal_distance_sq(mob, target) + dy * dy
 }
 
@@ -78,9 +82,14 @@ pub fn choose_target(mob: &Mob, players: &[MobTarget], day: bool) -> Option<i32>
         return None;
     }
     let range = mob.kind.stats().follow_range;
-    let in_range = |player: &&MobTarget| player.vulnerable && distance_sq(mob, player) <= range * range;
+    let in_range =
+        |player: &&MobTarget| player.vulnerable && distance_sq(mob, player) <= range * range;
     if let Some(provoker) = mob.provoked_by {
-        if let Some(player) = players.iter().find(|player| player.entity_id == provoker).filter(in_range) {
+        if let Some(player) = players
+            .iter()
+            .find(|player| player.entity_id == provoker)
+            .filter(in_range)
+        {
             return Some(player.entity_id);
         }
         if mob.kind.stats().temper == Temper::Neutral {
@@ -130,7 +139,11 @@ pub fn stared_at(mob: &Mob, player: &MobTarget) -> bool {
     }
     let yaw = f64::from(player.yaw).to_radians();
     let pitch = f64::from(player.pitch).to_radians();
-    let view = (-yaw.sin() * pitch.cos(), -pitch.sin(), yaw.cos() * pitch.cos());
+    let view = (
+        -yaw.sin() * pitch.cos(),
+        -pitch.sin(),
+        yaw.cos() * pitch.cos(),
+    );
     let eye = (player.x, player.y + 1.62, player.z);
     let head = (mob.x, mob.y + 2.55, mob.z);
     let to = (head.0 - eye.0, head.1 - eye.1, head.2 - eye.2);
@@ -160,7 +173,9 @@ pub fn skeleton_inaccuracy(difficulty: i32) -> f64 {
 pub fn creeper_swell(current: i32, distance_to_target: Option<f64>) -> i32 {
     match distance_to_target {
         Some(distance) if distance < CREEPER_START => (current + 1).min(CREEPER_FUSE),
-        Some(distance) if distance <= CREEPER_CANCEL && current > 0 => (current + 1).min(CREEPER_FUSE),
+        Some(distance) if distance <= CREEPER_CANCEL && current > 0 => {
+            (current + 1).min(CREEPER_FUSE)
+        }
         _ => (current - 1).max(0),
     }
 }

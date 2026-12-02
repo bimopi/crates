@@ -4,7 +4,11 @@
 //! traductor y comprueba campo a campo el formato de 26.2 / 26.1 descrito en
 //! ViaVersion (`Protocol26_2To26_3`, `EntityPacketRewriter26_3`, `Protocol26_1To26_2`).
 
+use mc_commands::application::{argument, literal, CommandContext, CommandDispatcher};
+use mc_commands::domain::arguments::ArgumentType;
+use mc_commands::domain::error::CommandResult;
 use mc_commands::domain::text::Text;
+use mc_commands::ports::CommandSource;
 use mc_network::application::codec::packet::encode_clientbound;
 use mc_network::domain::flat_world::SECTION_COUNT;
 use mc_network::domain::light::{ChunkLight, LIGHT_SECTIONS};
@@ -472,4 +476,126 @@ fn nbt_bytes(reader: &mut Reader<'_>) -> Vec<u8> {
     let start = reader.position();
     skip_network_nbt(reader).unwrap();
     reader.since(start).to_vec()
+}
+
+struct Quiet;
+
+impl CommandSource for Quiet {
+    fn permission_level(&self) -> u8 {
+        2
+    }
+}
+
+fn noop(_: &mut Quiet, _: &CommandContext) -> CommandResult {
+    Ok(1)
+}
+
+fn no_suggestions(_: &Quiet, _: &CommandContext) -> Vec<String> {
+    Vec::new()
+}
+
+/// El árbol que escribe el dispatcher, con los tipos que usa la sesión.
+#[test]
+fn the_command_tree_reaches_26_2_and_26_1() {
+    let mut dispatcher = CommandDispatcher::<Quiet>::new();
+    dispatcher
+        .register(literal("say").then(argument("message", ArgumentType::Message).executes(noop)));
+    dispatcher.register(
+        literal("effect").then(
+            argument(
+                "effect",
+                ArgumentType::Resource {
+                    registry: "minecraft:mob_effect",
+                },
+            )
+            .executes(noop),
+        ),
+    );
+    dispatcher.register(
+        literal("give").then(argument("count", ArgumentType::integer_range(1, 64)).executes(noop)),
+    );
+    dispatcher
+        .register(literal("tp").then(argument("targets", ArgumentType::players()).executes(noop)));
+    dispatcher.register(
+        literal("time").then(argument("time", ArgumentType::Time { min: 0 }).executes(noop)),
+    );
+    dispatcher.register(
+        literal("gamemode").then(argument("gamemode", ArgumentType::GameMode).executes(noop)),
+    );
+    dispatcher
+        .register(literal("team").then(argument("color", ArgumentType::TeamColor).executes(noop)));
+    dispatcher.register(
+        literal("pardon").then(
+            argument("targets", ArgumentType::GameProfile)
+                .suggests(no_suggestions)
+                .executes(noop),
+        ),
+    );
+    let encoded = encode(&ClientboundPacket::Server(ServerPacket::Commands {
+        body: dispatcher.wire_body(2),
+    }));
+    for target in [JavaTarget::V26_2, JavaTarget::V26_1] {
+        let mut translator = playing(target);
+        let out = only(translator.clientbound(&encoded).unwrap());
+        assert_eq!(
+            out[0] as i32,
+            id_of(target.play_clientbound(), "COMMANDS").unwrap()
+        );
+        assert_eq!(out, encoded, "{target:?}: estos tipos conservan el id");
+    }
+}
+
+/// `uuid` baja de puesto y un tipo que solo existe en 26.3 se ve como texto.
+#[test]
+fn command_argument_ids_follow_the_client_registry() {
+    let mut body = vec![4];
+    body.extend_from_slice(&[0x00, 3, 1, 2, 3]);
+    push_argument(&mut body, "who", 61);
+    push_argument(&mut body, "anim", 60);
+    push_argument(&mut body, "color", 16);
+    body.push(0);
+    let encoded = encode(&ClientboundPacket::Server(ServerPacket::Commands { body }));
+    for target in [JavaTarget::V26_2, JavaTarget::V26_1] {
+        let mut translator = playing(target);
+        let out = only(translator.clientbound(&encoded).unwrap());
+        let mut reader = Reader::new(&out);
+        assert_eq!(
+            reader.varint().unwrap(),
+            id_of(target.play_clientbound(), "COMMANDS").unwrap()
+        );
+        assert_eq!(reader.varint().unwrap(), 4);
+        assert_eq!(reader.u8().unwrap(), 0);
+        assert_eq!(reader.varint().unwrap(), 3);
+        reader.varint().unwrap();
+        reader.varint().unwrap();
+        reader.varint().unwrap();
+        assert_eq!(argument_type(&mut reader, "who"), 56);
+        assert_eq!(argument_type(&mut reader, "anim"), 5);
+        assert_eq!(reader.varint().unwrap(), 1, "string entrecomillado");
+        assert_eq!(argument_type(&mut reader, "color"), 16);
+        assert_eq!(reader.varint().unwrap(), 0);
+        assert!(reader.is_empty());
+    }
+
+    let mut unknown = vec![1, 0x02, 0, 1, b'x', 99, 0];
+    let encoded = encode(&ClientboundPacket::Server(ServerPacket::Commands {
+        body: unknown.split_off(0),
+    }));
+    let mut translator = playing(JavaTarget::V26_2);
+    assert!(translator.clientbound(&encoded).unwrap().is_empty());
+    assert_eq!(translator.dropped.get("COMMANDS").copied(), Some(1));
+}
+
+fn push_argument(body: &mut Vec<u8>, name: &str, argument_type: i32) {
+    body.push(0x02);
+    body.push(0);
+    write_string(body, name);
+    write_varint(body, argument_type);
+}
+
+fn argument_type(reader: &mut Reader<'_>, name: &str) -> i32 {
+    assert_eq!(reader.u8().unwrap(), 0x02);
+    assert_eq!(reader.varint().unwrap(), 0);
+    assert_eq!(reader.string().unwrap(), name);
+    reader.varint().unwrap()
 }

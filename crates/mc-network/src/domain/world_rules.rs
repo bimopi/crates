@@ -179,19 +179,28 @@ mod tests {
         assert!(rules.under_spawn_protection(BlockCoord::new(16, 70, -16), false));
         assert!(!rules.under_spawn_protection(BlockCoord::new(17, 70, 0), false));
         assert!(!rules.under_spawn_protection(BlockCoord::new(0, 70, 0), true));
-        let off = WorldRules { spawn_protection: 0, ..WorldRules::default() };
+        let off = WorldRules {
+            spawn_protection: 0,
+            ..WorldRules::default()
+        };
         assert!(!off.under_spawn_protection(BlockCoord::new(0, 70, 0), false));
         assert!(!rules.may_interact(BlockCoord::new(3, 70, 3), false));
         let small = WorldRules {
             border: WorldBorder::with_max_world_size(100),
             ..WorldRules::default()
         };
-        assert!(!small.may_interact(BlockCoord::new(200, 70, 0), true), "fuera del borde");
+        assert!(
+            !small.may_interact(BlockCoord::new(200, 70, 0), true),
+            "fuera del borde"
+        );
     }
 
     #[test]
     fn la_simulacion_cubre_un_cuadrado_de_chunks() {
-        let rules = WorldRules { simulation_distance: 4, ..WorldRules::default() };
+        let rules = WorldRules {
+            simulation_distance: 4,
+            ..WorldRules::default()
+        };
         assert!(rules.simulates_chunk((4, -4), &[(0, 0)]));
         assert!(!rules.simulates_chunk((5, 0), &[(0, 0)]));
         assert!(rules.simulates_chunk((5, 0), &[(0, 0), (9, 0)]));

@@ -113,7 +113,7 @@ pub fn runtime_id(java_state: i32, map: &BlockMap) -> u32;
 
 `WorldState::chunk_block_states` (`domain/world_state/blocks.rs`) devuelve ids de estado Java de 26.3 (35723 estados, aire incluido). Bedrock 2225 no quiere ese número: quiere el runtime id del estado con el mismo nombre y las mismas propiedades (`minecraft:oak_log` con `axis=y`, no el índice de la paleta Java).
 
-Genera la tabla con un binario en `tools/`, a partir de los estados del data pack en `original/src/data/minecraft` y de la lista de estados de Bedrock 1.26.62 publicada por Mojang (esquemas del protocolo 2225). Un estado Java sin pareja se escribe como piedra y se cuenta en el registro una sola vez por nombre, no una vez por bloque. No hardcodees los 35723 números en el fuente.
+Genera la tabla con un binario en `tools/`, a partir de los estados del data pack en `data/minecraft` y de la lista de estados de Bedrock 1.26.62 publicada por Mojang (esquemas del protocolo 2225). Un estado Java sin pareja se escribe como piedra y se cuenta en el registro una sola vez por nombre, no una vez por bloque. No hardcodees los 35723 números en el fuente.
 
 `codec/chunk.rs` `write_chunk` es el formato Java (paleta, mapas de altura, luz). No lo reutilices como paquete Bedrock. Sí reutilices el vector de estados y la luz (`ChunkLight`) como entrada. La luz Bedrock puede ir en el subchunk o en un `UpdateSubChunkBlocks` posterior; el primer corte puede mandar luz de cielo 15 al aire y 0 al sólido si el formato completo de luz se atasca. Anótalo en el registro al arrancar el puente, no lo dejes en silencio.
 

@@ -34,17 +34,30 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             .then(literal("list").executes(list))
             .then(
                 literal("set").then(
-                    id().then(literal("name").then(argument("name", ArgumentType::Component).executes(set_name)))
-                        .then(colors)
-                        .then(styles)
-                        .then(literal("value").then(argument("value", ArgumentType::integer_min(0)).executes(set_value)))
-                        .then(literal("max").then(argument("max", ArgumentType::integer_min(1)).executes(set_max)))
-                        .then(literal("visible").then(argument("visible", ArgumentType::Bool).executes(set_visible)))
-                        .then(
-                            literal("players")
-                                .executes(set_players)
-                                .then(argument("targets", ArgumentType::players()).executes(set_players)),
+                    id().then(
+                        literal("name")
+                            .then(argument("name", ArgumentType::Component).executes(set_name)),
+                    )
+                    .then(colors)
+                    .then(styles)
+                    .then(
+                        literal("value").then(
+                            argument("value", ArgumentType::integer_min(0)).executes(set_value),
                         ),
+                    )
+                    .then(
+                        literal("max")
+                            .then(argument("max", ArgumentType::integer_min(1)).executes(set_max)),
+                    )
+                    .then(
+                        literal("visible")
+                            .then(argument("visible", ArgumentType::Bool).executes(set_visible)),
+                    )
+                    .then(
+                        literal("players").executes(set_players).then(
+                            argument("targets", ArgumentType::players()).executes(set_players),
+                        ),
+                    ),
                 ),
             )
             .then(
@@ -64,11 +77,9 @@ fn suggest_bars(host: &Host<'_>, _: &CommandContext) -> Vec<String> {
 
 fn bar(host: &Host<'_>, context: &CommandContext) -> Result<BossBar, CommandError> {
     let id = context.string("id")?;
-    host.hub()
-        .bossbars()
-        .get(&id)
-        .cloned()
-        .ok_or_else(|| CommandError::translated("commands.bossbar.unknown", vec![Text::literal(id)]))
+    host.hub().bossbars().get(&id).cloned().ok_or_else(|| {
+        CommandError::translated("commands.bossbar.unknown", vec![Text::literal(id)])
+    })
 }
 
 fn flags(_: &BossBar) -> u8 {
@@ -113,9 +124,16 @@ fn add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let name = context.text("name")?;
     let added = host.hub().bossbars().add(&id, name).cloned();
     let Some(bar) = added else {
-        return Err(CommandError::translated("commands.bossbar.create.failed", vec![Text::literal(id)]));
+        return Err(CommandError::translated(
+            "commands.bossbar.create.failed",
+            vec![Text::literal(id)],
+        ));
     };
-    success(host, Text::translatable("commands.bossbar.create.success", vec![bar.display_name()]), true);
+    success(
+        host,
+        Text::translatable("commands.bossbar.create.success", vec![bar.display_name()]),
+        true,
+    );
     Ok(host.hub().bossbars().all().count() as i32)
 }
 
@@ -123,7 +141,11 @@ fn remove(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let bar = bar(host, context)?;
     to_viewers(host, &bar, BossEventOperation::Remove);
     host.hub().bossbars().remove(&bar.id);
-    success(host, Text::translatable("commands.bossbar.remove.success", vec![bar.display_name()]), true);
+    success(
+        host,
+        Text::translatable("commands.bossbar.remove.success", vec![bar.display_name()]),
+        true,
+    );
     Ok(host.hub().bossbars().all().count() as i32)
 }
 
@@ -142,7 +164,10 @@ fn list(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.bossbar.list.bars.some", vec![Text::literal(bars.len().to_string()), shown]),
+        Text::translatable(
+            "commands.bossbar.list.bars.some",
+            vec![Text::literal(bars.len().to_string()), shown],
+        ),
         false,
     );
     ok(bars.len())
@@ -152,11 +177,21 @@ fn set_name(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
     let name = context.text("name")?;
     if current.name == name {
-        return Err(CommandError::translated("commands.bossbar.set.name.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.name.unchanged",
+            vec![],
+        ));
     }
     let updated = edit(host, &current.id, |bar| bar.name = name.clone()).unwrap_or(current);
     to_viewers(host, &updated, BossEventOperation::UpdateName(name));
-    success(host, Text::translatable("commands.bossbar.set.name.success", vec![updated.display_name()]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.bossbar.set.name.success",
+            vec![updated.display_name()],
+        ),
+        true,
+    );
     Ok(0)
 }
 
@@ -169,9 +204,15 @@ fn last_word(context: &CommandContext) -> &str {
 
 fn set_color(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
-    let color = BOSSBAR_COLORS.iter().position(|name| *name == last_word(context)).unwrap_or(0) as u8;
+    let color = BOSSBAR_COLORS
+        .iter()
+        .position(|name| *name == last_word(context))
+        .unwrap_or(0) as u8;
     if current.color == color {
-        return Err(CommandError::translated("commands.bossbar.set.color.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.color.unchanged",
+            vec![],
+        ));
     }
     let updated = edit(host, &current.id, |bar| bar.color = color).unwrap_or(current);
     to_viewers(
@@ -182,15 +223,28 @@ fn set_color(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
             overlay: i32::from(updated.style),
         },
     );
-    success(host, Text::translatable("commands.bossbar.set.color.success", vec![updated.display_name()]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.bossbar.set.color.success",
+            vec![updated.display_name()],
+        ),
+        true,
+    );
     Ok(0)
 }
 
 fn set_style(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
-    let style = BOSSBAR_STYLES.iter().position(|name| *name == last_word(context)).unwrap_or(0) as u8;
+    let style = BOSSBAR_STYLES
+        .iter()
+        .position(|name| *name == last_word(context))
+        .unwrap_or(0) as u8;
     if current.style == style {
-        return Err(CommandError::translated("commands.bossbar.set.style.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.style.unchanged",
+            vec![],
+        ));
     }
     let updated = edit(host, &current.id, |bar| bar.style = style).unwrap_or(current);
     to_viewers(
@@ -201,7 +255,14 @@ fn set_style(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
             overlay: i32::from(updated.style),
         },
     );
-    success(host, Text::translatable("commands.bossbar.set.style.success", vec![updated.display_name()]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.bossbar.set.style.success",
+            vec![updated.display_name()],
+        ),
+        true,
+    );
     Ok(0)
 }
 
@@ -209,10 +270,17 @@ fn set_value(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
     let value = context.int("value")?;
     if current.value == value {
-        return Err(CommandError::translated("commands.bossbar.set.value.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.value.unchanged",
+            vec![],
+        ));
     }
     let updated = edit(host, &current.id, |bar| bar.value = value).unwrap_or(current);
-    to_viewers(host, &updated, BossEventOperation::UpdateProgress(updated.progress()));
+    to_viewers(
+        host,
+        &updated,
+        BossEventOperation::UpdateProgress(updated.progress()),
+    );
     success(
         host,
         Text::translatable(
@@ -228,10 +296,17 @@ fn set_max(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
     let max = context.int("max")?;
     if current.max == max {
-        return Err(CommandError::translated("commands.bossbar.set.max.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.max.unchanged",
+            vec![],
+        ));
     }
     let updated = edit(host, &current.id, |bar| bar.max = max).unwrap_or(current);
-    to_viewers(host, &updated, BossEventOperation::UpdateProgress(updated.progress()));
+    to_viewers(
+        host,
+        &updated,
+        BossEventOperation::UpdateProgress(updated.progress()),
+    );
     success(
         host,
         Text::translatable(
@@ -267,44 +342,74 @@ fn set_visible(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     } else {
         "commands.bossbar.set.visible.success.hidden"
     };
-    success(host, Text::translatable(key, vec![updated.display_name()]), true);
+    success(
+        host,
+        Text::translatable(key, vec![updated.display_name()]),
+        true,
+    );
     Ok(0)
 }
 
 fn set_players(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let current = bar(host, context)?;
     let targets = match context.get("targets") {
-        Some(ArgValue::Selector(selector)) => select(host, selector).into_iter().filter(|target| target.is_player).collect(),
+        Some(ArgValue::Selector(selector)) => select(host, selector)
+            .into_iter()
+            .filter(|target| target.is_player)
+            .collect(),
         _ => Vec::new(),
     };
-    let wanted: Vec<u128> = targets.iter().map(|target| uuid_value(target.uuid)).collect();
+    let wanted: Vec<u128> = targets
+        .iter()
+        .map(|target| uuid_value(target.uuid))
+        .collect();
     let mut sorted_wanted = wanted.clone();
     sorted_wanted.sort_unstable();
     let mut sorted_current = current.players.clone();
     sorted_current.sort_unstable();
     if sorted_wanted == sorted_current {
-        return Err(CommandError::translated("commands.bossbar.set.players.unchanged", vec![]));
+        return Err(CommandError::translated(
+            "commands.bossbar.set.players.unchanged",
+            vec![],
+        ));
     }
     // Se quita a quien ya no está y se añade a los nuevos.
     let leaving = BossBar {
-        players: current.players.iter().copied().filter(|uuid| !wanted.contains(uuid)).collect(),
+        players: current
+            .players
+            .iter()
+            .copied()
+            .filter(|uuid| !wanted.contains(uuid))
+            .collect(),
         ..current.clone()
     };
     to_viewers(host, &leaving, BossEventOperation::Remove);
-    let updated = edit(host, &current.id, |bar| bar.players = wanted.clone()).unwrap_or(current.clone());
+    let updated =
+        edit(host, &current.id, |bar| bar.players = wanted.clone()).unwrap_or(current.clone());
     let joining = BossBar {
-        players: wanted.iter().copied().filter(|uuid| !current.players.contains(uuid)).collect(),
+        players: wanted
+            .iter()
+            .copied()
+            .filter(|uuid| !current.players.contains(uuid))
+            .collect(),
         ..updated.clone()
     };
     let operation = add_operation(&joining);
     to_viewers(host, &joining, operation);
     let names: Vec<String> = targets.iter().map(|target| target.name.clone()).collect();
     let message = if names.is_empty() {
-        Text::translatable("commands.bossbar.set.players.success.none", vec![updated.display_name()])
+        Text::translatable(
+            "commands.bossbar.set.players.success.none",
+            vec![updated.display_name()],
+        )
     } else {
         Text::translatable(
             "commands.bossbar.set.players.success.some",
-            vec![updated.display_name(), Text::literal(names.len().to_string()), name_list(&names)],
+            vec![
+                updated.display_name(),
+                Text::literal(names.len().to_string()),
+                name_list(&names),
+            ],
         )
     };
     success(host, message, true);
@@ -318,7 +423,10 @@ fn get(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         "value" => {
             success(
                 host,
-                Text::translatable("commands.bossbar.get.value", vec![display, Text::literal(bar.value.to_string())]),
+                Text::translatable(
+                    "commands.bossbar.get.value",
+                    vec![display, Text::literal(bar.value.to_string())],
+                ),
                 false,
             );
             Ok(bar.value)
@@ -326,7 +434,10 @@ fn get(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         "max" => {
             success(
                 host,
-                Text::translatable("commands.bossbar.get.max", vec![display, Text::literal(bar.max.to_string())]),
+                Text::translatable(
+                    "commands.bossbar.get.max",
+                    vec![display, Text::literal(bar.max.to_string())],
+                ),
                 false,
             );
             Ok(bar.max)
@@ -349,13 +460,21 @@ fn get(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
                 .map(|player| player.name)
                 .collect();
             if names.is_empty() {
-                success(host, Text::translatable("commands.bossbar.get.players.none", vec![display]), false);
+                success(
+                    host,
+                    Text::translatable("commands.bossbar.get.players.none", vec![display]),
+                    false,
+                );
             } else {
                 success(
                     host,
                     Text::translatable(
                         "commands.bossbar.get.players.some",
-                        vec![display, Text::literal(names.len().to_string()), name_list(&names)],
+                        vec![
+                            display,
+                            Text::literal(names.len().to_string()),
+                            name_list(&names),
+                        ],
                     ),
                     false,
                 );

@@ -43,7 +43,8 @@ impl JsonAccessStore {
 
     fn write(&self, name: &str, items: Vec<Value>) {
         let path = self.dir.join(name);
-        let text = serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".to_owned());
+        let text =
+            serde_json::to_string_pretty(&Value::Array(items)).unwrap_or_else(|_| "[]".to_owned());
         if let Err(error) = atomic_file::write(&path, &text) {
             eprintln!("no se pudo escribir {}: {error}", path.display());
         }
@@ -79,22 +80,37 @@ fn ban_json<T>(object: &mut serde_json::Map<String, Value>, entry: &BanEntry<T>)
     object.insert("source".to_owned(), json!(entry.source));
     object.insert(
         "expires".to_owned(),
-        json!(entry.expires.clone().unwrap_or_else(|| "forever".to_owned())),
+        json!(entry
+            .expires
+            .clone()
+            .unwrap_or_else(|| "forever".to_owned())),
     );
     object.insert(
         "reason".to_owned(),
-        entry.reason.as_ref().map_or(Value::Null, |reason| json!(reason)),
+        entry
+            .reason
+            .as_ref()
+            .map_or(Value::Null, |reason| json!(reason)),
     );
 }
 
-pub fn parse_lists(ops: &[Value], whitelist: &[Value], players: &[Value], ips: &[Value]) -> AccessLists {
+pub fn parse_lists(
+    ops: &[Value],
+    whitelist: &[Value],
+    players: &[Value],
+    ips: &[Value],
+) -> AccessLists {
     AccessLists {
         ops: ops
             .iter()
             .filter_map(|value| {
                 Some(OpEntry {
                     user: user(value)?,
-                    level: value.get("level").and_then(Value::as_u64).unwrap_or(0).min(4) as u8,
+                    level: value
+                        .get("level")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0)
+                        .min(4) as u8,
                     bypasses_player_limit: value
                         .get("bypassesPlayerLimit")
                         .and_then(Value::as_bool)
@@ -121,11 +137,18 @@ pub fn render_lists(lists: &AccessLists) -> [Vec<Value>; 4] {
         .map(|entry| {
             let mut object = user_json(&entry.user);
             object.insert("level".to_owned(), json!(entry.level));
-            object.insert("bypassesPlayerLimit".to_owned(), json!(entry.bypasses_player_limit));
+            object.insert(
+                "bypassesPlayerLimit".to_owned(),
+                json!(entry.bypasses_player_limit),
+            );
             Value::Object(object)
         })
         .collect();
-    let whitelist = lists.whitelist.iter().map(|entry| Value::Object(user_json(entry))).collect();
+    let whitelist = lists
+        .whitelist
+        .iter()
+        .map(|entry| Value::Object(user_json(entry)))
+        .collect();
     let players = lists
         .banned_players
         .iter()
@@ -169,9 +192,14 @@ impl AccessStore for JsonAccessStore {
 
 /// ¿Existe al menos uno de los archivos? (para avisar al arrancar).
 pub fn any_exists(dir: &Path) -> bool {
-    [OPS_FILE, WHITELIST_FILE, BANNED_PLAYERS_FILE, BANNED_IPS_FILE]
-        .iter()
-        .any(|name| dir.join(name).exists())
+    [
+        OPS_FILE,
+        WHITELIST_FILE,
+        BANNED_PLAYERS_FILE,
+        BANNED_IPS_FILE,
+    ]
+    .iter()
+    .any(|name| dir.join(name).exists())
 }
 
 #[cfg(test)]
@@ -192,7 +220,12 @@ mod tests {
             r#"[{"ip":"10.0.0.1","created":"2026-11-16 12:00:00 +0000","source":"Server","expires":"forever","reason":null}]"#,
         )
         .unwrap();
-        let lists = parse_lists(ops.as_array().unwrap(), &[], bans.as_array().unwrap(), ips.as_array().unwrap());
+        let lists = parse_lists(
+            ops.as_array().unwrap(),
+            &[],
+            bans.as_array().unwrap(),
+            ips.as_array().unwrap(),
+        );
         assert_eq!(lists.ops[0].user.name, "Notch");
         assert_eq!(lists.ops[0].level, 4);
         assert_eq!(lists.banned_players[0].expires, None);

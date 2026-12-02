@@ -125,7 +125,34 @@ impl MobKind {
         MobKind::Enderman,
     ];
     /// Las que aparecen solas en la llanura de día.
-    pub const PASSIVE: [MobKind; 4] = [MobKind::Cow, MobKind::Pig, MobKind::Sheep, MobKind::Chicken];
+    pub const PASSIVE: [MobKind; 4] =
+        [MobKind::Cow, MobKind::Pig, MobKind::Sheep, MobKind::Chicken];
+    /// `#sensitive_to_smite`: de las criaturas de este servidor, zombi y esqueleto.
+    pub fn sensitive_to_smite(self) -> bool {
+        matches!(self, Self::Zombie | Self::Skeleton)
+    }
+
+    /// `#sensitive_to_bane_of_arthropods`: la araña.
+    pub fn sensitive_to_bane(self) -> bool {
+        matches!(self, Self::Spider)
+    }
+
+    /// `#sensitive_to_impaling` (acuáticos). Ninguna de las nueve lo es.
+    /// Empalar no mira si el objetivo está en el agua.
+    pub fn sensitive_to_impaling(self) -> bool {
+        match self {
+            Self::Cow
+            | Self::Pig
+            | Self::Sheep
+            | Self::Chicken
+            | Self::Zombie
+            | Self::Skeleton
+            | Self::Spider
+            | Self::Creeper
+            | Self::Enderman => false,
+        }
+    }
+
     /// Monstruos del Overworld con su peso de aparición (`MobSpawnSettings` por defecto).
     pub const MONSTERS: [(MobKind, u32); 5] = [
         (MobKind::Spider, 100),
@@ -156,8 +183,11 @@ impl MobKind {
             MobKind::ALL
                 .iter()
                 .map(|kind| {
-                    mc_registry::domain::item_registry::item_id(&format!("{}_spawn_egg", kind.name()))
-                        .unwrap_or(-1)
+                    mc_registry::domain::item_registry::item_id(&format!(
+                        "{}_spawn_egg",
+                        kind.name()
+                    ))
+                    .unwrap_or(-1)
                 })
                 .collect()
         });
@@ -199,7 +229,14 @@ impl MobKind {
     }
 
     pub fn stats(self) -> &'static KindStats {
-        const fn passive(max_health: f32, speed: f64, width: f64, height: f64, panic: f64, ambient: &'static str) -> KindStats {
+        const fn passive(
+            max_health: f32,
+            speed: f64,
+            width: f64,
+            height: f64,
+            panic: f64,
+            ambient: &'static str,
+        ) -> KindStats {
             KindStats {
                 max_health,
                 attack_damage: 0.0,
@@ -250,20 +287,59 @@ impl MobKind {
         }
         const COW: KindStats = passive(10.0, 0.2, 0.9, 1.4, 2.0, "minecraft:entity.cow.ambient");
         const PIG: KindStats = passive(10.0, 0.25, 0.9, 0.9, 1.25, "minecraft:entity.pig.ambient");
-        const SHEEP: KindStats = passive(8.0, 0.23, 0.9, 1.3, 1.25, "minecraft:entity.sheep.ambient");
-        const CHICKEN: KindStats = passive(4.0, 0.25, 0.4, 0.7, 1.4, "minecraft:entity.chicken.ambient");
+        const SHEEP: KindStats =
+            passive(8.0, 0.23, 0.9, 1.3, 1.25, "minecraft:entity.sheep.ambient");
+        const CHICKEN: KindStats =
+            passive(4.0, 0.25, 0.4, 0.7, 1.4, "minecraft:entity.chicken.ambient");
         const ZOMBIE: KindStats = KindStats {
             armor: 2.0,
-            ..monster(20.0, 3.0, 0.23, 35.0, 0.6, 1.95, Temper::Hostile, true, "minecraft:entity.zombie.ambient")
+            ..monster(
+                20.0,
+                3.0,
+                0.23,
+                35.0,
+                0.6,
+                1.95,
+                Temper::Hostile,
+                true,
+                "minecraft:entity.zombie.ambient",
+            )
         };
-        const SKELETON: KindStats =
-            monster(20.0, 2.0, 0.25, 16.0, 0.6, 1.99, Temper::Hostile, true, "minecraft:entity.skeleton.ambient");
-        const SPIDER: KindStats =
-            monster(16.0, 2.0, 0.3, 16.0, 1.4, 0.9, Temper::Hostile, false, "minecraft:entity.spider.ambient");
+        const SKELETON: KindStats = monster(
+            20.0,
+            2.0,
+            0.25,
+            16.0,
+            0.6,
+            1.99,
+            Temper::Hostile,
+            true,
+            "minecraft:entity.skeleton.ambient",
+        );
+        const SPIDER: KindStats = monster(
+            16.0,
+            2.0,
+            0.3,
+            16.0,
+            1.4,
+            0.9,
+            Temper::Hostile,
+            false,
+            "minecraft:entity.spider.ambient",
+        );
         const CREEPER: KindStats =
             monster(20.0, 2.0, 0.25, 16.0, 0.6, 1.7, Temper::Hostile, false, "");
-        const ENDERMAN: KindStats =
-            monster(40.0, 7.0, 0.3, 64.0, 0.6, 2.9, Temper::Neutral, false, "minecraft:entity.enderman.ambient");
+        const ENDERMAN: KindStats = monster(
+            40.0,
+            7.0,
+            0.3,
+            64.0,
+            0.6,
+            2.9,
+            Temper::Neutral,
+            false,
+            "minecraft:entity.enderman.ambient",
+        );
         match self {
             MobKind::Cow => &COW,
             MobKind::Pig => &PIG,
@@ -295,9 +371,9 @@ impl MobKind {
     }
 
     pub fn eats(self, item_id: i32) -> bool {
-        self.breeding_food().iter().any(|name| {
-            mc_registry::domain::item_registry::item_id(name) == Some(item_id)
-        })
+        self.breeding_food()
+            .iter()
+            .any(|name| mc_registry::domain::item_registry::item_id(name) == Some(item_id))
     }
 
     /// Tabla de botín de vanilla (`minecraft:entities/<tipo>`).
@@ -606,7 +682,10 @@ mod tests {
             assert_eq!(MobKind::from_name(kind.name()), Some(kind));
         }
         assert_eq!(MobKind::from_spawn_egg(1), None);
-        assert_eq!(MobKind::from_name("minecraft:zombie"), Some(MobKind::Zombie));
+        assert_eq!(
+            MobKind::from_name("minecraft:zombie"),
+            Some(MobKind::Zombie)
+        );
         assert_eq!(MobKind::from_name("ghast"), None);
         // Los huevos de 26.3 que ya se usaban.
         assert_eq!(MobKind::Chicken.spawn_egg(), 1280);

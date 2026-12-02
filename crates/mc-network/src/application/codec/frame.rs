@@ -107,14 +107,21 @@ mod tests {
         // longitud (11) | longitud de datos (0) | datos
         assert_eq!(framed[0], 11);
         assert_eq!(framed[1], 0);
-        assert_eq!(decode_compressed(&framed).unwrap(), Some((payload, framed.len())));
+        assert_eq!(
+            decode_compressed(&framed).unwrap(),
+            Some((payload, framed.len()))
+        );
     }
 
     #[test]
     fn a_big_packet_is_compressed_and_comes_back_intact() {
         let payload: Vec<u8> = (0..20_000u32).map(|i| (i % 7) as u8).collect();
         let framed = encode_compressed(&payload);
-        assert!(framed.len() < payload.len() / 4, "debe comprimir: {}", framed.len());
+        assert!(
+            framed.len() < payload.len() / 4,
+            "debe comprimir: {}",
+            framed.len()
+        );
         let (decoded, used) = decode_compressed(&framed).unwrap().unwrap();
         assert_eq!(decoded, payload);
         assert_eq!(used, framed.len());

@@ -10,8 +10,10 @@
 use std::io;
 
 use super::nbt_file::Tag;
-use crate::domain::containers::block_entities::{ContainerBlock, BlockEntity, BLAZE_POWDER_USES, BREWING_TIME};
 use crate::domain::components::text_format;
+use crate::domain::containers::block_entities::{
+    BlockEntity, ContainerBlock, BLAZE_POWDER_USES, BREWING_TIME,
+};
 use crate::domain::crafting::CookingKind;
 use crate::domain::item_stack::ItemStack;
 use crate::domain::BlockCoord;
@@ -59,7 +61,10 @@ pub fn to_tag(position: BlockCoord, entity: &BlockEntity) -> io::Result<Tag> {
         ("y".into(), Tag::Int(position.y)),
         ("z".into(), Tag::Int(position.z)),
         ("Items".into(), Tag::List(items)),
-        ("crate_items".into(), Tag::String(text_format::encode_items(&entity.items))),
+        (
+            "crate_items".into(),
+            Tag::String(text_format::encode_items(&entity.items)),
+        ),
     ];
     match entity.kind {
         ContainerBlock::Furnace(_) => {
@@ -67,7 +72,10 @@ pub fn to_tag(position: BlockCoord, entity: &BlockEntity) -> io::Result<Tag> {
             entries.extend([
                 ("lit_time_remaining".into(), Tag::Int(state.lit_time)),
                 ("lit_total_time".into(), Tag::Int(state.lit_duration)),
-                ("cooking_time_spent".into(), Tag::Int(state.cooking_progress)),
+                (
+                    "cooking_time_spent".into(),
+                    Tag::Int(state.cooking_progress),
+                ),
                 ("cooking_total_time".into(), Tag::Int(state.cooking_total)),
                 ("speed_multiplier".into(), Tag::Float(1.0)),
                 ("crate_stored_xp".into(), Tag::Float(state.stored_xp)),
@@ -103,7 +111,10 @@ fn int(tag: &Tag, key: &str) -> Option<i32> {
 /// Lee una entrada de `block_entities`. `None` si es de un tipo que Crate no gestiona
 /// (carteles, cabezas...): esas no se tocan.
 pub fn from_tag(tag: &Tag) -> io::Result<Option<(BlockCoord, BlockEntity)>> {
-    let id = tag.get("id").and_then(Tag::as_str).ok_or_else(|| invalid("entidad sin id"))?;
+    let id = tag
+        .get("id")
+        .and_then(Tag::as_str)
+        .ok_or_else(|| invalid("entidad sin id"))?;
     let Some(kind) = ContainerBlock::for_block(id.strip_prefix("minecraft:").unwrap_or(id)) else {
         return Ok(None);
     };
@@ -114,15 +125,26 @@ pub fn from_tag(tag: &Tag) -> io::Result<Option<(BlockCoord, BlockEntity)>> {
     );
     let mut entity = BlockEntity::new(kind);
     if let Some(text) = tag.get("crate_items").and_then(Tag::as_str) {
-        for (slot, stack) in text_format::decode_items(text).into_iter().enumerate().take(entity.items.len()) {
+        for (slot, stack) in text_format::decode_items(text)
+            .into_iter()
+            .enumerate()
+            .take(entity.items.len())
+        {
             entity.items[slot] = stack;
         }
     } else if let Some(items) = tag.get("Items").and_then(Tag::as_list) {
         for item in items {
-            let slot = item.get("Slot").and_then(Tag::as_int).ok_or_else(|| invalid("Slot"))?;
-            let name = item.get("id").and_then(Tag::as_str).ok_or_else(|| invalid("id de objeto"))?;
+            let slot = item
+                .get("Slot")
+                .and_then(Tag::as_int)
+                .ok_or_else(|| invalid("Slot"))?;
+            let name = item
+                .get("id")
+                .and_then(Tag::as_str)
+                .ok_or_else(|| invalid("id de objeto"))?;
             let bare = name.strip_prefix("minecraft:").unwrap_or(name);
-            let item_id = item_registry::item_id(bare).ok_or_else(|| invalid(format!("objeto desconocido {name}")))?;
+            let item_id = item_registry::item_id(bare)
+                .ok_or_else(|| invalid(format!("objeto desconocido {name}")))?;
             let count = int(item, "count").ok_or_else(|| invalid("count"))?;
             let slot = usize::try_from(slot).map_err(|_| invalid("casilla negativa"))?;
             if slot < entity.items.len() {
@@ -135,7 +157,10 @@ pub fn from_tag(tag: &Tag) -> io::Result<Option<(BlockCoord, BlockEntity)>> {
         entity.furnace.lit_duration = int(tag, "lit_total_time").unwrap_or(0);
         entity.furnace.cooking_progress = int(tag, "cooking_time_spent").unwrap_or(0);
         entity.furnace.cooking_total = int(tag, "cooking_total_time").unwrap_or(0);
-        entity.furnace.stored_xp = tag.get("crate_stored_xp").and_then(Tag::as_float).unwrap_or(0.0);
+        entity.furnace.stored_xp = tag
+            .get("crate_stored_xp")
+            .and_then(Tag::as_float)
+            .unwrap_or(0.0);
     }
     if kind == ContainerBlock::Brewing {
         entity.brewing.brew_time = int(tag, "BrewTime").unwrap_or(0);
@@ -159,7 +184,8 @@ mod tests {
     #[test]
     fn a_chest_furnace_and_brewing_stand_survive_a_round_trip() -> io::Result<()> {
         let mut chest = BlockEntity::new(ContainerBlock::Chest);
-        chest.items[3] = ItemStack::one(item_registry::item_id("stone").unwrap_or(1)).with_count(12);
+        chest.items[3] =
+            ItemStack::one(item_registry::item_id("stone").unwrap_or(1)).with_count(12);
         chest.loot_table = Some(("minecraft:chests/simple_dungeon".into(), 42));
         let mut furnace = BlockEntity::new(ContainerBlock::Furnace(CookingKind::Smelting));
         furnace.furnace.lit_time = 300;

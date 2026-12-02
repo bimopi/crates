@@ -44,7 +44,11 @@ fn encode_component(component: &Component) -> String {
         Component::ItemName(text) => format!("item_name={}", hex(&text.0)),
         Component::Lore(lines) => format!(
             "lore={}",
-            lines.iter().map(|line| hex(&line.0)).collect::<Vec<_>>().join("+")
+            lines
+                .iter()
+                .map(|line| hex(&line.0))
+                .collect::<Vec<_>>()
+                .join("+")
         ),
         Component::Rarity(value) => format!("rarity={value}"),
         Component::Enchantments(enchantments) => {
@@ -91,12 +95,15 @@ pub fn decode_items(text: &str) -> Vec<ItemStack> {
     let mut items = Vec::new();
     for entry in text.split('|').filter(|entry| !entry.is_empty()) {
         let mut parts = entry.splitn(4, '/');
-        let (Some(slot), Some(item), Some(count)) = (parts.next(), parts.next(), parts.next()) else {
+        let (Some(slot), Some(item), Some(count)) = (parts.next(), parts.next(), parts.next())
+        else {
             continue;
         };
-        let (Ok(slot), Ok(item_id), Ok(count)) =
-            (slot.parse::<usize>(), item.parse::<i32>(), count.parse::<i32>())
-        else {
+        let (Ok(slot), Ok(item_id), Ok(count)) = (
+            slot.parse::<usize>(),
+            item.parse::<i32>(),
+            count.parse::<i32>(),
+        ) else {
             continue;
         };
         if slot >= 256 || count <= 0 {

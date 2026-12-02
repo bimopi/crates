@@ -29,17 +29,23 @@ pub enum BlockStateError {
     /// `argument.block.property.unknown`
     UnknownProperty { block: String, property: String },
     /// `argument.block.property.invalid`
-    InvalidValue { block: String, property: String, value: String },
+    InvalidValue {
+        block: String,
+        property: String,
+        value: String,
+    },
 }
 
 impl BlockRegistry {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         Self::parse(&text)
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let value: serde_json::Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let value: serde_json::Value =
+            serde_json::from_str(text).map_err(|error| error.to_string())?;
         let object = value.as_object().ok_or("blocks.json no es un objeto")?;
         let mut registry = Self::default();
         for (name, entry) in object {
@@ -52,7 +58,12 @@ impl BlockRegistry {
                         .map(|(key, values)| {
                             let values = values
                                 .as_array()
-                                .map(|values| values.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect())
+                                .map(|values| {
+                                    values
+                                        .iter()
+                                        .filter_map(|v| v.as_str().map(str::to_owned))
+                                        .collect()
+                                })
                                 .unwrap_or_default();
                             (key.clone(), values)
                         })
@@ -86,7 +97,8 @@ impl BlockRegistry {
                 registry.by_state.insert(id, (name.clone(), list.len()));
                 list.push((id, values));
             }
-            let Some(default_state) = default_state.or_else(|| list.first().map(|(id, _)| *id)) else {
+            let Some(default_state) = default_state.or_else(|| list.first().map(|(id, _)| *id))
+            else {
                 continue;
             };
             registry.blocks.insert(
@@ -111,16 +123,27 @@ impl BlockRegistry {
 
     /// Estado del bloque con estas propiedades; las que no se dan salen del estado por
     /// defecto, como `BlockStateParser`.
-    pub fn resolve(&self, name: &str, properties: &[(String, String)]) -> Result<i32, BlockStateError> {
+    pub fn resolve(
+        &self,
+        name: &str,
+        properties: &[(String, String)],
+    ) -> Result<i32, BlockStateError> {
         let name = qualified(name);
         let entry = self
             .blocks
             .get(&name)
             .ok_or_else(|| BlockStateError::UnknownBlock(name.clone()))?;
-        let default_index = self.by_state.get(&entry.default_state).map_or(0, |(_, index)| *index);
+        let default_index = self
+            .by_state
+            .get(&entry.default_state)
+            .map_or(0, |(_, index)| *index);
         let mut wanted = entry.states[default_index].1.clone();
         for (key, value) in properties {
-            let Some(position) = entry.properties.iter().position(|(candidate, _)| candidate == key) else {
+            let Some(position) = entry
+                .properties
+                .iter()
+                .position(|(candidate, _)| candidate == key)
+            else {
                 return Err(BlockStateError::UnknownProperty {
                     block: name.clone(),
                     property: key.clone(),
@@ -152,8 +175,14 @@ impl BlockRegistry {
     pub fn property(&self, state: i32, property: &str) -> Option<&str> {
         let (name, index) = self.by_state.get(&state)?;
         let entry = self.blocks.get(name)?;
-        let position = entry.properties.iter().position(|(key, _)| key == property)?;
-        entry.states.get(*index).map(|(_, values)| values[position].as_str())
+        let position = entry
+            .properties
+            .iter()
+            .position(|(key, _)| key == property)?;
+        entry
+            .states
+            .get(*index)
+            .map(|(_, values)| values[position].as_str())
     }
 }
 
@@ -188,7 +217,10 @@ mod tests {
     fn properties_start_from_the_default_state() {
         let registry = BlockRegistry::parse(SAMPLE).unwrap();
         assert_eq!(registry.resolve("oak_slab", &[]), Ok(13));
-        assert_eq!(registry.resolve("minecraft:oak_slab", &[("type".into(), "top".into())]), Ok(11));
+        assert_eq!(
+            registry.resolve("minecraft:oak_slab", &[("type".into(), "top".into())]),
+            Ok(11)
+        );
         assert_eq!(
             registry.resolve("oak_slab", &[("color".into(), "red".into())]),
             Err(BlockStateError::UnknownProperty {
@@ -200,7 +232,10 @@ mod tests {
             registry.resolve("oak_slab", &[("type".into(), "triple".into())]),
             Err(BlockStateError::InvalidValue { .. })
         ));
-        assert!(matches!(registry.resolve("piedra", &[]), Err(BlockStateError::UnknownBlock(_))));
+        assert!(matches!(
+            registry.resolve("piedra", &[]),
+            Err(BlockStateError::UnknownBlock(_))
+        ));
         assert_eq!(registry.name_of(14), Some("minecraft:oak_slab"));
         assert_eq!(registry.property(14, "type"), Some("double"));
     }

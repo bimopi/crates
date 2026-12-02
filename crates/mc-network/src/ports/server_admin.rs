@@ -36,7 +36,11 @@ pub trait CommandHooks: Send + Sync {
     }
 
     /// `/effect clear <targets> [effect]`.
-    fn effect_clear(&self, _targets: &[HookTarget], _effect: Option<&str>) -> Result<Text, CommandError> {
+    fn effect_clear(
+        &self,
+        _targets: &[HookTarget],
+        _effect: Option<&str>,
+    ) -> Result<Text, CommandError> {
         Err(unavailable("effect"))
     }
 
@@ -52,12 +56,21 @@ pub trait CommandHooks: Send + Sync {
     }
 
     /// `/xp query <target> points|levels`.
-    fn experience_query(&self, _target: &HookTarget, _levels: bool) -> Result<(Text, i32), CommandError> {
+    fn experience_query(
+        &self,
+        _target: &HookTarget,
+        _levels: bool,
+    ) -> Result<(Text, i32), CommandError> {
         Err(unavailable("xp"))
     }
 
     /// `/enchant <targets> <enchantment> [level]`.
-    fn enchant(&self, _targets: &[HookTarget], _enchantment: &str, _level: i32) -> Result<Text, CommandError> {
+    fn enchant(
+        &self,
+        _targets: &[HookTarget],
+        _enchantment: &str,
+        _level: i32,
+    ) -> Result<Text, CommandError> {
         Err(unavailable("enchant"))
     }
 

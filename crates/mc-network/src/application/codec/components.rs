@@ -119,7 +119,10 @@ fn write_value(out: &mut Vec<u8>, component: &Component) {
 }
 
 /// Lee un parche. Con `delimited`, cada valor lleva su longitud (lo que manda el cliente).
-pub fn read_patch(reader: &mut Reader<'_>, delimited: bool) -> Result<DataComponentPatch, CodecError> {
+pub fn read_patch(
+    reader: &mut Reader<'_>,
+    delimited: bool,
+) -> Result<DataComponentPatch, CodecError> {
     let present = reader.read_varint()?;
     let removed = reader.read_varint()?;
     if !(0..=MAX_ENTRIES).contains(&present) || !(0..=MAX_ENTRIES).contains(&removed) {

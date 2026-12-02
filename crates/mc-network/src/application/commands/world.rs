@@ -30,7 +30,10 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
                     .then(set_time("midnight", time_set_named))
                     .then(argument("time", ArgumentType::Time { min: 0 }).executes(time_set)),
             )
-            .then(literal("add").then(argument("time", ArgumentType::Time { min: 0 }).executes(time_add)))
+            .then(
+                literal("add")
+                    .then(argument("time", ArgumentType::Time { min: 0 }).executes(time_add)),
+            )
             .then(
                 literal("query")
                     .then(literal("daytime").executes(time_query))
@@ -50,7 +53,9 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             .then(weather("rain"))
             .then(weather("thunder")),
     );
-    let mut difficulty = literal("difficulty").requires(LEVEL_GAMEMASTERS).executes(difficulty_query);
+    let mut difficulty = literal("difficulty")
+        .requires(LEVEL_GAMEMASTERS)
+        .executes(difficulty_query);
     for name in DIFFICULTIES {
         difficulty = difficulty.then(literal(name).executes(difficulty_set));
     }
@@ -153,7 +158,14 @@ fn apply_time(host: &mut Host<'_>, ticks: i64) {
 fn time_set_to(host: &mut Host<'_>, day_time: i64) -> CommandResult {
     // Como `TimeCommand.setTime`: la hora pasa a ser exactamente esa.
     apply_time(host, day_time);
-    success(host, Text::translatable("commands.time.set", vec![Text::literal(day_time.to_string())]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.time.set",
+            vec![Text::literal(day_time.to_string())],
+        ),
+        true,
+    );
     Ok(day_time.rem_euclid(DAY_LENGTH) as i32)
 }
 
@@ -174,22 +186,41 @@ fn time_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 
 fn time_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let add = i64::from(context.int("time")?);
-    let current = host.world().lock().unwrap_or_else(PoisonError::into_inner).time();
+    let current = host
+        .world()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .time();
     apply_time(host, current + add);
     let day_time = (current + add).rem_euclid(DAY_LENGTH);
-    success(host, Text::translatable("commands.time.set", vec![Text::literal(day_time.to_string())]), true);
+    success(
+        host,
+        Text::translatable(
+            "commands.time.set",
+            vec![Text::literal(day_time.to_string())],
+        ),
+        true,
+    );
     Ok(day_time as i32)
 }
 
 fn time_query(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
-    let time = host.world().lock().unwrap_or_else(PoisonError::into_inner).time();
+    let time = host
+        .world()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .time();
     let (key, value) = match last_literal(context) {
         "gametime" => ("commands.time.query.gametime", time),
         "day" => ("commands.time.query", time / DAY_LENGTH),
         _ => ("commands.time.query", time.rem_euclid(DAY_LENGTH)),
     };
     let value = i32::try_from(value).unwrap_or(i32::MAX);
-    success(host, Text::translatable(key, vec![Text::literal(value.to_string())]), false);
+    success(
+        host,
+        Text::translatable(key, vec![Text::literal(value.to_string())]),
+        false,
+    );
     Ok(value)
 }
 
@@ -215,37 +246,67 @@ fn weather(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     for packet in world_tick::weather_packets(weather) {
         host.broadcast(&packet);
     }
-    success(host, Text::key(format!("commands.weather.set.{kind}")), true);
+    success(
+        host,
+        Text::key(format!("commands.weather.set.{kind}")),
+        true,
+    );
     Ok(context.int("duration").unwrap_or(0))
 }
 
 fn difficulty_text(level: i32) -> Text {
-    let name = DIFFICULTIES.get(level.clamp(0, 3) as usize).copied().unwrap_or("normal");
+    let name = DIFFICULTIES
+        .get(level.clamp(0, 3) as usize)
+        .copied()
+        .unwrap_or("normal");
     Text::key(format!("options.difficulty.{name}"))
 }
 
 fn difficulty_query(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
-    let level = host.world().lock().unwrap_or_else(PoisonError::into_inner).difficulty();
-    success(host, Text::translatable("commands.difficulty.query", vec![difficulty_text(level)]), false);
+    let level = host
+        .world()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .difficulty();
+    success(
+        host,
+        Text::translatable("commands.difficulty.query", vec![difficulty_text(level)]),
+        false,
+    );
     Ok(level)
 }
 
 fn difficulty_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let name = last_literal(context);
-    let level = DIFFICULTIES.iter().position(|candidate| *candidate == name).unwrap_or(2) as i32;
-    let current = host.world().lock().unwrap_or_else(PoisonError::into_inner).difficulty();
+    let level = DIFFICULTIES
+        .iter()
+        .position(|candidate| *candidate == name)
+        .unwrap_or(2) as i32;
+    let current = host
+        .world()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .difficulty();
     if current == level {
-        return Err(CommandError::translated("commands.difficulty.failure", vec![Text::key(format!(
-            "options.difficulty.{name}"
-        ))]));
+        return Err(CommandError::translated(
+            "commands.difficulty.failure",
+            vec![Text::key(format!("options.difficulty.{name}"))],
+        ));
     }
     host.world()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .set_difficulty(level);
     // Vanilla lo anuncia a todos (antes solo lo veía quien ejecutaba el comando).
-    host.broadcast(&ClientboundPacket::ChangeDifficulty { level, locked: false });
-    success(host, Text::translatable("commands.difficulty.success", vec![difficulty_text(level)]), true);
+    host.broadcast(&ClientboundPacket::ChangeDifficulty {
+        level,
+        locked: false,
+    });
+    success(
+        host,
+        Text::translatable("commands.difficulty.success", vec![difficulty_text(level)]),
+        true,
+    );
     Ok(0)
 }
 
@@ -299,7 +360,10 @@ fn gamerule_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult 
         .set_game_rule(&id, value);
     success(
         host,
-        Text::translatable("commands.gamerule.set", vec![Text::literal(id.clone()), Text::literal(value.serialize())]),
+        Text::translatable(
+            "commands.gamerule.set",
+            vec![Text::literal(id.clone()), Text::literal(value.serialize())],
+        ),
         true,
     );
     Ok(value.command_result())
@@ -315,31 +379,50 @@ fn seed(host: &mut Host<'_>, _: &CommandContext) -> CommandResult {
     let mut copy = copy;
     copy.style.insertion = Some(seed.clone());
     let shown = Text::literal("[").append(copy).append(Text::literal("]"));
-    success(host, Text::translatable("commands.seed.success", vec![shown]), false);
+    success(
+        host,
+        Text::translatable("commands.seed.success", vec![shown]),
+        false,
+    );
     Ok(host.hub().config.seed as i32)
 }
 
 fn blocks<'h>(host: &'h Host<'_>) -> Result<&'h BlockRegistry, CommandError> {
-    host.hub()
-        .blocks()
-        .ok_or_else(|| CommandError::failure(Text::literal("El registro de bloques no está cargado")))
+    host.hub().blocks().ok_or_else(|| {
+        CommandError::failure(Text::literal("El registro de bloques no está cargado"))
+    })
 }
 
 fn resolve_block(registry: &BlockRegistry, input: &BlockInput) -> Result<i32, CommandError> {
     if input.id.starts_with('#') {
-        return Err(CommandError::translated("argument.block.tag.disallowed", vec![]));
+        return Err(CommandError::translated(
+            "argument.block.tag.disallowed",
+            vec![],
+        ));
     }
-    registry.resolve(&input.id, &input.properties).map_err(|error| match error {
-        BlockStateError::UnknownBlock(id) => CommandError::translated("argument.block.id.invalid", vec![Text::literal(id)]),
-        BlockStateError::UnknownProperty { block, property } => CommandError::translated(
-            "argument.block.property.unknown",
-            vec![Text::literal(block), Text::literal(property)],
-        ),
-        BlockStateError::InvalidValue { block, property, value } => CommandError::translated(
-            "argument.block.property.invalid",
-            vec![Text::literal(block), Text::literal(value), Text::literal(property)],
-        ),
-    })
+    registry
+        .resolve(&input.id, &input.properties)
+        .map_err(|error| match error {
+            BlockStateError::UnknownBlock(id) => {
+                CommandError::translated("argument.block.id.invalid", vec![Text::literal(id)])
+            }
+            BlockStateError::UnknownProperty { block, property } => CommandError::translated(
+                "argument.block.property.unknown",
+                vec![Text::literal(block), Text::literal(property)],
+            ),
+            BlockStateError::InvalidValue {
+                block,
+                property,
+                value,
+            } => CommandError::translated(
+                "argument.block.property.invalid",
+                vec![
+                    Text::literal(block),
+                    Text::literal(value),
+                    Text::literal(property),
+                ],
+            ),
+        })
 }
 
 /// ¿El estado cumple el predicado de bloque (`/fill ... replace <filtro>`)?
@@ -358,7 +441,11 @@ fn matches_predicate(registry: &BlockRegistry, state: i32, predicate: &BlockInpu
 }
 
 /// Comprueba que la caja esté dentro del mundo y cargada (`argument.pos.unloaded`).
-fn check_area(host: &Host<'_>, min: (i32, i32, i32), max: (i32, i32, i32)) -> Result<(), CommandError> {
+fn check_area(
+    host: &Host<'_>,
+    min: (i32, i32, i32),
+    max: (i32, i32, i32),
+) -> Result<(), CommandError> {
     if min.1 < MIN_Y || max.1 >= MIN_Y + WORLD_HEIGHT as i32 {
         return Err(CommandError::translated("argument.pos.outofworld", vec![]));
     }
@@ -380,7 +467,11 @@ fn setblock(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     check_area(host, (x, y, z), (x, y, z))?;
     let position = BlockCoord::new(x, y, z);
     if last_literal(context) == "keep" {
-        let current = host.world().lock().unwrap_or_else(PoisonError::into_inner).block_state(position);
+        let current = host
+            .world()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .block_state(position);
         if current != BLOCK_STATE_AIR {
             return Err(CommandError::translated("commands.setblock.failed", vec![]));
         }
@@ -427,19 +518,29 @@ fn max_modifications(host: &Host<'_>) -> i64 {
 
 fn fill(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let pose = host.source().pose;
-    let (min, max) = ordered(context.coordinates("from")?.block(&pose), context.coordinates("to")?.block(&pose));
+    let (min, max) = ordered(
+        context.coordinates("from")?.block(&pose),
+        context.coordinates("to")?.block(&pose),
+    );
     let limit = max_modifications(host);
     let size = volume(min, max);
     if size > limit {
         return Err(CommandError::translated(
             "commands.fill.toobig",
-            vec![Text::literal(limit.to_string()), Text::literal(size.to_string())],
+            vec![
+                Text::literal(limit.to_string()),
+                Text::literal(size.to_string()),
+            ],
         ));
     }
     let registry = blocks(host)?;
     let state = resolve_block(registry, context.block("block")?)?;
     check_area(host, min, max)?;
-    let mode = if context.has("filter") { "replace" } else { last_literal(context) };
+    let mode = if context.has("filter") {
+        "replace"
+    } else {
+        last_literal(context)
+    };
     let filter = match context.get("filter") {
         Some(ArgValue::Block(filter)) => Some(filter.clone()),
         _ => None,
@@ -451,7 +552,12 @@ fn fill(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
             for y in min.1..=max.1 {
                 for z in min.2..=max.2 {
                     let position = BlockCoord::new(x, y, z);
-                    let edge = x == min.0 || x == max.0 || y == min.1 || y == max.1 || z == min.2 || z == max.2;
+                    let edge = x == min.0
+                        || x == max.0
+                        || y == min.1
+                        || y == max.1
+                        || z == min.2
+                        || z == max.2;
                     let current = world.block_state(position);
                     let target = match mode {
                         "keep" if current != BLOCK_STATE_AIR => continue,
@@ -477,7 +583,10 @@ fn fill(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.fill.success", vec![Text::literal(summary.changed.to_string())]),
+        Text::translatable(
+            "commands.fill.success",
+            vec![Text::literal(summary.changed.to_string())],
+        ),
         true,
     );
     ok(summary.changed)
@@ -485,10 +594,17 @@ fn fill(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 
 fn clone(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let pose = host.source().pose;
-    let (min, max) = ordered(context.coordinates("begin")?.block(&pose), context.coordinates("end")?.block(&pose));
+    let (min, max) = ordered(
+        context.coordinates("begin")?.block(&pose),
+        context.coordinates("end")?.block(&pose),
+    );
     let destination = context.coordinates("destination")?.block(&pose);
     let size = (max.0 - min.0, max.1 - min.1, max.2 - min.2);
-    let dest_max = (destination.0 + size.0, destination.1 + size.1, destination.2 + size.2);
+    let dest_max = (
+        destination.0 + size.0,
+        destination.1 + size.1,
+        destination.2 + size.2,
+    );
     let words: Vec<&str> = context
         .path
         .iter()
@@ -511,7 +627,10 @@ fn clone(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     if count > limit {
         return Err(CommandError::translated(
             "commands.clone.toobig",
-            vec![Text::literal(limit.to_string()), Text::literal(count.to_string())],
+            vec![
+                Text::literal(limit.to_string()),
+                Text::literal(count.to_string()),
+            ],
         ));
     }
     check_area(host, min, max)?;
@@ -526,7 +645,11 @@ fn clone(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
                     if masked && state == BLOCK_STATE_AIR {
                         continue;
                     }
-                    let to = BlockCoord::new(destination.0 + x - min.0, destination.1 + y - min.1, destination.2 + z - min.2);
+                    let to = BlockCoord::new(
+                        destination.0 + x - min.0,
+                        destination.1 + y - min.1,
+                        destination.2 + z - min.2,
+                    );
                     copies.push((BlockCoord::new(x, y, z), to, state));
                 }
             }
@@ -547,7 +670,10 @@ fn clone(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     }
     success(
         host,
-        Text::translatable("commands.clone.success", vec![Text::literal(cloned.to_string())]),
+        Text::translatable(
+            "commands.clone.success",
+            vec![Text::literal(cloned.to_string())],
+        ),
         true,
     );
     ok(cloned)

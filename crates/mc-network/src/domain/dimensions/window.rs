@@ -75,7 +75,10 @@ mod tests {
         let nether = clip_light(Dimension::Nether, light.clone());
         assert_eq!(nether.block.len(), 18);
         assert_eq!(nether.block[0][0], 4);
-        assert!(nether.sky.iter().all(|section| section.iter().all(|&byte| byte == 0)));
+        assert!(nether
+            .sky
+            .iter()
+            .all(|section| section.iter().all(|&byte| byte == 0)));
         let end = clip_light(Dimension::End, light);
         assert_eq!(end.sky[1][0], 5);
     }

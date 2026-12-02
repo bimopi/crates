@@ -23,8 +23,17 @@ pub enum IntProvider {
     BiasedToBottom(i32, i32),
     VeryBiasedToBottom(i32, i32),
     Clamped(Box<IntProvider>, i32, i32),
-    ClampedNormal { mean: f32, deviation: f32, min: i32, max: i32 },
-    Trapezoid { min: i32, max: i32, plateau: i32 },
+    ClampedNormal {
+        mean: f32,
+        deviation: f32,
+        min: i32,
+        max: i32,
+    },
+    Trapezoid {
+        min: i32,
+        max: i32,
+        plateau: i32,
+    },
     Weighted(Vec<(IntProvider, i32)>),
 }
 
@@ -41,11 +50,16 @@ impl IntProvider {
         if let Some(number) = value.as_i64() {
             return Self::Constant(number as i32);
         }
-        let kind = value.get("type").and_then(Value::as_str).unwrap_or("minecraft:constant");
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("minecraft:constant");
         match kind.trim_start_matches("minecraft:") {
             "constant" => Self::Constant(int(value, "value")),
             "uniform" => Self::Uniform(int(value, "min_inclusive"), int(value, "max_inclusive")),
-            "biased_to_bottom" => Self::BiasedToBottom(int(value, "min_inclusive"), int(value, "max_inclusive")),
+            "biased_to_bottom" => {
+                Self::BiasedToBottom(int(value, "min_inclusive"), int(value, "max_inclusive"))
+            }
             "very_biased_to_bottom" => {
                 Self::VeryBiasedToBottom(int(value, "min_inclusive"), int(value, "max_inclusive"))
             }
@@ -71,7 +85,12 @@ impl IntProvider {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .map(|entry| (Self::parse(entry.get("data").unwrap_or(&Value::Null)), int(entry, "weight")))
+                    .map(|entry| {
+                        (
+                            Self::parse(entry.get("data").unwrap_or(&Value::Null)),
+                            int(entry, "weight"),
+                        )
+                    })
                     .collect(),
             ),
             _ => Self::Constant(0),
@@ -92,7 +111,12 @@ impl IntProvider {
                 min + random.next_int_bounded(second)
             }
             Self::Clamped(source, min, max) => source.sample(random).clamp(*min, *max),
-            Self::ClampedNormal { mean, deviation, min, max } => {
+            Self::ClampedNormal {
+                mean,
+                deviation,
+                min,
+                max,
+            } => {
                 let normal = mean + random.next_gaussian() as f32 * deviation;
                 normal.clamp(*min as f32, *max as f32) as i32
             }
@@ -108,7 +132,9 @@ impl IntProvider {
                 let end = range - start;
                 min + random.between_inclusive(0, end) + random.between_inclusive(0, start)
             }
-            Self::Weighted(entries) => pick_weighted(entries, random).map_or(0, |entry| entry.sample(random)),
+            Self::Weighted(entries) => {
+                pick_weighted(entries, random).map_or(0, |entry| entry.sample(random))
+            }
         }
     }
 }
@@ -183,7 +209,11 @@ impl HeightProvider {
             None => Self::Constant(Anchor::parse(value)),
             Some("constant") => Self::Constant(anchor("value")),
             Some("uniform") => Self::Uniform(anchor("min_inclusive"), anchor("max_inclusive")),
-            Some("trapezoid") => Self::Trapezoid(anchor("min_inclusive"), anchor("max_inclusive"), int(value, "plateau")),
+            Some("trapezoid") => Self::Trapezoid(
+                anchor("min_inclusive"),
+                anchor("max_inclusive"),
+                int(value, "plateau"),
+            ),
             Some("biased_to_bottom") => Self::BiasedToBottom(
                 anchor("min_inclusive"),
                 anchor("max_inclusive"),
@@ -200,7 +230,12 @@ impl HeightProvider {
                     .and_then(Value::as_array)
                     .into_iter()
                     .flatten()
-                    .map(|entry| (Self::parse(entry.get("data").unwrap_or(&Value::Null)), int(entry, "weight")))
+                    .map(|entry| {
+                        (
+                            Self::parse(entry.get("data").unwrap_or(&Value::Null)),
+                            int(entry, "weight"),
+                        )
+                    })
                     .collect(),
             ),
             Some(_) => Self::Constant(Anchor::Absolute(0)),
@@ -249,9 +284,8 @@ impl HeightProvider {
                 let biased = random.mth_next_int(min, upper - 1);
                 random.mth_next_int(min, biased - 1 + inner)
             }
-            Self::Weighted(entries) => {
-                pick_weighted(entries, random).map_or(min_y, |entry| entry.sample(random, min_y, height))
-            }
+            Self::Weighted(entries) => pick_weighted(entries, random)
+                .map_or(min_y, |entry| entry.sample(random, min_y, height)),
         }
     }
 }
@@ -312,7 +346,9 @@ impl BlockSet {
 
     pub fn contains(&self, state: i32, blocks: &BlockRegistry) -> bool {
         match self {
-            Self::Blocks(list) => blocks.block_of(state).is_some_and(|block| list.contains(&block)),
+            Self::Blocks(list) => blocks
+                .block_of(state)
+                .is_some_and(|block| list.contains(&block)),
             Self::Tag(tag) => blocks.in_tag(state, tag),
         }
     }
@@ -366,7 +402,10 @@ pub fn direction(name: &str) -> (i32, i32, i32) {
 
 impl BlockPredicate {
     pub fn parse(value: &Value, blocks: &BlockRegistry) -> Self {
-        let kind = value.get("type").and_then(Value::as_str).unwrap_or("minecraft:true");
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("minecraft:true");
         let list = |key: &str| -> Vec<BlockPredicate> {
             value
                 .get(key)
@@ -378,7 +417,10 @@ impl BlockPredicate {
         };
         match kind.trim_start_matches("minecraft:") {
             "true" => Self::True,
-            "not" => Self::Not(Box::new(Self::parse(value.get("predicate").unwrap_or(&Value::Null), blocks))),
+            "not" => Self::Not(Box::new(Self::parse(
+                value.get("predicate").unwrap_or(&Value::Null),
+                blocks,
+            ))),
             "all_of" => Self::AllOf(list("predicates")),
             "any_of" => Self::AnyOf(list("predicates")),
             "matching_blocks" => Self::MatchingBlocks(
@@ -386,13 +428,21 @@ impl BlockPredicate {
                 offset(value),
             ),
             "matching_block_tag" => Self::MatchingTag(
-                value.get("tag").and_then(Value::as_str).unwrap_or_default().to_owned(),
+                value
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
                 offset(value),
             ),
             "matching_fluids" => {
                 let fluids = match value.get("fluids") {
                     Some(Value::String(name)) => vec![name.clone()],
-                    Some(Value::Array(items)) => items.iter().filter_map(Value::as_str).map(str::to_owned).collect(),
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
                     _ => Vec::new(),
                 };
                 Self::MatchingFluids(fluids, offset(value))
@@ -400,11 +450,19 @@ impl BlockPredicate {
             "solid" => Self::Solid(offset(value)),
             "replaceable" => Self::Replaceable(offset(value)),
             "would_survive" => Self::WouldSurvive(
-                value.get("state").and_then(|state| parse_state(state, blocks)).unwrap_or(0),
+                value
+                    .get("state")
+                    .and_then(|state| parse_state(state, blocks))
+                    .unwrap_or(0),
                 offset(value),
             ),
             "has_sturdy_face" => Self::HasSturdyFace(
-                direction(value.get("direction").and_then(Value::as_str).unwrap_or("up")),
+                direction(
+                    value
+                        .get("direction")
+                        .and_then(Value::as_str)
+                        .unwrap_or("up"),
+                ),
                 offset(value),
             ),
             "inside_world_bounds" => Self::InsideWorldBounds(offset(value)),
@@ -418,7 +476,10 @@ impl BlockPredicate {
                     _ => (0, 0, 0),
                 };
                 Self::VolumeMatch(
-                    Box::new(Self::parse(value.get("match").unwrap_or(&Value::Null), blocks)),
+                    Box::new(Self::parse(
+                        value.get("match").unwrap_or(&Value::Null),
+                        blocks,
+                    )),
                     corner("min"),
                     corner("max"),
                 )
@@ -429,7 +490,8 @@ impl BlockPredicate {
     }
 
     pub fn test(&self, ctx: &Ctx<'_, '_>, x: i32, y: i32, z: i32) -> bool {
-        let at = |offset: &(i32, i32, i32)| ctx.region.get(x + offset.0, y + offset.1, z + offset.2);
+        let at =
+            |offset: &(i32, i32, i32)| ctx.region.get(x + offset.0, y + offset.1, z + offset.2);
         match self {
             Self::True => true,
             Self::Not(inner) => !inner.test(ctx, x, y, z),
@@ -443,11 +505,14 @@ impl BlockPredicate {
             }
             Self::Solid(offset) => ctx.is_solid(at(offset)),
             Self::Replaceable(offset) => ctx.is_replaceable(at(offset)),
-            Self::WouldSurvive(state, offset) => ctx.can_survive(*state, x + offset.0, y + offset.1, z + offset.2),
+            Self::WouldSurvive(state, offset) => {
+                ctx.can_survive(*state, x + offset.0, y + offset.1, z + offset.2)
+            }
             Self::HasSturdyFace(_, offset) => ctx.is_solid(at(offset)),
             Self::InsideWorldBounds(offset) => !ctx.region.outside_build_height(y + offset.1),
             Self::VolumeMatch(inner, min, max) => (min.0..=max.0).all(|ox| {
-                (min.2..=max.2).all(|oz| (min.1..=max.1).all(|oy| inner.test(ctx, x + ox, y + oy, z + oz)))
+                (min.2..=max.2)
+                    .all(|oz| (min.1..=max.1).all(|oy| inner.test(ctx, x + ox, y + oy, z + oz)))
             }),
         }
     }
@@ -474,7 +539,10 @@ pub enum RuleTest {
 
 impl RuleTest {
     pub fn parse(value: &Value, blocks: &BlockRegistry) -> Self {
-        let kind = value.get("predicate_type").and_then(Value::as_str).unwrap_or("minecraft:always_true");
+        let kind = value
+            .get("predicate_type")
+            .and_then(Value::as_str)
+            .unwrap_or("minecraft:always_true");
         let list = || -> Vec<RuleTest> {
             value
                 .get("rules")
@@ -491,13 +559,29 @@ impl RuleTest {
                 .and_then(|name| blocks.block_index(name))
                 .unwrap_or(usize::MAX)
         };
-        let state = || value.get("block_state").and_then(|state| parse_state(state, blocks)).unwrap_or(-1);
+        let state = || {
+            value
+                .get("block_state")
+                .and_then(|state| parse_state(state, blocks))
+                .unwrap_or(-1)
+        };
         match kind.trim_start_matches("minecraft:") {
-            "tag_match" => Self::Tag(value.get("tag").and_then(Value::as_str).unwrap_or_default().to_owned()),
+            "tag_match" => Self::Tag(
+                value
+                    .get("tag")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_owned(),
+            ),
             "block_match" => Self::Block(block()),
             "blockstate_match" => Self::State(state()),
-            "height_match" => Self::Height(int(value, "min_inclusive"), int(value, "max_inclusive")),
-            "not" => Self::Not(Box::new(Self::parse(value.get("rule").unwrap_or(&Value::Null), blocks))),
+            "height_match" => {
+                Self::Height(int(value, "min_inclusive"), int(value, "max_inclusive"))
+            }
+            "not" => Self::Not(Box::new(Self::parse(
+                value.get("rule").unwrap_or(&Value::Null),
+                blocks,
+            ))),
             "all_of" => Self::AllOf(list()),
             "any_of" => Self::AnyOf(list()),
             "random_block_match" => Self::RandomBlock(block(), float(value, "probability")),
@@ -506,7 +590,13 @@ impl RuleTest {
         }
     }
 
-    pub fn test(&self, state: i32, y: i32, blocks: &BlockRegistry, random: &mut impl BitRandom) -> bool {
+    pub fn test(
+        &self,
+        state: i32,
+        y: i32,
+        blocks: &BlockRegistry,
+        random: &mut impl BitRandom,
+    ) -> bool {
         match self {
             Self::Always => true,
             Self::Tag(tag) => blocks.in_tag(state, tag),
@@ -519,7 +609,9 @@ impl RuleTest {
             Self::RandomBlock(block, chance) => {
                 blocks.block_of(state) == Some(*block) && random.next_float() < *chance
             }
-            Self::RandomState(expected, chance) => state == *expected && random.next_float() < *chance,
+            Self::RandomState(expected, chance) => {
+                state == *expected && random.next_float() < *chance
+            }
         }
     }
 }
@@ -538,7 +630,10 @@ pub enum StateProvider {
     /// `randomized_int`: el estado de otro proveedor con una propiedad entera al azar.
     RandomizedInt(Box<StateProvider>, String, IntProvider),
     /// `rule_based`: la primera regla que se cumpla, o el de respaldo.
-    RuleBased(Vec<(BlockPredicate, StateProvider)>, Option<Box<StateProvider>>),
+    RuleBased(
+        Vec<(BlockPredicate, StateProvider)>,
+        Option<Box<StateProvider>>,
+    ),
     /// Proveedores de ruido (`noise_threshold`, `noise`, `dual_noise`): una lista de
     /// estados que se elige con un ruido suave de la posición.
     Noise(Vec<i32>),
@@ -552,12 +647,20 @@ impl StateProvider {
             Self::Weighted(entries) => pick_weighted(entries, ctx.random).copied(),
             Self::Rotated(state) => {
                 let axis = ["x", "y", "z"][ctx.random.next_int_bounded(3) as usize];
-                Some(ctx.blocks.with_property(*state, "axis", axis).unwrap_or(*state))
+                Some(
+                    ctx.blocks
+                        .with_property(*state, "axis", axis)
+                        .unwrap_or(*state),
+                )
             }
             Self::RandomizedInt(source, property, values) => {
                 let base = source.state(ctx, x, y, z)?;
                 let value = values.sample(ctx.random);
-                Some(ctx.blocks.with_property(base, property, &value.to_string()).unwrap_or(base))
+                Some(
+                    ctx.blocks
+                        .with_property(base, property, &value.to_string())
+                        .unwrap_or(base),
+                )
             }
             Self::RuleBased(rules, fallback) => {
                 for (predicate, then) in rules {
@@ -606,8 +709,16 @@ pub enum Placement {
         max_steps: i32,
     },
     CountOnEveryLayer(IntProvider),
-    NoiseThresholdCount { level: f64, below: i32, above: i32 },
-    NoiseBasedCount { ratio: i32, factor: f64, offset: f64 },
+    NoiseThresholdCount {
+        level: f64,
+        below: i32,
+        above: i32,
+    },
+    NoiseBasedCount {
+        ratio: i32,
+        factor: f64,
+        offset: f64,
+    },
     SurfaceRelativeThreshold(HeightmapKind, i32, i32),
     Fixed(Vec<(i32, i32, i32)>),
     RandomlySelected(Vec<Placement>),
@@ -621,9 +732,13 @@ impl Placement {
             "count" => Self::Count(ints("count")),
             "in_square" => Self::InSquare,
             "height_range" => Self::HeightRange(HeightProvider::parse(value.get("height")?)),
-            "heightmap" => Self::Heightmap(HeightmapKind::parse(value.get("heightmap")?.as_str()?)?),
+            "heightmap" => {
+                Self::Heightmap(HeightmapKind::parse(value.get("heightmap")?.as_str()?)?)
+            }
             "biome" => Self::Biome,
-            "block_predicate_filter" => Self::Filter(BlockPredicate::parse(value.get("predicate")?, blocks)),
+            "block_predicate_filter" => {
+                Self::Filter(BlockPredicate::parse(value.get("predicate")?, blocks))
+            }
             "offset" => Self::Offset(ints("x"), ints("y"), ints("z")),
             "rarity_filter" => Self::Rarity(int(value, "chance").max(1)),
             "random_chance" => Self::RandomChance(float(value, "chance")),
@@ -633,24 +748,41 @@ impl Placement {
                 target: BlockPredicate::parse(value.get("target_condition")?, blocks),
                 allowed: value
                     .get("allowed_search_condition")
-                    .map_or(BlockPredicate::True, |allowed| BlockPredicate::parse(allowed, blocks)),
+                    .map_or(BlockPredicate::True, |allowed| {
+                        BlockPredicate::parse(allowed, blocks)
+                    }),
                 max_steps: int(value, "max_steps"),
             },
             "count_on_every_layer" => Self::CountOnEveryLayer(ints("count")),
             "noise_threshold_count" => Self::NoiseThresholdCount {
-                level: value.get("noise_level").and_then(Value::as_f64).unwrap_or(0.0),
+                level: value
+                    .get("noise_level")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
                 below: int(value, "below_noise"),
                 above: int(value, "above_noise"),
             },
             "noise_based_count" => Self::NoiseBasedCount {
                 ratio: int(value, "noise_to_count_ratio"),
-                factor: value.get("noise_factor").and_then(Value::as_f64).unwrap_or(1.0),
-                offset: value.get("noise_offset").and_then(Value::as_f64).unwrap_or(0.0),
+                factor: value
+                    .get("noise_factor")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(1.0),
+                offset: value
+                    .get("noise_offset")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0),
             },
             "surface_relative_threshold_filter" => Self::SurfaceRelativeThreshold(
                 HeightmapKind::parse(value.get("heightmap")?.as_str()?)?,
-                value.get("min_inclusive").and_then(Value::as_i64).unwrap_or(i64::from(i32::MIN)) as i32,
-                value.get("max_inclusive").and_then(Value::as_i64).unwrap_or(i64::from(i32::MAX)) as i32,
+                value
+                    .get("min_inclusive")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(i64::from(i32::MIN)) as i32,
+                value
+                    .get("max_inclusive")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(i64::from(i32::MAX)) as i32,
             ),
             "randomly_selected" => Self::RandomlySelected(
                 value
@@ -724,7 +856,9 @@ impl Ctx<'_, '_> {
 
     /// `canBeReplaced`: el aire, los fluidos y lo del tag `replaceable`.
     pub fn is_replaceable(&self, state: i32) -> bool {
-        self.is_air(state) || self.blocks.in_tag(state, "minecraft:replaceable") || self.is_fluid(state)
+        self.is_air(state)
+            || self.blocks.in_tag(state, "minecraft:replaceable")
+            || self.is_fluid(state)
     }
 
     pub fn is_fluid(&self, state: i32) -> bool {
@@ -735,24 +869,37 @@ impl Ctx<'_, '_> {
     pub fn is_water(&self, state: i32) -> bool {
         self.blocks.is(state, "minecraft:water")
             || self.blocks.property(state, "waterlogged") == Some("true")
-            || ["minecraft:kelp", "minecraft:kelp_plant", "minecraft:seagrass", "minecraft:tall_seagrass", "minecraft:bubble_column"]
-                .iter()
-                .any(|name| self.blocks.is(state, name))
+            || [
+                "minecraft:kelp",
+                "minecraft:kelp_plant",
+                "minecraft:seagrass",
+                "minecraft:tall_seagrass",
+                "minecraft:bubble_column",
+            ]
+            .iter()
+            .any(|name| self.blocks.is(state, name))
     }
 
     /// ¿Es agua de fuente? (`isSourceOfType(Fluids.WATER)`).
     pub fn is_water_source(&self, state: i32) -> bool {
-        (self.blocks.is(state, "minecraft:water") && self.blocks.property(state, "level") == Some("0"))
+        (self.blocks.is(state, "minecraft:water")
+            && self.blocks.property(state, "level") == Some("0"))
             || self.blocks.property(state, "waterlogged") == Some("true")
     }
 
     fn fluid_matches(&self, state: i32, fluid: &str) -> bool {
         match fluid.trim_start_matches("minecraft:") {
             "water" => self.is_water_source(state),
-            "flowing_water" => self.blocks.is(state, "minecraft:water") && !self.is_water_source(state),
-            "lava" => self.blocks.is(state, "minecraft:lava") && self.blocks.property(state, "level") == Some("0"),
+            "flowing_water" => {
+                self.blocks.is(state, "minecraft:water") && !self.is_water_source(state)
+            }
+            "lava" => {
+                self.blocks.is(state, "minecraft:lava")
+                    && self.blocks.property(state, "level") == Some("0")
+            }
             "flowing_lava" => {
-                self.blocks.is(state, "minecraft:lava") && self.blocks.property(state, "level") != Some("0")
+                self.blocks.is(state, "minecraft:lava")
+                    && self.blocks.property(state, "level") != Some("0")
             }
             _ => false,
         }
@@ -767,8 +914,11 @@ impl Ctx<'_, '_> {
         match name {
             "cactus" => {
                 let sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-                blocks.in_tag(below, "minecraft:supports_cactus") || blocks.is(below, "minecraft:cactus")
-                    && sides.iter().all(|(dx, dz)| !self.is_solid(self.get(x + dx, y, z + dz)))
+                blocks.in_tag(below, "minecraft:supports_cactus")
+                    || blocks.is(below, "minecraft:cactus")
+                        && sides
+                            .iter()
+                            .all(|(dx, dz)| !self.is_solid(self.get(x + dx, y, z + dz)))
             }
             "sugar_cane" => {
                 if blocks.is(below, "minecraft:sugar_cane") {
@@ -782,7 +932,9 @@ impl Ctx<'_, '_> {
             "kelp" | "kelp_plant" => {
                 self.is_water_source(self.get(x, y, z))
                     && !blocks.in_tag(below, "minecraft:cannot_support_kelp")
-                    && (self.is_solid(below) || blocks.is(below, "minecraft:kelp_plant") || blocks.is(below, "minecraft:kelp"))
+                    && (self.is_solid(below)
+                        || blocks.is(below, "minecraft:kelp_plant")
+                        || blocks.is(below, "minecraft:kelp"))
             }
             "seagrass" | "tall_seagrass" => {
                 self.is_water_source(self.get(x, y, z))
@@ -792,26 +944,39 @@ impl Ctx<'_, '_> {
             "lily_pad" => self.is_water_source(below),
             "snow" => {
                 !blocks.in_tag(below, "minecraft:cannot_support_snow_layer")
-                    && (self.is_solid(below) || blocks.in_tag(below, "minecraft:support_override_snow_layer"))
+                    && (self.is_solid(below)
+                        || blocks.in_tag(below, "minecraft:support_override_snow_layer"))
             }
             "brown_mushroom" | "red_mushroom" => self.is_solid(below),
             "dead_bush" | "short_dry_grass" | "tall_dry_grass" => {
                 blocks.in_tag(below, "minecraft:supports_dry_vegetation")
             }
-            "sweet_berry_bush" | "pumpkin_stem" | "melon_stem" => blocks.in_tag(below, "minecraft:supports_vegetation"),
-            "cave_vines" | "cave_vines_plant" | "vine" | "glow_lichen" | "hanging_roots" | "spore_blossom" => true,
+            "sweet_berry_bush" | "pumpkin_stem" | "melon_stem" => {
+                blocks.in_tag(below, "minecraft:supports_vegetation")
+            }
+            "cave_vines" | "cave_vines_plant" | "vine" | "glow_lichen" | "hanging_roots"
+            | "spore_blossom" => true,
             _ => {
                 let plant = blocks.in_tag(state, "minecraft:saplings")
                     || blocks.in_tag(state, "minecraft:small_flowers")
                     || blocks.in_tag(state, "minecraft:flowers")
                     || matches!(
                         name,
-                        "short_grass" | "fern" | "tall_grass" | "large_fern" | "bush" | "firefly_bush" | "leaf_litter"
-                            | "wildflowers" | "pink_petals" | "mangrove_propagule"
+                        "short_grass"
+                            | "fern"
+                            | "tall_grass"
+                            | "large_fern"
+                            | "bush"
+                            | "firefly_bush"
+                            | "leaf_litter"
+                            | "wildflowers"
+                            | "pink_petals"
+                            | "mangrove_propagule"
                     );
                 if plant {
                     blocks.in_tag(below, "minecraft:supports_vegetation")
-                        || (name == "mangrove_propagule" && blocks.in_tag(below, "minecraft:supports_mangrove_propagule"))
+                        || (name == "mangrove_propagule"
+                            && blocks.in_tag(below, "minecraft:supports_mangrove_propagule"))
                 } else {
                     true
                 }

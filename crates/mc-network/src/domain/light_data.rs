@@ -29,7 +29,11 @@ fn table_entry(state: i32) -> Option<(u8, u8)> {
 /// Se calcula una vez para todos los estados: la luz lo pide por cada celda.
 pub fn light_state(state: i32) -> (u8, u8) {
     static TABLE: std::sync::OnceLock<Vec<(u8, u8)>> = std::sync::OnceLock::new();
-    let table = TABLE.get_or_init(|| (0..super::block_state::block_count_states()).map(compute_light_state).collect());
+    let table = TABLE.get_or_init(|| {
+        (0..super::block_state::block_count_states())
+            .map(compute_light_state)
+            .collect()
+    });
     usize::try_from(state)
         .ok()
         .and_then(|index| table.get(index))
@@ -131,7 +135,10 @@ mod tests {
             9,
         );
         assert_eq!(light_state(wire), (0, 0));
-        assert_eq!(light_state(crate::domain::block_state::default_state("fire")), (15, 0));
+        assert_eq!(
+            light_state(crate::domain::block_state::default_state("fire")),
+            (15, 0)
+        );
     }
 
     #[test]

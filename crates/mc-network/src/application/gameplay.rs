@@ -19,8 +19,8 @@ use crate::domain::components::text_format;
 use crate::domain::containers::block_entities::BlockEntities;
 use crate::domain::containers::experience::Experience;
 use crate::domain::crafting::Recipes;
-use crate::domain::enchanting::EnchantmentRegistry;
 use crate::domain::dimensions::Dimension;
+use crate::domain::enchanting::EnchantmentRegistry;
 use crate::domain::{BlockCoord, ItemStack, RegistryCatalog};
 use crate::ports::ContainerLoot;
 
@@ -50,9 +50,15 @@ impl PlayerExtras {
         let mut text = String::from("#progress1\n");
         text.push_str(&format!(
             "xp {} {} {} {}\n",
-            self.experience.level, self.experience.progress, self.experience.total, self.enchant_seed
+            self.experience.level,
+            self.experience.progress,
+            self.experience.total,
+            self.enchant_seed
         ));
-        text.push_str(&format!("ender {}\n", text_format::encode_items(&self.ender_chest)));
+        text.push_str(&format!(
+            "ender {}\n",
+            text_format::encode_items(&self.ender_chest)
+        ));
         text.push_str(&self.progress.to_text());
         text
     }
@@ -181,7 +187,10 @@ impl Gameplay {
             return;
         };
         let text = {
-            let mut entities = self.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut entities = self
+                .block_entities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             if !entities.take_dirty() {
                 return;
             }
@@ -194,7 +203,9 @@ impl Gameplay {
 
     fn progress_path(&self, name: &str) -> Option<PathBuf> {
         // Los nombres de jugador ya están validados (letras, números y `_`).
-        self.progress_dir.as_ref().map(|dir| dir.join(format!("{name}.txt")))
+        self.progress_dir
+            .as_ref()
+            .map(|dir| dir.join(format!("{name}.txt")))
     }
 
     pub fn load_player(&self, name: &str, seed: i32) -> PlayerExtras {

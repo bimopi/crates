@@ -6,8 +6,7 @@ bloque. Rama `perf/worldgen-rapida`.
 ## Cómo se mide
 
 ```bash
-MC_DATA_DIR=original/src/data/minecraft \
-  cargo run --release -p mc-network --example worldgen_bench -- 10 16
+cargo run --release -p mc-network --example worldgen_bench -- 10 16
 ```
 
 `worldgen_bench` genera desde cero dos zonas de 441 chunks (radio 10 alrededor del

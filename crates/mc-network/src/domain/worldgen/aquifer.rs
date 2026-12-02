@@ -112,29 +112,47 @@ pub struct AquiferSampler {
 
 impl std::fmt::Debug for AquiferSampler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("AquiferSampler").field("sea_level", &self.sea_level).finish()
+        f.debug_struct("AquiferSampler")
+            .field("sea_level", &self.sea_level)
+            .finish()
     }
 }
 
 impl AquiferSampler {
     /// Lee la sección `aquifers` del ajuste de ruido. `None` si el ajuste no tiene
     /// acuíferos (el Nether y el End): entonces vale el fluido global.
-    pub fn load(worldgen: &VanillaWorldgen, data_root: &std::path::Path, settings: &str) -> Result<Option<Self>, String> {
+    pub fn load(
+        worldgen: &VanillaWorldgen,
+        data_root: &std::path::Path,
+        settings: &str,
+    ) -> Result<Option<Self>, String> {
         let path = data_root.join(format!("worldgen/noise_settings/{settings}.json"));
-        let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-        let Some(aquifers) = value.get("aquifers").filter(|aquifers| aquifers.is_object()) else {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let Some(aquifers) = value
+            .get("aquifers")
+            .filter(|aquifers| aquifers.is_object())
+        else {
             return Ok(None);
         };
         let resolve = |field: &str| -> Result<Arc<Density>, String> {
-            let entry = aquifers.get(field).ok_or_else(|| format!("aquifers sin \"{field}\""))?;
+            let entry = aquifers
+                .get(field)
+                .ok_or_else(|| format!("aquifers sin \"{field}\""))?;
             match entry {
                 serde_json::Value::String(name) => worldgen.resolved(name),
                 inline => worldgen.resolve_inline(inline),
             }
         };
-        let sea_level = value.get("sea_level").and_then(serde_json::Value::as_i64).unwrap_or(63) as i32;
-        let mut aquifer_random = worldgen.positional_state().from_hash_of("minecraft:aquifer");
+        let sea_level = value
+            .get("sea_level")
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(63) as i32;
+        let mut aquifer_random = worldgen
+            .positional_state()
+            .from_hash_of("minecraft:aquifer");
         Ok(Some(Self {
             barrier: resolve("barrier")?,
             floodedness: resolve("fluid_level_floodedness")?,
@@ -165,9 +183,15 @@ impl AquiferSampler {
     /// El `FluidPicker` global: lava bajo y = -54, el mar debajo de su nivel.
     fn global(&self, y: i32) -> FluidStatus {
         if y < LAVA_LEVEL.min(self.sea_level) {
-            FluidStatus { level: LAVA_LEVEL, fluid: self.lava_state }
+            FluidStatus {
+                level: LAVA_LEVEL,
+                fluid: self.lava_state,
+            }
         } else {
-            FluidStatus { level: self.sea_level, fluid: self.fluid }
+            FluidStatus {
+                level: self.sea_level,
+                fluid: self.fluid,
+            }
         }
     }
 
@@ -191,7 +215,8 @@ impl AquiferSampler {
             let y = min_y + local_y;
             for local_z in 0..16 {
                 for local_x in 0..16 {
-                    let index = (local_y as usize) * 256 + (local_z as usize) * 16 + local_x as usize;
+                    let index =
+                        (local_y as usize) * 256 + (local_z as usize) * 16 + local_x as usize;
                     if states[index] != 0 {
                         continue;
                     }
@@ -244,7 +269,14 @@ fn map(value: f64, from_min: f64, from_max: f64, to_min: f64, to_max: f64) -> f6
 }
 
 impl<'a> ChunkAquifer<'a> {
-    fn new(config: &'a AquiferSampler, noise: &'a mut dyn AquiferEval, chunk_x: i32, chunk_z: i32, min_y: i32, height: i32) -> Self {
+    fn new(
+        config: &'a AquiferSampler,
+        noise: &'a mut dyn AquiferEval,
+        chunk_x: i32,
+        chunk_z: i32,
+        min_y: i32,
+        height: i32,
+    ) -> Self {
         let mut chunk = Self {
             config,
             noise: RefCell::new(noise),
@@ -345,16 +377,33 @@ impl<'a> ChunkAquifer<'a> {
             lowest = lowest.min(surface);
         }
         let level = self.surface_fluid_level(x, y, z, global, lowest, center_under_fluid);
-        FluidStatus { level, fluid: self.fluid_type(x, y, z, global, level) }
+        FluidStatus {
+            level,
+            fluid: self.fluid_type(x, y, z, global, level),
+        }
     }
 
-    fn surface_fluid_level(&self, x: i32, y: i32, z: i32, global: FluidStatus, lowest: i32, center_under: bool) -> i32 {
+    fn surface_fluid_level(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        global: FluidStatus,
+        lowest: i32,
+        center_under: bool,
+    ) -> i32 {
         let (partial, full) = if self.eval(AquiferNoise::Exclusion, x, y, z) > 0.0 {
             (-1.0, -1.0)
         } else {
             let below = lowest + 8 - y;
-            let factor = if center_under { clamped_map(f64::from(below), 0.0, 64.0, 1.0, 0.0) } else { 0.0 };
-            let noise = self.eval(AquiferNoise::Floodedness, x, y, z).clamp(-1.0, 1.0);
+            let factor = if center_under {
+                clamped_map(f64::from(below), 0.0, 64.0, 1.0, 0.0)
+            } else {
+                0.0
+            };
+            let noise = self
+                .eval(AquiferNoise::Floodedness, x, y, z)
+                .clamp(-1.0, 1.0);
             let full_threshold = map(factor, 1.0, 0.0, -0.3, 0.8);
             let partial_threshold = map(factor, 1.0, 0.0, -0.8, 0.4);
             (noise - partial_threshold, noise - full_threshold)
@@ -384,7 +433,13 @@ impl<'a> ChunkAquifer<'a> {
 
     /// `computeSubstance` para un bloque sin piedra: `Some(estado)` (aire, agua o lava)
     /// o `None` si toca piedra (una barrera entre dos acuíferos).
-    fn substance(&mut self, x: i32, y: i32, z: i32, density: &dyn Fn(i32, i32, i32) -> f64) -> Option<i32> {
+    fn substance(
+        &mut self,
+        x: i32,
+        y: i32,
+        z: i32,
+        density: &dyn Fn(i32, i32, i32) -> f64,
+    ) -> Option<i32> {
         let global = self.config.global(y);
         if y > self.skip_above {
             return Some(global.at(y));
@@ -415,25 +470,37 @@ impl<'a> ChunkAquifer<'a> {
         if similarity12 <= 0.0 {
             return Some(fluid);
         }
-        if fluid == self.config.fluid && self.config.global(y - 1).at(y - 1) == self.config.lava_state {
+        if fluid == self.config.fluid
+            && self.config.global(y - 1).at(y - 1) == self.config.lava_state
+        {
             return Some(fluid);
         }
         let block_density = density(x, y, z);
         let mut barrier = f64::NAN;
         let status2 = self.status(closest[1].1);
-        if block_density + similarity12 * self.pressure(x, y, z, &mut barrier, status1, status2) > 0.0 {
+        if block_density + similarity12 * self.pressure(x, y, z, &mut barrier, status1, status2)
+            > 0.0
+        {
             return None;
         }
         let status3 = self.status(closest[2].1);
         let similarity13 = similarity(closest[0].0, closest[2].0);
         if similarity13 > 0.0
-            && block_density + similarity12 * similarity13 * self.pressure(x, y, z, &mut barrier, status1, status3) > 0.0
+            && block_density
+                + similarity12
+                    * similarity13
+                    * self.pressure(x, y, z, &mut barrier, status1, status3)
+                > 0.0
         {
             return None;
         }
         let similarity23 = similarity(closest[1].0, closest[2].0);
         if similarity23 > 0.0
-            && block_density + similarity12 * similarity23 * self.pressure(x, y, z, &mut barrier, status2, status3) > 0.0
+            && block_density
+                + similarity12
+                    * similarity23
+                    * self.pressure(x, y, z, &mut barrier, status2, status3)
+                > 0.0
         {
             return None;
         }
@@ -441,7 +508,15 @@ impl<'a> ChunkAquifer<'a> {
     }
 
     /// `calculatePressure`: cuánto empuja la barrera entre dos acuíferos.
-    fn pressure(&self, x: i32, y: i32, z: i32, barrier: &mut f64, first: FluidStatus, second: FluidStatus) -> f64 {
+    fn pressure(
+        &self,
+        x: i32,
+        y: i32,
+        z: i32,
+        barrier: &mut f64,
+        first: FluidStatus,
+        second: FluidStatus,
+    ) -> f64 {
         let (a, b) = (first.at(y), second.at(y));
         let (water, lava) = (self.config.fluid, self.config.lava_state);
         if (a == lava && b == water) || (a == water && b == lava) {
@@ -455,10 +530,18 @@ impl<'a> ChunkAquifer<'a> {
         let above = f64::from(y) + 0.5 - average;
         let towards_middle = f64::from(diff) / 2.0 - above.abs();
         let gradient = if above > 0.0 {
-            if towards_middle > 0.0 { towards_middle / 1.5 } else { towards_middle / 2.5 }
+            if towards_middle > 0.0 {
+                towards_middle / 1.5
+            } else {
+                towards_middle / 2.5
+            }
         } else {
             let center = 3.0 + towards_middle;
-            if center > 0.0 { center / 3.0 } else { center / 10.0 }
+            if center > 0.0 {
+                center / 3.0
+            } else {
+                center / 10.0
+            }
         };
         let noise = if (-2.0..=2.0).contains(&gradient) {
             if barrier.is_nan() {
@@ -478,7 +561,10 @@ mod tests {
 
     #[test]
     fn el_estado_de_fluido_corta_en_su_nivel() {
-        let status = FluidStatus { level: 63, fluid: 89 };
+        let status = FluidStatus {
+            level: 63,
+            fluid: 89,
+        };
         assert_eq!(status.at(62), 89);
         assert_eq!(status.at(63), 0);
     }
@@ -500,12 +586,28 @@ mod tests {
         let Ok(worldgen) = VanillaWorldgen::load(&root, 1) else {
             return;
         };
-        let sampler = AquiferSampler::load(&worldgen, &root, "overworld").expect("ajuste").expect("con acuíferos");
-        assert_eq!(sampler.global(-60).at(-60), super::super::super::fluid::LAVA);
+        let sampler = AquiferSampler::load(&worldgen, &root, "overworld")
+            .expect("ajuste")
+            .expect("con acuíferos");
+        assert_eq!(
+            sampler.global(-60).at(-60),
+            super::super::super::fluid::LAVA
+        );
         assert_eq!(sampler.global(0).at(0), super::super::super::fluid::WATER);
         assert_eq!(sampler.global(70).at(70), 0);
         let mut states = vec![0i32; 384 * 256];
-        sampler.fill_chunk(&mut Interpreted { worldgen: &worldgen, sampler: &sampler }, 0, 0, -64, 384, &|_, _, _| -1.0, &mut states);
+        sampler.fill_chunk(
+            &mut Interpreted {
+                worldgen: &worldgen,
+                sampler: &sampler,
+            },
+            0,
+            0,
+            -64,
+            384,
+            &|_, _, _| -1.0,
+            &mut states,
+        );
         // Todo era hueco: bajo -54 hay lava y arriba del todo aire.
         assert_eq!(states[0], super::super::super::fluid::LAVA);
         assert_eq!(states[383 * 256], 0);

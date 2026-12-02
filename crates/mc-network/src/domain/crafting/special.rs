@@ -66,7 +66,12 @@ pub fn apply_dyes(current: Option<i32>, dyes: &[i32]) -> i32 {
 }
 
 /// `DyeRecipe`: una pieza teñible y uno o más tintes.
-pub fn dye(target: &Ingredient, dye: &Ingredient, result: Template, input: &CraftingInput) -> Option<ItemStack> {
+pub fn dye(
+    target: &Ingredient,
+    dye: &Ingredient,
+    result: Template,
+    input: &CraftingInput,
+) -> Option<ItemStack> {
     if input.ingredient_count() < 2 {
         return None;
     }
@@ -124,7 +129,12 @@ pub fn repair(input: &CraftingInput) -> Option<ItemStack> {
         + (second.max_damage() - second.damage())
         + durability * 5 / 100;
     let mut curses = Enchantments::default();
-    for (name, level) in first.enchantments().0.iter().chain(second.enchantments().0.iter()) {
+    for (name, level) in first
+        .enchantments()
+        .0
+        .iter()
+        .chain(second.enchantments().0.iter())
+    {
         if is_curse(name) {
             curses.set(name, (*level).max(curses.level(name)));
         }
@@ -149,7 +159,11 @@ pub fn is_curse(name: &str) -> bool {
 }
 
 /// `DecoratedPotRecipe`: cuatro ladrillos o fragmentos en cruz.
-pub fn decorated_pot(sides: &[Ingredient; 4], result: Template, input: &CraftingInput) -> Option<ItemStack> {
+pub fn decorated_pot(
+    sides: &[Ingredient; 4],
+    result: Template,
+    input: &CraftingInput,
+) -> Option<ItemStack> {
     if input.width != 3 || input.height != 3 || input.ingredient_count() != 4 {
         return None;
     }
@@ -157,7 +171,8 @@ pub fn decorated_pot(sides: &[Ingredient; 4], result: Template, input: &Crafting
     let left = input.get(0, 1);
     let right = input.get(2, 1);
     let front = input.get(1, 2);
-    if !(sides[0].test(back) && sides[1].test(left) && sides[2].test(right) && sides[3].test(front)) {
+    if !(sides[0].test(back) && sides[1].test(left) && sides[2].test(right) && sides[3].test(front))
+    {
         return None;
     }
     // `PotDecorations`: cuatro `ItemStackTemplate` opcionales (atrás, izquierda, derecha, delante).
@@ -234,13 +249,38 @@ pub fn firework_rocket(
 
 /// Materiales de adorno (registro sincronizado, en orden alfabético).
 const TRIM_MATERIALS: &[&str] = &[
-    "amethyst", "copper", "diamond", "emerald", "gold", "iron", "lapis", "netherite", "quartz",
-    "redstone", "resin",
+    "amethyst",
+    "copper",
+    "diamond",
+    "emerald",
+    "gold",
+    "iron",
+    "lapis",
+    "netherite",
+    "quartz",
+    "redstone",
+    "resin",
 ];
 /// Patrones de adorno (registro sincronizado, en orden alfabético).
 const TRIM_PATTERNS: &[&str] = &[
-    "bolt", "coast", "dune", "eye", "flow", "host", "raiser", "rib", "sentry", "shaper",
-    "silence", "snout", "spire", "tide", "vex", "ward", "wayfinder", "wild",
+    "bolt",
+    "coast",
+    "dune",
+    "eye",
+    "flow",
+    "host",
+    "raiser",
+    "rib",
+    "sentry",
+    "shaper",
+    "silence",
+    "snout",
+    "spire",
+    "tide",
+    "vex",
+    "ward",
+    "wayfinder",
+    "wild",
 ];
 
 /// Material de adorno que da el objeto (`provides_trim_material`).
@@ -325,7 +365,15 @@ mod tests {
         // Quedan 50 + 50 + 5 % de 250 = 112 de durabilidad: daño 138.
         assert_eq!(repaired.damage(), 138);
         let fresh = ItemStack::one(pick);
-        let input = CraftingInput::of(2, &[fresh, ItemStack::one(id("stone")), ItemStack::empty(), ItemStack::empty()]);
+        let input = CraftingInput::of(
+            2,
+            &[
+                fresh,
+                ItemStack::one(id("stone")),
+                ItemStack::empty(),
+                ItemStack::empty(),
+            ],
+        );
         assert!(repair(&input).is_none());
     }
 

@@ -14,7 +14,11 @@ pub const END_PORTAL: i32 = 11_202;
 pub const ENDER_EYE_ITEM: i32 = crate::domain::item_ids::ENDER_EYE;
 
 /// `ServerLevel.END_SPAWN_POINT`: el jugador aparece aquí y la plataforma va debajo.
-pub const END_SPAWN: BlockCoord = BlockCoord { x: 100, y: 50, z: 0 };
+pub const END_SPAWN: BlockCoord = BlockCoord {
+    x: 100,
+    y: 50,
+    z: 0,
+};
 /// `Direction.WEST.toYRot()`: al llegar al End se mira al oeste, hacia la isla.
 pub const END_SPAWN_YAW: f32 = 90.0;
 
@@ -32,7 +36,10 @@ pub fn exit_fountain(center: BlockCoord, active: bool) -> Vec<(BlockCoord, i32)>
             if distance <= 6 {
                 blocks.push((center.offset((x, -1, z)), BEDROCK));
                 if distance != 0 {
-                    blocks.push((center.offset((x, 0, z)), if active { END_PORTAL } else { BLOCK_STATE_AIR }));
+                    blocks.push((
+                        center.offset((x, 0, z)),
+                        if active { END_PORTAL } else { BLOCK_STATE_AIR },
+                    ));
                 }
             } else {
                 blocks.push((center.offset((x, 0, z)), BEDROCK));
@@ -92,7 +99,10 @@ fn ring(center: BlockCoord) -> Vec<(BlockCoord, Facing)> {
 /// Tras poner un ojo en `placed`: si el anillo está completo (doce marcos con ojo y
 /// mirando hacia dentro), las nueve casillas del portal. Como el patrón de
 /// `EndPortalFrameBlock.getOrCreatePortalShape`.
-pub fn completed_portal(get: &impl Fn(BlockCoord) -> i32, placed: BlockCoord) -> Option<Vec<BlockCoord>> {
+pub fn completed_portal(
+    get: &impl Fn(BlockCoord) -> i32,
+    placed: BlockCoord,
+) -> Option<Vec<BlockCoord>> {
     let mut centers = Vec::new();
     for along in -1..=1 {
         centers.push(placed.offset((along, 0, 2)));
@@ -143,7 +153,13 @@ mod tests {
         let inactive = exit_fountain(center, false);
         let active = exit_fountain(center, true);
         assert!(inactive.iter().all(|&(_, state)| state != END_PORTAL));
-        assert_eq!(active.iter().filter(|&&(_, state)| state == END_PORTAL).count(), 20);
+        assert_eq!(
+            active
+                .iter()
+                .filter(|&&(_, state)| state == END_PORTAL)
+                .count(),
+            20
+        );
         assert!(active.contains(&(center, BEDROCK)));
     }
 
@@ -160,8 +176,10 @@ mod tests {
     #[test]
     fn doce_ojos_abren_el_portal() {
         let center = BlockCoord::new(20, 30, -40);
-        let mut blocks: HashMap<BlockCoord, i32> =
-            ring(center).into_iter().map(|(cell, facing)| (cell, state(true, facing))).collect();
+        let mut blocks: HashMap<BlockCoord, i32> = ring(center)
+            .into_iter()
+            .map(|(cell, facing)| (cell, state(true, facing)))
+            .collect();
         let last = center.offset((1, 0, 2));
         blocks.insert(last, state(false, Facing::North));
         let get = |p: BlockCoord| blocks.get(&p).copied().unwrap_or(BLOCK_STATE_AIR);
@@ -178,8 +196,10 @@ mod tests {
     #[test]
     fn un_marco_mal_orientado_no_vale() {
         let center = BlockCoord::new(0, 0, 0);
-        let mut blocks: HashMap<BlockCoord, i32> =
-            ring(center).into_iter().map(|(cell, facing)| (cell, state(true, facing))).collect();
+        let mut blocks: HashMap<BlockCoord, i32> = ring(center)
+            .into_iter()
+            .map(|(cell, facing)| (cell, state(true, facing)))
+            .collect();
         blocks.insert(center.offset((0, 0, -2)), state(true, Facing::North));
         let get = |p: BlockCoord| blocks.get(&p).copied().unwrap_or(BLOCK_STATE_AIR);
         assert!(completed_portal(&get, center.offset((0, 0, 2))).is_none());

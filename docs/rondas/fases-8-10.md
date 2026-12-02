@@ -41,6 +41,7 @@ Ids remapeados por versión, con tablas generadas:
 - menús;
 - atributos;
 - chat de jugador (`DISGUISED_CHAT`): el mensaje, el nombre y el destinatario pasan tal cual. El tipo es un índice de `minecraft:chat_type` (el del paquete es ese índice más uno). Se traduce con el mapa del registro; si el cliente no tiene esa entrada, el paquete no se manda. Un tipo escrito dentro del paquete tampoco. El id del paquete coincide en 26.1, 26.2 y 26.3.
+- árbol de comandos (`COMMANDS`, id `0x10` en las tres versiones): la forma del nodo no cambia. El id del tipo de argumento no sale de un registro sincronizado; es la tabla estática de `argument_types.rs` (el orden de `ArgumentTypeInfos` y de `argumenttypes` en ViaVersion). Los tipos hasta `loot_modifier` conservan el número. `uuid` es 61 en 26.3 y 56 en 26.2 y 26.1. `team_color` sigue en 16 (en 26.1 el registro se llama `color`). Los cinco que solo tiene 26.3 (`context_float_provider`, `context_int_provider`, `slot_source`, `feature`, `swing_animation`) se escriben como `brigadier:string` entrecomillado, con el VarInt de modo que el cliente espera. Un id que no está en las 62 entradas tira el paquete entero. Las sugerencias (`COMMAND_SUGGESTIONS`) siguen sin traducirse.
 
 Registros sincronizados:
 
@@ -52,26 +53,26 @@ Registros sincronizados:
 
 Lo que se descarta a propósito porque lleva ids o formatos que no se traducen todavía:
 
-- el árbol de comandos, recetas, partículas y explosiones;
+- recetas, partículas y explosiones;
 - entidades de bloque, que se quitan del chunk;
 - mapas y comercios;
 - objetos con componentes (el paquete entero);
 - datos de entidad de tipos complejos;
 - los paquetes nuevos de 26.3.
 
-El chat de jugador sí se manda, y ya se traduce. El resto de esa lista sigue sin traducción.
+El chat de jugador y el árbol de comandos sí se mandan, y ya se traducen. El resto de esa lista sigue sin traducción.
 
 Tablas: las genera `tools/gen_java_protocol_tables.py` en `crates/mc-protocol-java/src/domain/generated/v77x.rs`. Están comprimidas en tramos.
 
 Fuentes, todas datos de hechos y nada de código copiado:
 
 - ViaVersion/Mappings: `mappings/mapping-<versión>.json`, y las reglas para bajar de versión de `mappings/diff/mapping-<nueva>to<vieja>.json`, incluida `materials` (poplar → birch).
-- misode/mcmeta, etiquetas `<versión>-summary`, archivo `registries/data.min.json`. Las entradas de 26.3 coinciden con el data pack de `original/`.
+- misode/mcmeta, etiquetas `<versión>-summary`, archivo `registries/data.min.json`. Las entradas de 26.3 coinciden con `data/minecraft`.
 - Los cambios de campos y el orden de los paquetes salen de leer `protocols/v26_1to26_2` y `v26_2to26_3` de ViaVersion: `Protocol26_*`, `EntityPacketRewriter26_*`, `BlockItemPacketRewriter26_3` y los enums `Clientbound/ServerboundPackets26_1/26_3`. Los ids de 26.3 de esas tablas coinciden con los que ya escribe el códec de `mc-network`.
 
 Pruebas:
 
-- `mc-protocol-java`: 28 unitarias y 8 de integración (`tests/server_packets.rs`). Las de integración codifican paquetes con el códec real del servidor (`encode_clientbound`) y comprueban campo a campo el formato de 26.2 y 26.1: movimiento, `LOGIN`, chunk completo con luz, bloques, objetos, entidades, teletransporte y el chat de jugador (`DisguisedChat`, con el tipo de chat remapeado).
+- `mc-protocol-java`: 29 unitarias y 10 de integración (`tests/server_packets.rs`). Las de integración codifican paquetes con el códec real del servidor (`encode_clientbound`) y comprueban campo a campo el formato de 26.2 y 26.1: movimiento, `LOGIN`, chunk completo con luz, bloques, objetos, entidades, teletransporte, el chat de jugador (`DisguisedChat`, con el tipo de chat remapeado) y el árbol de comandos (los tipos estables salen iguales; `uuid` baja a 56 y un tipo solo de 26.3 se ve como texto).
 - El transporte se prueba con uno de memoria: paso directo, traducción, rechazo y compresión.
 
 ### Puerta Bedrock (`crates/mc-bedrock`)

@@ -120,7 +120,10 @@ impl Transport for TcpTransport {
     }
 
     fn peer_address(&self) -> Option<String> {
-        self.stream.peer_addr().ok().map(|address| address.ip().to_string())
+        self.stream
+            .peer_addr()
+            .ok()
+            .map(|address| address.ip().to_string())
     }
 }
 

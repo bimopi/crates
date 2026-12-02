@@ -53,7 +53,10 @@ impl Tag {
     /// Valor de una clave de un compuesto, si existe.
     pub fn get(&self, key: &str) -> Option<&Tag> {
         match self {
-            Tag::Compound(entries) => entries.iter().find(|(name, _)| name == key).map(|(_, tag)| tag),
+            Tag::Compound(entries) => entries
+                .iter()
+                .find(|(name, _)| name == key)
+                .map(|(_, tag)| tag),
             _ => None,
         }
     }
@@ -182,7 +185,10 @@ struct Cursor<'a> {
 
 impl<'a> Cursor<'a> {
     fn take(&mut self, count: usize) -> io::Result<&'a [u8]> {
-        let end = self.pos.checked_add(count).filter(|end| *end <= self.data.len());
+        let end = self
+            .pos
+            .checked_add(count)
+            .filter(|end| *end <= self.data.len());
         let end = end.ok_or_else(|| invalid("NBT truncado"))?;
         let bytes = &self.data[self.pos..end];
         self.pos = end;
@@ -227,9 +233,7 @@ impl<'a> Cursor<'a> {
                 let mut items = Vec::with_capacity(len.min(4096));
                 for _ in 0..len {
                     let item = match self.payload(element)? {
-                        Tag::Compound(mut entries)
-                            if matches!(entries.as_slice(), [(key, _)] if key.is_empty()) =>
-                        {
+                        Tag::Compound(mut entries) if matches!(entries.as_slice(), [(key, _)] if key.is_empty()) => {
                             entries.pop().unwrap().1
                         }
                         item => item,
@@ -331,7 +335,10 @@ mod tests {
             ("empty".into(), Tag::List(vec![])),
             ("ia".into(), Tag::IntArray(vec![7, -7])),
             ("la".into(), Tag::LongArray(vec![i64::MIN])),
-            ("nested".into(), Tag::Compound(vec![("x".into(), Tag::Byte(1))])),
+            (
+                "nested".into(),
+                Tag::Compound(vec![("x".into(), Tag::Byte(1))]),
+            ),
         ]);
         assert_eq!(from_bytes(&to_bytes(&root)?)?, root);
         Ok(())
@@ -349,14 +356,18 @@ mod tests {
 
     #[test]
     fn mixed_lists_use_java_compound_wrappers() -> io::Result<()> {
-        let root = Tag::Compound(vec![("l".into(), Tag::List(vec![
-            Tag::Byte(1),
-            Tag::Compound(vec![(String::new(), Tag::Byte(2))]),
-        ]))]);
-        let expected = [10, 0, 0, 9, 0, 1, b'l', 10, 0, 0, 0, 2,
-            1, 0, 0, 1, 0, // byte envuelto
+        let root = Tag::Compound(vec![(
+            "l".into(),
+            Tag::List(vec![
+                Tag::Byte(1),
+                Tag::Compound(vec![(String::new(), Tag::Byte(2))]),
+            ]),
+        )]);
+        let expected = [
+            10, 0, 0, 9, 0, 1, b'l', 10, 0, 0, 0, 2, 1, 0, 0, 1, 0, // byte envuelto
             10, 0, 0, 1, 0, 0, 2, 0, 0, // compuesto real con clave vacía
-            0];
+            0,
+        ];
         assert_eq!(to_bytes(&root)?, expected);
         assert_eq!(from_bytes(&expected)?, root);
         Ok(())

@@ -17,7 +17,11 @@ pub const DEFAULT_RESPAWN_RADIUS: i32 = 10;
 const MAX_ATTEMPTS: usize = 1024;
 
 /// Casilla de los pies, o `None` si ninguna columna del radio vale.
-pub fn find_spawn(get: &impl Fn(BlockCoord) -> i32, origin: (i32, i32), radius: i32) -> Option<BlockCoord> {
+pub fn find_spawn(
+    get: &impl Fn(BlockCoord) -> i32,
+    origin: (i32, i32),
+    radius: i32,
+) -> Option<BlockCoord> {
     let radius = radius.max(0);
     let mut tried = 0usize;
     for band in 0..=radius {
@@ -101,7 +105,10 @@ mod tests {
     fn la_copa_no_es_el_suelo() {
         let feet = column_spawn(&flat_with_canopy, 0, 0).expect("hay suelo");
         assert_eq!(feet, BlockCoord::new(0, FLOOR_TOP_Y + 1, 0));
-        assert!(!heightmap::blocks_motion(OAK_LEAVES) || !heightmap::is_motion_blocking_no_leaves(OAK_LEAVES));
+        assert!(
+            !heightmap::blocks_motion(OAK_LEAVES)
+                || !heightmap::is_motion_blocking_no_leaves(OAK_LEAVES)
+        );
     }
 
     #[test]

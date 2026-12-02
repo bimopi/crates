@@ -7,6 +7,10 @@
 //! reglas de superficie (`material_rule/nether` y `end`) ponen la roca madre del suelo
 //! y del techo, la arena de almas, el basalto, el nylium...
 //!
+//! La densidad es el mismo `DensityProgram` que el overworld. Cada generador solo
+//! tiene su memoria (`DensityScratch`); el programa se comparte. Las islas exteriores
+//! del End son un nodo del programa (`EndIslands`), con el LCG de `end_islands`.
+//!
 //! Los dos ajustes tienen los acuíferos y las vetas apagados, así que el fluido es el
 //! global (`Aquifer.createDisabled`): `y < sea_level` lleva el fluido por defecto.
 //!
@@ -16,12 +20,14 @@
 //! no la misma que daría vanilla con la misma semilla. Las islas exteriores del End
 //! (`end_outer_islands`) sí usan el LCG exacto (`end_islands`).
 
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use super::super::flat_world::{BLOCK_STATE_AIR, MIN_Y, SECTION_COUNT, WORLD_HEIGHT};
-use super::super::vanilla_biomes::{quantize, ClimateSampler};
+use super::super::vanilla_biomes::quantize;
 use super::super::vanilla_chunk::GeneratedChunk;
+use super::super::vanilla_compiled::{DensityCompiler, DensityProgram, DensityScratch, NodeId};
 use super::super::vanilla_density::Density;
 use super::super::vanilla_surface::{BlockStates, Rule, SurfaceRules, SurfaceSystem, SurfaceWorld};
 use super::super::vanilla_worldgen::{Router, VanillaWorldgen};
@@ -69,9 +75,19 @@ struct Template {
     root: PathBuf,
     seed: i64,
     dimension: Dimension,
-    worldgen: VanillaWorldgen,
-    blocks: Arc<BlockStates>,
+    shared: Arc<CompiledNoise>,
+}
+
+/// Programa de densidad y reglas. Inmutable: cada hilo tiene su `DensityScratch`.
+struct CompiledNoise {
+    program: DensityProgram,
+    final_density: NodeId,
+    temperature: NodeId,
+    vegetation: NodeId,
+    erosion: NodeId,
+    surface_densities: Vec<(usize, NodeId)>,
     rule: Rule,
+    surface: SurfaceSystem,
     settings: Settings,
 }
 
@@ -87,12 +103,23 @@ struct Settings {
 
 static TEMPLATES: Mutex<Vec<Template>> = Mutex::new(Vec::new());
 
-fn read_settings(root: &Path, dimension: Dimension, blocks: &BlockStates) -> Result<Settings, String> {
-    let path = root.join(format!("worldgen/noise_settings/{}.json", dimension.noise_settings()));
-    let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+fn read_settings(
+    root: &Path,
+    dimension: Dimension,
+    blocks: &BlockStates,
+) -> Result<Settings, String> {
+    let path = root.join(format!(
+        "worldgen/noise_settings/{}.json",
+        dimension.noise_settings()
+    ));
+    let text =
+        std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let state = |field: &str| -> Result<i32, String> {
-        let entry = value.get(field).ok_or_else(|| format!("ajuste sin {field}"))?;
+        let entry = value
+            .get(field)
+            .ok_or_else(|| format!("ajuste sin {field}"))?;
         let name = entry
             .as_str()
             .or_else(|| entry.get("Name").and_then(serde_json::Value::as_str))
@@ -117,31 +144,89 @@ fn read_settings(root: &Path, dimension: Dimension, blocks: &BlockStates) -> Res
 }
 
 fn template(root: &Path, seed: i64, dimension: Dimension) -> Result<Template, String> {
-    let worldgen = VanillaWorldgen::load(root, seed)?;
-    let blocks = Arc::new(BlockStates::load(&root.join("blocks.json"))?);
+    let worldgen = Arc::new(VanillaWorldgen::load(root, seed)?);
+    let blocks = BlockStates::load(&root.join("blocks.json"))?;
     let rule = SurfaceRules::load(root, dimension.noise_settings(), &blocks, &worldgen)?.rule;
     let settings = read_settings(root, dimension, &blocks)?;
+    let router = Router::build(&worldgen, dimension.noise_settings())?;
+    let max_y = settings.noise_min_y + settings.noise_height - 1;
+    let surface = SurfaceSystem::new(
+        &worldgen,
+        &blocks,
+        settings.noise_min_y,
+        max_y,
+        settings.sea_level,
+    )?;
+    let shared = Arc::new(compile(
+        &worldgen, &router, rule, surface, settings, seed, dimension,
+    )?);
     Ok(Template {
         root: root.to_path_buf(),
         seed,
         dimension,
-        worldgen,
-        blocks,
+        shared,
+    })
+}
+
+/// Aplana el router y las vetas de la superficie. El marco vertical es el del ajuste
+/// (0..128), para que la rejilla de las celdas interpoladas encaje con el chunk.
+fn compile(
+    worldgen: &VanillaWorldgen,
+    router: &Router,
+    rule: Rule,
+    surface: SurfaceSystem,
+    settings: Settings,
+    seed: i64,
+    dimension: Dimension,
+) -> Result<CompiledNoise, String> {
+    let mut compiler = DensityCompiler::new(worldgen, settings.noise_min_y, settings.noise_height);
+    if dimension == Dimension::End {
+        compiler.enable_end_islands(seed);
+    }
+    let final_density = compiler.add(&router.final_density)?;
+    let temperature = compiler.add(&router.temperature)?;
+    let vegetation = compiler.add(&router.vegetation)?;
+    let erosion = compiler.add(&router.erosion)?;
+    let mut trees = Vec::new();
+    rule_densities(&rule, &mut trees);
+    let mut surface_densities = Vec::with_capacity(trees.len());
+    for tree in trees {
+        surface_densities.push((Arc::as_ptr(tree) as usize, compiler.add(tree)?));
+    }
+    Ok(CompiledNoise {
+        program: compiler.finish(),
+        final_density,
+        temperature,
+        vegetation,
+        erosion,
+        surface_densities,
         rule,
+        surface,
         settings,
     })
+}
+
+/// Las funciones de densidad de las reglas (las vetas). El Nether y el End las traen
+/// apagadas; si un ajuste las enciende, salen del mismo programa.
+fn rule_densities<'a>(rule: &'a Rule, out: &mut Vec<&'a Arc<Density>>) {
+    match rule {
+        Rule::Block(_) | Rule::Bandlands => {}
+        Rule::Condition { then_run, .. } => rule_densities(then_run, out),
+        Rule::Sequence(rules) => rules.iter().for_each(|rule| rule_densities(rule, out)),
+        Rule::OreVein {
+            density,
+            richness,
+            filler_gap,
+            ..
+        } => out.extend([density, richness, filler_gap]),
+    }
 }
 
 /// Generador de chunks del Nether o del End.
 pub struct NoiseDimensionGen {
     dimension: Dimension,
-    seed: i64,
-    worldgen: Arc<VanillaWorldgen>,
-    router: Arc<Router>,
-    sampler: ClimateSampler,
-    surface: SurfaceSystem,
-    rule: Rule,
-    settings: Settings,
+    shared: Arc<CompiledNoise>,
+    scratch: DensityScratch,
 }
 
 impl NoiseDimensionGen {
@@ -151,7 +236,7 @@ impl NoiseDimensionGen {
         if dimension == Dimension::Overworld {
             return Err("el overworld usa VanillaChunkGen".to_owned());
         }
-        let (worldgen, blocks, rule, settings) = {
+        let shared = {
             let mut templates = TEMPLATES.lock().unwrap_or_else(PoisonError::into_inner);
             let found = templates
                 .iter()
@@ -163,26 +248,12 @@ impl NoiseDimensionGen {
                     templates.last().expect("recién insertada")
                 }
             };
-            (
-                Arc::new(entry.worldgen.blank_copy()),
-                Arc::clone(&entry.blocks),
-                entry.rule.clone(),
-                entry.settings,
-            )
+            Arc::clone(&entry.shared)
         };
-        let router = Arc::new(Router::build(&worldgen, dimension.noise_settings())?);
-        let sampler = ClimateSampler::new(router.clone());
-        let max_y = settings.noise_min_y + settings.noise_height - 1;
-        let surface = SurfaceSystem::new(&worldgen, &blocks, settings.noise_min_y, max_y, settings.sea_level)?;
         Ok(Self {
             dimension,
-            seed,
-            worldgen,
-            router,
-            sampler,
-            surface,
-            rule,
-            settings,
+            scratch: DensityScratch::new(&shared.program),
+            shared,
         })
     }
 
@@ -190,28 +261,28 @@ impl NoiseDimensionGen {
         self.dimension
     }
 
-    /// Vacía la memoización por bloque entre chunks.
-    pub fn clear_caches(&self) {
-        self.worldgen.clear_caches();
-    }
+    /// La memoria de trabajo se recicla sola entre chunks.
+    pub fn clear_caches(&self) {}
 
     /// Bloques y biomas de un chunk. Misma semilla y coordenadas, mismo chunk.
     pub fn generate(&mut self, chunk_x: i32, chunk_z: i32) -> Result<GeneratedChunk, String> {
-        end_islands::with_seed(self.seed, || Ok(self.generate_inner(chunk_x, chunk_z)))
+        Ok(self.generate_inner(chunk_x, chunk_z))
     }
 
     fn generate_inner(&mut self, chunk_x: i32, chunk_z: i32) -> GeneratedChunk {
         let mut states = vec![BLOCK_STATE_AIR; SECTION_COUNT * 4096];
-        let settings = self.settings;
+        let settings = self.shared.settings;
         let bottom = settings.noise_min_y.max(MIN_Y);
         let top = (settings.noise_min_y + settings.noise_height).min(MIN_Y + WORLD_HEIGHT as i32);
-        let density: &Density = &self.router.final_density;
+        self.scratch.set_chunk(chunk_x, chunk_z);
+        let program = &self.shared.program;
+        let density = self.shared.final_density;
         for local_z in 0..16 {
             for local_x in 0..16 {
                 let x = chunk_x * 16 + local_x;
                 let z = chunk_z * 16 + local_z;
                 for y in bottom..top {
-                    let state = if self.worldgen.eval(density, x, y, z) > 0.0 {
+                    let state = if self.scratch.sample(program, density, x, y, z) > 0.0 {
                         settings.default_block
                     } else if y < settings.sea_level {
                         settings.default_fluid
@@ -224,11 +295,13 @@ impl NoiseDimensionGen {
                 }
             }
         }
+        let sea = settings.sea_level.max(bottom);
         let biomes: [String; 16] = std::array::from_fn(|cell| {
             let x = chunk_x * 16 + (cell % 4) as i32 * 4;
             let z = chunk_z * 16 + (cell / 4) as i32 * 4;
-            self.biome_at(x, settings.sea_level.max(bottom), z).to_owned()
+            self.biome_at(x, sea, z).to_owned()
         });
+        let shared = &self.shared;
         let mut world = NoiseChunkWorld {
             min_x: chunk_x * 16,
             min_z: chunk_z * 16,
@@ -236,9 +309,10 @@ impl NoiseDimensionGen {
             max_y: top - 1,
             states: &mut states,
             biomes: &biomes,
-            worldgen: &self.worldgen,
+            shared,
+            scratch: RefCell::new(&mut self.scratch),
         };
-        self.surface.build_surface(&self.rule, &mut world);
+        shared.surface.build_surface(&shared.rule, &mut world);
         GeneratedChunk {
             block_states: states,
             biomes,
@@ -246,12 +320,21 @@ impl NoiseDimensionGen {
     }
 
     /// Bioma de una posición de bloque según la fuente de biomas de la dimensión.
-    pub fn biome_at(&self, x: i32, y: i32, z: i32) -> &'static str {
-        match self.dimension {
-            Dimension::End => end_islands::end_biome(x, y, z, |bx, by, bz| self.router.sample("erosion", bx, by, bz)),
+    pub fn biome_at(&mut self, x: i32, y: i32, z: i32) -> &'static str {
+        let dimension = self.dimension;
+        let program = &self.shared.program;
+        let temperature = self.shared.temperature;
+        let vegetation = self.shared.vegetation;
+        let erosion = self.shared.erosion;
+        let scratch = &mut self.scratch;
+        match dimension {
+            Dimension::End => end_islands::end_biome(x, y, z, |bx, by, bz| {
+                scratch.sample(program, erosion, bx, by, bz)
+            }),
             _ => {
-                let target = self.sampler.target_at(x, y, z);
-                nether_biome(target.temperature, target.humidity)
+                let temperature = quantize(scratch.sample(program, temperature, x, y, z));
+                let humidity = quantize(scratch.sample(program, vegetation, x, y, z));
+                nether_biome(temperature, humidity)
             }
         }
     }
@@ -269,14 +352,18 @@ struct NoiseChunkWorld<'a> {
     max_y: i32,
     states: &'a mut Vec<i32>,
     biomes: &'a [String; 16],
-    worldgen: &'a VanillaWorldgen,
+    shared: &'a CompiledNoise,
+    scratch: RefCell<&'a mut DensityScratch>,
 }
 
 impl NoiseChunkWorld<'_> {
     fn local(&self, x: i32, y: i32, z: i32) -> Option<usize> {
         let local_x = x - self.min_x;
         let local_z = z - self.min_z;
-        if (0..16).contains(&local_x) && (0..16).contains(&local_z) && (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y) {
+        if (0..16).contains(&local_x)
+            && (0..16).contains(&local_z)
+            && (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&y)
+        {
             Some(index(local_x, y, local_z))
         } else {
             None
@@ -286,7 +373,17 @@ impl NoiseChunkWorld<'_> {
 
 impl SurfaceWorld for NoiseChunkWorld<'_> {
     fn density(&self, density: &Density, x: i32, y: i32, z: i32) -> f32 {
-        self.worldgen.eval(density, x, y, z)
+        let address = density as *const Density as usize;
+        let node = self
+            .shared
+            .surface_densities
+            .iter()
+            .find(|(stored, _)| *stored == address)
+            .map(|(_, node)| *node)
+            .expect("función de densidad de superficie sin compilar");
+        self.scratch
+            .borrow_mut()
+            .sample(&self.shared.program, node, x, y, z)
     }
 
     fn chunk_min_x(&self) -> i32 {
@@ -306,7 +403,8 @@ impl SurfaceWorld for NoiseChunkWorld<'_> {
     }
 
     fn block(&self, x: i32, y: i32, z: i32) -> i32 {
-        self.local(x, y, z).map_or(BLOCK_STATE_AIR, |index| self.states[index])
+        self.local(x, y, z)
+            .map_or(BLOCK_STATE_AIR, |index| self.states[index])
     }
 
     fn set_block(&mut self, x: i32, y: i32, z: i32, state: i32) {
@@ -346,7 +444,10 @@ mod tests {
     #[test]
     fn los_puntos_del_nether() {
         assert_eq!(nether_biome(0, 0), "minecraft:nether_wastes");
-        assert_eq!(nether_biome(0, quantize(-0.6)), "minecraft:soul_sand_valley");
+        assert_eq!(
+            nether_biome(0, quantize(-0.6)),
+            "minecraft:soul_sand_valley"
+        );
         assert_eq!(nether_biome(quantize(0.5), 0), "minecraft:crimson_forest");
         assert_eq!(nether_biome(0, quantize(0.9)), "minecraft:warped_forest");
         assert_eq!(nether_biome(quantize(-0.9), 0), "minecraft:basalt_deltas");
@@ -378,9 +479,16 @@ mod tests {
         }
         assert!(count(states, netherrack) > 1000);
         // Por debajo de y = 0 y por encima de 127, aire.
-        assert!(states[..index(0, 0, 0)].iter().all(|&s| s == BLOCK_STATE_AIR));
-        assert!(states[index(0, 128, 0)..].iter().all(|&s| s == BLOCK_STATE_AIR));
-        assert!(chunk.biomes.iter().all(|biome| NETHER_BIOMES.contains(&biome.as_str())));
+        assert!(states[..index(0, 0, 0)]
+            .iter()
+            .all(|&s| s == BLOCK_STATE_AIR));
+        assert!(states[index(0, 128, 0)..]
+            .iter()
+            .all(|&s| s == BLOCK_STATE_AIR));
+        assert!(chunk
+            .biomes
+            .iter()
+            .all(|biome| NETHER_BIOMES.contains(&biome.as_str())));
         // Determinista.
         generator.clear_caches();
         assert_eq!(generator.generate(3, -2).expect("chunk"), chunk);
@@ -394,8 +502,14 @@ mod tests {
         };
         let end_stone = 11_211;
         let center = generator.generate(0, 0).expect("chunk");
-        assert!(count(&center.block_states, end_stone) > 1000, "la isla central");
-        assert!(center.biomes.iter().all(|biome| biome == "minecraft:the_end"));
+        assert!(
+            count(&center.block_states, end_stone) > 1000,
+            "la isla central"
+        );
+        assert!(center
+            .biomes
+            .iter()
+            .all(|biome| biome == "minecraft:the_end"));
         generator.clear_caches();
         // Entre la isla central y las exteriores no hay nada.
         let void = generator.generate(40, 0).expect("chunk");

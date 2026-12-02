@@ -102,7 +102,13 @@ mod tests {
         let first = ComponentsRef::intern(a);
         assert_eq!(first, ComponentsRef::intern(b));
         assert!(!first.is_empty());
-        assert_eq!(first.get().get(super::super::ids::DAMAGE), Some(&Component::Damage(9)));
-        assert_eq!(ComponentsRef::intern(DataComponentPatch::new()), ComponentsRef::EMPTY);
+        assert_eq!(
+            first.get().get(super::super::ids::DAMAGE),
+            Some(&Component::Damage(9))
+        );
+        assert_eq!(
+            ComponentsRef::intern(DataComponentPatch::new()),
+            ComponentsRef::EMPTY
+        );
     }
 }

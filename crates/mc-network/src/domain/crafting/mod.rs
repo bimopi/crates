@@ -344,19 +344,26 @@ impl Recipes {
     }
 
     /// Receta de cocina para `input` en ese tipo de horno.
-    pub fn find_cooking(&self, kind: CookingKind, input: ItemStack) -> Option<(usize, ItemStack, f32, i32)> {
-        self.entries.iter().enumerate().find_map(|(index, entry)| match &entry.recipe {
-            Recipe::Cooking {
-                kind: recipe_kind,
-                ingredient,
-                result,
-                experience,
-                time,
-            } if *recipe_kind == kind && ingredient.test(input) => {
-                Some((index, result.create(), *experience, *time))
-            }
-            _ => None,
-        })
+    pub fn find_cooking(
+        &self,
+        kind: CookingKind,
+        input: ItemStack,
+    ) -> Option<(usize, ItemStack, f32, i32)> {
+        self.entries
+            .iter()
+            .enumerate()
+            .find_map(|(index, entry)| match &entry.recipe {
+                Recipe::Cooking {
+                    kind: recipe_kind,
+                    ingredient,
+                    result,
+                    experience,
+                    time,
+                } if *recipe_kind == kind && ingredient.test(input) => {
+                    Some((index, result.create(), *experience, *time))
+                }
+                _ => None,
+            })
     }
 
     /// ¿Hay alguna receta de cocina de ese horno que acepte el objeto?
@@ -379,7 +386,12 @@ impl Recipes {
     }
 
     /// Resultado de la mesa de herrería para plantilla, base y material.
-    pub fn smithing(&self, template: ItemStack, base: ItemStack, addition: ItemStack) -> Option<(usize, ItemStack)> {
+    pub fn smithing(
+        &self,
+        template: ItemStack,
+        base: ItemStack,
+        addition: ItemStack,
+    ) -> Option<(usize, ItemStack)> {
         self.entries.iter().enumerate().find_map(|(index, entry)| {
             let result = match &entry.recipe {
                 Recipe::SmithingTransform {
@@ -608,7 +620,10 @@ mod tests {
                 recipe: Recipe::Shaped {
                     width: 1,
                     height: 2,
-                    cells: vec![Some(Ingredient::new(vec![COAL])), Some(Ingredient::new(vec![STICK]))],
+                    cells: vec![
+                        Some(Ingredient::new(vec![COAL])),
+                        Some(Ingredient::new(vec![STICK])),
+                    ],
                     result: template(TORCH, 4),
                 },
             },
@@ -628,7 +643,17 @@ mod tests {
     #[test]
     fn a_shaped_recipe_matches_anywhere_in_the_grid() {
         let e = ItemStack::empty();
-        let grid = [e, e, e, e, ItemStack::one(COAL), e, e, ItemStack::one(STICK), e];
+        let grid = [
+            e,
+            e,
+            e,
+            e,
+            ItemStack::one(COAL),
+            e,
+            e,
+            ItemStack::one(STICK),
+            e,
+        ];
         let found = recipes().find_crafting(3, &grid).expect("antorcha");
         assert_eq!(found.result, ItemStack::new(TORCH, 4));
         let small = [ItemStack::one(COAL), e, ItemStack::one(STICK), e];
@@ -641,8 +666,16 @@ mod tests {
     fn shapeless_needs_exactly_its_ingredients() {
         let e = ItemStack::empty();
         let grid = [ItemStack::one(PLANKS), e, e, ItemStack::new(PLANKS, 5)];
-        assert_eq!(recipes().find_crafting(2, &grid).unwrap().result, ItemStack::new(STICK, 4));
-        let three = [ItemStack::one(PLANKS), ItemStack::one(PLANKS), e, ItemStack::one(PLANKS)];
+        assert_eq!(
+            recipes().find_crafting(2, &grid).unwrap().result,
+            ItemStack::new(STICK, 4)
+        );
+        let three = [
+            ItemStack::one(PLANKS),
+            ItemStack::one(PLANKS),
+            e,
+            ItemStack::one(PLANKS),
+        ];
         assert!(recipes().find_crafting(2, &three).is_none());
     }
 
@@ -651,7 +684,10 @@ mod tests {
         let e = ItemStack::empty();
         let grid = [e, e, e, e, ItemStack::one(1), ItemStack::one(2), e, e, e];
         let input = CraftingInput::of(3, &grid);
-        assert_eq!((input.width, input.height, input.left, input.top), (2, 1, 1, 1));
+        assert_eq!(
+            (input.width, input.height, input.left, input.top),
+            (2, 1, 1, 1)
+        );
     }
 
     #[test]

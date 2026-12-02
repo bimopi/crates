@@ -39,7 +39,9 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
     );
     dispatcher.register(literal("tell").redirect(&["msg"]));
     dispatcher.register(literal("w").redirect(&["msg"]));
-    dispatcher.register(literal("teammsg").then(argument("message", ArgumentType::Message).executes(teammsg)));
+    dispatcher.register(
+        literal("teammsg").then(argument("message", ArgumentType::Message).executes(teammsg)),
+    );
     dispatcher.register(literal("tm").redirect(&["teammsg"]));
     dispatcher.register(
         literal("tellraw").requires(LEVEL_GAMEMASTERS).then(
@@ -52,14 +54,25 @@ pub(super) fn register<'h>(dispatcher: &mut CommandDispatcher<Host<'h>>) {
             argument("targets", ArgumentType::players())
                 .then(literal("clear").executes(title_clear))
                 .then(literal("reset").executes(title_reset))
-                .then(literal("title").then(argument("title", ArgumentType::Component).executes(title_title)))
-                .then(literal("subtitle").then(argument("title", ArgumentType::Component).executes(title_subtitle)))
-                .then(literal("actionbar").then(argument("title", ArgumentType::Component).executes(title_actionbar)))
+                .then(
+                    literal("title")
+                        .then(argument("title", ArgumentType::Component).executes(title_title)),
+                )
+                .then(
+                    literal("subtitle")
+                        .then(argument("title", ArgumentType::Component).executes(title_subtitle)),
+                )
+                .then(
+                    literal("actionbar")
+                        .then(argument("title", ArgumentType::Component).executes(title_actionbar)),
+                )
                 .then(
                     literal("times").then(
                         argument("fadeIn", ArgumentType::Time { min: 0 }).then(
-                            argument("stay", ArgumentType::Time { min: 0 })
-                                .then(argument("fadeOut", ArgumentType::Time { min: 0 }).executes(title_times)),
+                            argument("stay", ArgumentType::Time { min: 0 }).then(
+                                argument("fadeOut", ArgumentType::Time { min: 0 })
+                                    .executes(title_times),
+                            ),
                         ),
                     ),
                 ),
@@ -99,7 +112,9 @@ fn list_with(host: &mut Host<'_>, with_uuids: bool) -> CommandResult {
                     "commands.list.nameAndId",
                     vec![
                         Text::literal(player.name.clone()),
-                        Text::literal(mc_commands::domain::selector::format_uuid(super::uuid_value(player.uuid))),
+                        Text::literal(mc_commands::domain::selector::format_uuid(
+                            super::uuid_value(player.uuid),
+                        )),
                     ],
                 )
             } else {
@@ -149,9 +164,13 @@ pub(super) fn resolve_message(host: &Host<'_>, raw: &str) -> Text {
     let mut reader = StringReader::new(raw);
     while reader.can_read() {
         let start = reader.cursor();
-        if reader.peek() == '@' && "parsen".contains(reader.peek_at(1)) && reader.peek_at(1) != '\0' {
+        if reader.peek() == '@' && "parsen".contains(reader.peek_at(1)) && reader.peek_at(1) != '\0'
+        {
             if let Ok(selector) = EntitySelector::parse(&mut reader) {
-                let names: Vec<String> = select(host, &selector).into_iter().map(|target| target.name).collect();
+                let names: Vec<String> = select(host, &selector)
+                    .into_iter()
+                    .map(|target| target.name)
+                    .collect();
                 if !plain.is_empty() {
                     out = out.append(Text::literal(std::mem::take(&mut plain)));
                 }
@@ -168,7 +187,13 @@ pub(super) fn resolve_message(host: &Host<'_>, raw: &str) -> Text {
     out
 }
 
-fn chat_packet(host: &Host<'_>, chat_type: &str, message: Text, sender: Text, target: Option<Text>) -> ClientboundPacket {
+fn chat_packet(
+    host: &Host<'_>,
+    chat_type: &str,
+    message: Text,
+    sender: Text,
+    target: Option<Text>,
+) -> ClientboundPacket {
     ClientboundPacket::Server(ServerPacket::DisguisedChat {
         message,
         chat_type: host.chat_type(chat_type),
@@ -204,7 +229,13 @@ fn msg(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let sender = host.source().display.clone();
     for target in &targets {
         let target_name = display_name(host, &target.name);
-        let incoming = chat_packet(host, "minecraft:msg_command_incoming", message.clone(), sender.clone(), None);
+        let incoming = chat_packet(
+            host,
+            "minecraft:msg_command_incoming",
+            message.clone(),
+            sender.clone(),
+            None,
+        );
         host.send_to(target.entity_id, &incoming);
         // El eco para quien escribe: "Le susurras a X: ...".
         let outgoing = chat_packet(
@@ -234,20 +265,32 @@ fn teammsg(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let (team_name, members) = {
         let board = host.hub().scoreboard();
         let Some(team) = board.team_of(&source.name) else {
-            return Err(CommandError::translated("commands.teammsg.failed.noteam", vec![]));
+            return Err(CommandError::translated(
+                "commands.teammsg.failed.noteam",
+                vec![],
+            ));
         };
         (team.formatted_name(), team.members.clone())
     };
     let sender = host.source().display.clone();
     let online = host.online();
     let mut count = 0;
-    for player in online.iter().filter(|player| members.contains(&player.name)) {
+    for player in online
+        .iter()
+        .filter(|player| members.contains(&player.name))
+    {
         let kind = if player.entity_id == source.entity_id {
             "minecraft:team_msg_command_outgoing"
         } else {
             "minecraft:team_msg_command_incoming"
         };
-        let packet = chat_packet(host, kind, message.clone(), sender.clone(), Some(team_name.clone()));
+        let packet = chat_packet(
+            host,
+            kind,
+            message.clone(),
+            sender.clone(),
+            Some(team_name.clone()),
+        );
         host.send_to(player.entity_id, &packet);
         count += 1;
     }
@@ -269,7 +312,12 @@ fn tellraw(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     ok(targets.len())
 }
 
-fn send_title(host: &mut Host<'_>, context: &CommandContext, packet: ServerPacket, key: &str) -> CommandResult {
+fn send_title(
+    host: &mut Host<'_>,
+    context: &CommandContext,
+    packet: ServerPacket,
+    key: &str,
+) -> CommandResult {
     let targets = players(host, context, "targets")?;
     for target in &targets {
         host.send_to(target.entity_id, &ClientboundPacket::Server(packet.clone()));
@@ -280,26 +328,51 @@ fn send_title(host: &mut Host<'_>, context: &CommandContext, packet: ServerPacke
 }
 
 fn title_clear(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
-    send_title(host, context, ServerPacket::ClearTitles { reset: false }, "commands.title.cleared")
+    send_title(
+        host,
+        context,
+        ServerPacket::ClearTitles { reset: false },
+        "commands.title.cleared",
+    )
 }
 
 fn title_reset(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
-    send_title(host, context, ServerPacket::ClearTitles { reset: true }, "commands.title.reset")
+    send_title(
+        host,
+        context,
+        ServerPacket::ClearTitles { reset: true },
+        "commands.title.reset",
+    )
 }
 
 fn title_title(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let title = context.text("title")?;
-    send_title(host, context, ServerPacket::SetTitleText(title), "commands.title.show.title")
+    send_title(
+        host,
+        context,
+        ServerPacket::SetTitleText(title),
+        "commands.title.show.title",
+    )
 }
 
 fn title_subtitle(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let title = context.text("title")?;
-    send_title(host, context, ServerPacket::SetSubtitleText(title), "commands.title.show.subtitle")
+    send_title(
+        host,
+        context,
+        ServerPacket::SetSubtitleText(title),
+        "commands.title.show.subtitle",
+    )
 }
 
 fn title_actionbar(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let title = context.text("title")?;
-    send_title(host, context, ServerPacket::SetActionBarText(title), "commands.title.show.actionbar")
+    send_title(
+        host,
+        context,
+        ServerPacket::SetActionBarText(title),
+        "commands.title.show.actionbar",
+    )
 }
 
 fn title_times(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {

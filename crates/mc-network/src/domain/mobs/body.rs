@@ -39,7 +39,10 @@ impl Body {
     fn hits(&self, x: f64, y: f64, z: f64, solid: &impl Fn(BlockCoord) -> bool) -> bool {
         let half = self.width / 2.0 - INSET;
         let (min_x, max_x) = ((x - half).floor() as i32, (x + half).floor() as i32);
-        let (min_y, max_y) = ((y + INSET).floor() as i32, (y + self.height - INSET).floor() as i32);
+        let (min_y, max_y) = (
+            (y + INSET).floor() as i32,
+            (y + self.height - INSET).floor() as i32,
+        );
         let (min_z, max_z) = ((z - half).floor() as i32, (z + half).floor() as i32);
         for bx in min_x..=max_x {
             for by in min_y..=max_y {
@@ -78,7 +81,11 @@ impl Body {
             if vy < 0.0 {
                 // Apoya en la cara superior del bloque que toca.
                 let floor = (next_y + INSET).floor() + 1.0;
-                self.y = if self.hits(self.x, floor, self.z, &solid) { self.y } else { floor.max(next_y) };
+                self.y = if self.hits(self.x, floor, self.z, &solid) {
+                    self.y
+                } else {
+                    floor.max(next_y)
+                };
                 self.on_ground = true;
             } else {
                 self.on_ground = false;
@@ -117,7 +124,11 @@ impl Body {
         if self.on_ground && vy < 0.0 {
             vy = 0.0;
         }
-        let friction = if self.on_ground { GROUND_FRICTION } else { AIR_FRICTION };
+        let friction = if self.on_ground {
+            GROUND_FRICTION
+        } else {
+            AIR_FRICTION
+        };
         vx *= friction;
         vz *= friction;
         if vx.abs() < 0.003 {
@@ -193,12 +204,16 @@ mod tests {
         zombie.on_ground = true;
         let mut blocked = false;
         for _ in 0..40 {
-            blocked |= zombie.step(Some(((1.0, 0.0), walk_accel(0.23))), false, wall).blocked;
+            blocked |= zombie
+                .step(Some(((1.0, 0.0), walk_accel(0.23))), false, wall)
+                .blocked;
         }
         assert!(blocked);
         assert!(zombie.x < 2.0);
         for _ in 0..40 {
-            let hit = zombie.step(Some(((1.0, 0.0), walk_accel(0.23))), true, wall).blocked;
+            let hit = zombie
+                .step(Some(((1.0, 0.0), walk_accel(0.23))), true, wall)
+                .blocked;
             let _ = hit;
         }
         assert!(zombie.x > 2.0, "salta el muro de un bloque: {}", zombie.x);

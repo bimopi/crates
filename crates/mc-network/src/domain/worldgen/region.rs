@@ -100,7 +100,12 @@ impl<'a> Region<'a> {
     pub fn touched_chunks(&self) -> Vec<(i32, i32)> {
         (0..9)
             .filter(|&slot| self.touched[slot])
-            .map(|slot| (self.center.0 + (slot % 3) as i32 - 1, self.center.1 + (slot / 3) as i32 - 1))
+            .map(|slot| {
+                (
+                    self.center.0 + (slot % 3) as i32 - 1,
+                    self.center.1 + (slot / 3) as i32 - 1,
+                )
+            })
             .collect()
     }
 
@@ -115,7 +120,8 @@ impl<'a> Region<'a> {
             return None;
         }
         let slot = self.slot_of_chunk((x.div_euclid(16), z.div_euclid(16)))?;
-        let index = (y - MIN_Y) as usize * 256 + z.rem_euclid(16) as usize * 16 + x.rem_euclid(16) as usize;
+        let index =
+            (y - MIN_Y) as usize * 256 + z.rem_euclid(16) as usize * 16 + x.rem_euclid(16) as usize;
         Some((slot, index))
     }
 

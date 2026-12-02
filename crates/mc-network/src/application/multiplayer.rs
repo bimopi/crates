@@ -2,8 +2,8 @@
 //! el ritmo de envío de chunks (`PlayerChunkSender`), el anti-trampas mínimo
 //! (velocidad y alcance, como `ServerGamePacketListenerImpl`) y el freno del chat.
 
-use std::sync::mpsc::Receiver;
 use std::collections::HashSet;
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use mc_commands::domain::coordinates::SourcePose;
@@ -132,7 +132,11 @@ pub const EYE_HEIGHT: f64 = 1.62;
 pub const MAX_MOVED_SQUARED: f64 = 100.0;
 
 /// Distancia al cuadrado del punto `eye` a la caja de un bloque.
-fn distance_to_box_squared(eye: (f64, f64, f64), min: (f64, f64, f64), max: (f64, f64, f64)) -> f64 {
+fn distance_to_box_squared(
+    eye: (f64, f64, f64),
+    min: (f64, f64, f64),
+    max: (f64, f64, f64),
+) -> f64 {
     let axis = |value: f64, low: f64, high: f64| {
         if value < low {
             low - value
@@ -151,7 +155,11 @@ fn distance_to_box_squared(eye: (f64, f64, f64), min: (f64, f64, f64), max: (f64
 /// `Player.isWithinBlockInteractionRange`: desde los ojos hasta la caja del bloque.
 pub fn within_block_reach(feet: (f64, f64, f64), block: BlockCoord, creative: bool) -> bool {
     let eye = (feet.0, feet.1 + EYE_HEIGHT, feet.2);
-    let reach = if creative { CREATIVE_BLOCK_REACH } else { BLOCK_REACH } + REACH_TOLERANCE;
+    let reach = if creative {
+        CREATIVE_BLOCK_REACH
+    } else {
+        BLOCK_REACH
+    } + REACH_TOLERANCE;
     let min = (f64::from(block.x), f64::from(block.y), f64::from(block.z));
     let max = (min.0 + 1.0, min.1 + 1.0, min.2 + 1.0);
     distance_to_box_squared(eye, min, max) < reach * reach
@@ -159,9 +167,19 @@ pub fn within_block_reach(feet: (f64, f64, f64), block: BlockCoord, creative: bo
 
 /// `Player.isWithinEntityInteractionRange` contra una entidad de `width` × `height`.
 /// Para el sistema de combate: el golpe solo vale dentro de este alcance.
-pub fn within_entity_reach(feet: (f64, f64, f64), target: (f64, f64, f64), width: f64, height: f64, creative: bool) -> bool {
+pub fn within_entity_reach(
+    feet: (f64, f64, f64),
+    target: (f64, f64, f64),
+    width: f64,
+    height: f64,
+    creative: bool,
+) -> bool {
     let eye = (feet.0, feet.1 + EYE_HEIGHT, feet.2);
-    let reach = if creative { CREATIVE_ENTITY_REACH } else { ENTITY_REACH } + REACH_TOLERANCE * 3.0;
+    let reach = if creative {
+        CREATIVE_ENTITY_REACH
+    } else {
+        ENTITY_REACH
+    } + REACH_TOLERANCE * 3.0;
     let half = width / 2.0;
     let min = (target.0 - half, target.1, target.2 - half);
     let max = (target.0 + half, target.1 + height, target.2 + half);
@@ -184,7 +202,9 @@ impl MovementGuard {
         let moved = (to.0 - from.0).powi(2) + (to.1 - from.1).powi(2) + (to.2 - from.2).powi(2);
         let ticks = self
             .last_accepted
-            .map_or(1, |at| (now.duration_since(at).as_millis() / TICK.as_millis()) as u32)
+            .map_or(1, |at| {
+                (now.duration_since(at).as_millis() / TICK.as_millis()) as u32
+            })
             .clamp(1, 5);
         if moved > MAX_MOVED_SQUARED * f64::from(ticks) {
             self.corrections += 1;
@@ -244,7 +264,9 @@ pub fn plugin_channel_list(data: &[u8]) -> Vec<String> {
 
 /// ¿Tiene el texto caracteres que vanilla no deja en el chat (`StringUtil.isAllowedChatCharacter`)?
 pub fn has_illegal_chat_characters(message: &str) -> bool {
-    message.chars().any(|c| c == '\u{a7}' || c < ' ' || c == '\u{7f}')
+    message
+        .chars()
+        .any(|c| c == '\u{a7}' || c < ' ' || c == '\u{7f}')
 }
 
 // ---------------------------------------------------------------- estado por sesión
@@ -364,7 +386,13 @@ mod tests {
         assert!(!within_block_reach(feet, BlockCoord::new(7, 65, 0), false));
         assert!(within_block_reach(feet, BlockCoord::new(6, 65, 0), true));
         assert!(within_entity_reach(feet, (3.5, 64.0, 0.5), 0.6, 1.8, false));
-        assert!(!within_entity_reach(feet, (9.5, 64.0, 0.5), 0.6, 1.8, false));
+        assert!(!within_entity_reach(
+            feet,
+            (9.5, 64.0, 0.5),
+            0.6,
+            1.8,
+            false
+        ));
     }
 
     #[test]

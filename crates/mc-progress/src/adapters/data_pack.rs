@@ -254,16 +254,25 @@ pub fn load(data_root: &Path, lookup: &ItemLookup) -> (Vec<AdvancementDef>, Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use crate::application::ProgressService;
     use crate::domain::advancement::ProgressEvent;
     use crate::domain::progress::PlayerProgress;
 
+    /// `data/minecraft` del proyecto. No mira el árbol de referencia.
+    fn project_data_root() -> Option<PathBuf> {
+        let start = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        start.ancestors().take(6).find_map(|base| {
+            let data = base.join("data").join("minecraft");
+            data.is_dir().then(|| data)
+        })
+    }
+
     #[test]
     fn every_vanilla_advancement_loads_and_the_story_starts_with_a_crafting_table() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-        if !root.is_dir() {
+        let Some(root) = project_data_root() else {
             return;
-        }
+        };
         // Ids de juguete: el nombre del objeto se convierte en un número estable.
         let names: std::cell::RefCell<Vec<String>> = std::cell::RefCell::new(Vec::new());
         let id = |name: &str| -> Option<i32> {

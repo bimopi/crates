@@ -25,8 +25,8 @@ use mc_commands::domain::text::{Text, NAMED_COLORS};
 use mc_commands::ports::CommandSource;
 
 use crate::application::hub::{uuid_value, PlayerOrder, ServerHub};
-use crate::domain::{ClientboundPacket, PlayerSnapshot, Uuid, WorldState};
 use crate::domain::server_packets::ServerPacket;
+use crate::domain::{ClientboundPacket, PlayerSnapshot, Uuid, WorldState};
 
 pub use blocks::{apply_block_changes, section_packets, BlockChangeSummary};
 pub use bossbar::add_operation as bossbar_add;
@@ -98,7 +98,10 @@ pub trait CommandHost: CommandSource {
     fn allocate_entity_id(&self) -> i32;
     /// Comandos propios de este servidor que solo entiende la sesión de un jugador.
     fn legacy(&mut self, _command: LegacyCommand) -> CommandResult {
-        Err(CommandError::translated("permissions.requires.player", vec![]))
+        Err(CommandError::translated(
+            "permissions.requires.player",
+            vec![],
+        ))
     }
 }
 
@@ -155,9 +158,12 @@ pub fn success(host: &mut Host<'_>, message: Text, broadcast: bool) {
         SourceKind::Console => host.hub().config.broadcast_console_to_ops,
         SourceKind::Rcon => host.hub().config.broadcast_rcon_to_ops,
     };
-    let admin = Text::translatable("chat.type.admin", vec![source.display.clone(), message.clone()])
-        .color("gray")
-        .italic();
+    let admin = Text::translatable(
+        "chat.type.admin",
+        vec![source.display.clone(), message.clone()],
+    )
+    .color("gray")
+    .italic();
     if to_ops {
         let players = host.hub().players();
         for player in players {
@@ -275,7 +281,11 @@ fn candidates(host: &Host<'_>, with_entities: bool) -> Vec<(Candidate, Target)> 
         .collect();
     drop(board);
     if with_entities {
-        let mobs = host.world().lock().unwrap_or_else(PoisonError::into_inner).mobs();
+        let mobs = host
+            .world()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mobs();
         for mob in mobs {
             let entity_type = format!("minecraft:{}", mob.kind.name());
             let uuid = mob.uuid();
@@ -331,7 +341,10 @@ fn origin(host: &Host<'_>) -> SelectorOrigin {
 /// Resuelve un selector a entidades (jugadores y criaturas).
 pub fn select(host: &Host<'_>, selector: &EntitySelector) -> Vec<Target> {
     let pool = candidates(host, selector.includes_entities);
-    let candidates: Vec<Candidate> = pool.iter().map(|(candidate, _)| candidate.clone()).collect();
+    let candidates: Vec<Candidate> = pool
+        .iter()
+        .map(|(candidate, _)| candidate.clone())
+        .collect();
     selector
         .select(&candidates, &origin(host))
         .into_iter()
@@ -340,32 +353,57 @@ pub fn select(host: &Host<'_>, selector: &EntitySelector) -> Vec<Target> {
 }
 
 /// `EntityArgument.getPlayers`: al menos un jugador o error.
-pub fn players(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Vec<Target>, CommandError> {
+pub fn players(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Vec<Target>, CommandError> {
     let selector = context.selector(name)?;
-    let found: Vec<Target> = select(host, selector).into_iter().filter(|target| target.is_player).collect();
+    let found: Vec<Target> = select(host, selector)
+        .into_iter()
+        .filter(|target| target.is_player)
+        .collect();
     if found.is_empty() {
-        return Err(CommandError::translated("argument.entity.notfound.player", vec![]));
+        return Err(CommandError::translated(
+            "argument.entity.notfound.player",
+            vec![],
+        ));
     }
     Ok(found)
 }
 
 /// `EntityArgument.getPlayer`.
-pub fn player(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Target, CommandError> {
+pub fn player(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Target, CommandError> {
     players(host, context, name).map(|mut found| found.remove(0))
 }
 
 /// `EntityArgument.getEntities`.
-pub fn entities(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Vec<Target>, CommandError> {
+pub fn entities(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Vec<Target>, CommandError> {
     let selector = context.selector(name)?;
     let found = select(host, selector);
     if found.is_empty() {
-        return Err(CommandError::translated("argument.entity.notfound.entity", vec![]));
+        return Err(CommandError::translated(
+            "argument.entity.notfound.entity",
+            vec![],
+        ));
     }
     Ok(found)
 }
 
 /// `EntityArgument.getEntity`.
-pub fn entity(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Target, CommandError> {
+pub fn entity(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Target, CommandError> {
     entities(host, context, name).map(|mut found| found.remove(0))
 }
 
@@ -373,7 +411,10 @@ pub fn entity(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<T
 pub fn source_player(host: &Host<'_>) -> Result<Target, CommandError> {
     let source = host.source();
     let Some(entity_id) = source.entity_id else {
-        return Err(CommandError::translated("permissions.requires.player", vec![]));
+        return Err(CommandError::translated(
+            "permissions.requires.player",
+            vec![],
+        ));
     };
     Ok(Target {
         entity_id,
@@ -391,7 +432,11 @@ pub fn source_player(host: &Host<'_>) -> Result<Target, CommandError> {
 
 /// Perfil (nombre y UUID) de un argumento `game_profile`: un selector de jugadores
 /// conectados o un nombre, conectado o no (en modo offline el UUID sale del nombre).
-pub fn profiles(host: &Host<'_>, context: &CommandContext, name: &str) -> Result<Vec<(String, Uuid)>, CommandError> {
+pub fn profiles(
+    host: &Host<'_>,
+    context: &CommandContext,
+    name: &str,
+) -> Result<Vec<(String, Uuid)>, CommandError> {
     match context.get(name) {
         Some(ArgValue::Selector(selector)) => {
             let found: Vec<(String, Uuid)> = select(host, selector)
@@ -450,7 +495,10 @@ pub fn single_or_multiple(base: &str, targets: &[Target], extra_before: Vec<Text
 
 /// Sugerencias de nombres conectados, para los nodos que piden al servidor.
 pub fn online_names(host: &Host<'_>) -> Vec<String> {
-    host.online().into_iter().map(|player| player.name).collect()
+    host.online()
+        .into_iter()
+        .map(|player| player.name)
+        .collect()
 }
 
 /// Comprueba que el resultado de un comando cuente como éxito.

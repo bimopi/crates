@@ -62,7 +62,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "dos\n");
 
         let mut temp = path.parent().unwrap().to_path_buf();
-        temp.push(format!(".{}.tmp", path.file_name().unwrap().to_string_lossy()));
+        temp.push(format!(
+            ".{}.tmp",
+            path.file_name().unwrap().to_string_lossy()
+        ));
         assert!(!temp.exists(), "el temporal no debe quedar");
 
         fs::remove_file(&path).ok();

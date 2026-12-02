@@ -79,9 +79,7 @@ pub struct TickRandom {
 
 impl TickRandom {
     pub fn new(seed: u64) -> Self {
-        Self {
-            state: seed.max(1),
-        }
+        Self { state: seed.max(1) }
     }
 
     pub fn next_u64(&mut self) -> u64 {
@@ -214,8 +212,14 @@ mod tests {
         let a = BlockCoord::new(0, 0, 0);
         let b = BlockCoord::new(1, 0, 0);
         assert!(ticks.schedule(a, 7, 10, priority::NORMAL));
-        assert!(!ticks.schedule(a, 7, 5, priority::NORMAL), "ya estaba programado");
-        assert!(ticks.schedule(a, 8, 10, priority::NORMAL), "otro bloque en la misma casilla");
+        assert!(
+            !ticks.schedule(a, 7, 5, priority::NORMAL),
+            "ya estaba programado"
+        );
+        assert!(
+            ticks.schedule(a, 8, 10, priority::NORMAL),
+            "otro bloque en la misma casilla"
+        );
         assert!(ticks.schedule(b, 7, 10, priority::VERY_HIGH));
         assert!(ticks.take_due(9, 100).is_empty());
         let due = ticks.take_due(10, 100);

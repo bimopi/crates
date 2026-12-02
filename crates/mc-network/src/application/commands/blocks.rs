@@ -20,7 +20,10 @@ pub struct BlockChangeSummary {
 }
 
 /// Escribe y anuncia los cambios. Los que no cambian nada se ignoran.
-pub fn apply_block_changes(host: &mut Host<'_>, changes: &[(BlockCoord, i32)]) -> BlockChangeSummary {
+pub fn apply_block_changes(
+    host: &mut Host<'_>,
+    changes: &[(BlockCoord, i32)],
+) -> BlockChangeSummary {
     let applied: Vec<(BlockCoord, i32)> = {
         let mut world = host.world().lock().unwrap_or_else(PoisonError::into_inner);
         changes
@@ -66,7 +69,11 @@ pub fn apply_block_changes(host: &mut Host<'_>, changes: &[(BlockCoord, i32)]) -
 pub fn section_packets(changes: &[(BlockCoord, i32)]) -> Vec<ClientboundPacket> {
     let mut sections: BTreeMap<(i32, i32, i32), Vec<(BlockCoord, i32)>> = BTreeMap::new();
     for (position, state) in changes {
-        let key = (position.x.div_euclid(16), position.y.div_euclid(16), position.z.div_euclid(16));
+        let key = (
+            position.x.div_euclid(16),
+            position.y.div_euclid(16),
+            position.z.div_euclid(16),
+        );
         sections.entry(key).or_default().push((*position, *state));
     }
     sections
@@ -107,9 +114,11 @@ mod tests {
             position: BlockCoord::new(-1, 64, 0),
             state: 3
         }));
-        assert!(packets.contains(&ClientboundPacket::Server(ServerPacket::SectionBlocksUpdate {
-            section: (0, 4, 0),
-            changes: vec![(0x000, 1), (0xfff, 2)],
-        })));
+        assert!(packets.contains(&ClientboundPacket::Server(
+            ServerPacket::SectionBlocksUpdate {
+                section: (0, 4, 0),
+                changes: vec![(0x000, 1), (0xfff, 2)],
+            }
+        )));
     }
 }

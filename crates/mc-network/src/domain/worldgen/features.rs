@@ -10,7 +10,9 @@
 
 use std::sync::Arc;
 
-use super::model::{BlockPredicate, BlockSet, Ctx, IntProvider, Placement, PlacedFeature, RuleTest, StateProvider};
+use super::model::{
+    BlockPredicate, BlockSet, Ctx, IntProvider, PlacedFeature, Placement, RuleTest, StateProvider,
+};
 use super::random::BitRandom;
 use super::region::HeightmapKind;
 use super::trees::TreeConfig;
@@ -20,7 +22,12 @@ type Pos = (i32, i32, i32);
 /// Una característica configurada.
 #[derive(Debug)]
 pub enum Feature {
-    Ore { targets: Vec<(RuleTest, i32)>, size: i32, discard_on_air: f32, scattered: bool },
+    Ore {
+        targets: Vec<(RuleTest, i32)>,
+        size: i32,
+        discard_on_air: f32,
+        scattered: bool,
+    },
     SimpleBlock(StateProvider),
     BlockColumn {
         layers: Vec<(IntProvider, StateProvider)>,
@@ -28,7 +35,10 @@ pub enum Feature {
         allowed: BlockPredicate,
         prioritize_tip: bool,
     },
-    RandomSelector { features: Vec<(f32, Arc<PlacedFeature>)>, default: Arc<PlacedFeature> },
+    RandomSelector {
+        features: Vec<(f32, Arc<PlacedFeature>)>,
+        default: Arc<PlacedFeature>,
+    },
     SimpleRandomSelector(Vec<Arc<PlacedFeature>>),
     RandomBoolean(Arc<PlacedFeature>, Arc<PlacedFeature>),
     WeightedRandomSelector(Vec<(Arc<PlacedFeature>, i32)>),
@@ -42,9 +52,23 @@ pub enum Feature {
         replace_with_air_or_fluid: BlockPredicate,
         replace_with_barrier: BlockPredicate,
     },
-    Spring { state: i32, requires_block_below: bool, rock_count: i32, hole_count: i32, valid: BlockSet },
-    Disk { provider: StateProvider, target: BlockPredicate, radius: IntProvider, half_height: i32 },
-    BlockBlob { state: i32, can_place_on: BlockPredicate },
+    Spring {
+        state: i32,
+        requires_block_below: bool,
+        rock_count: i32,
+        hole_count: i32,
+        valid: BlockSet,
+    },
+    Disk {
+        provider: StateProvider,
+        target: BlockPredicate,
+        radius: IntProvider,
+        half_height: i32,
+    },
+    BlockBlob {
+        state: i32,
+        can_place_on: BlockPredicate,
+    },
     FreezeTopLayer,
     MonsterRoom,
     Geode(Box<GeodeConfig>),
@@ -65,7 +89,13 @@ pub enum Feature {
         direction: Pos,
         cap: Option<Arc<PlacedFeature>>,
     },
-    HugeMushroom { red: bool, cap: StateProvider, stem: StateProvider, radius: i32, can_place_on: BlockPredicate },
+    HugeMushroom {
+        red: bool,
+        cap: StateProvider,
+        stem: StateProvider,
+        radius: i32,
+        can_place_on: BlockPredicate,
+    },
     Multiface(Box<super::features_extra::MultifaceConfig>),
     HugeFungus(Box<super::features_extra::FungusConfig>),
     EndSpikes,
@@ -104,11 +134,22 @@ pub struct GeodeConfig {
 /// `FeaturePlacer.place`: aplica los modificadores en profundidad (todas las salidas de
 /// un modificador se calculan antes de bajar al siguiente, como la pila de vanilla) y
 /// coloca la característica en cada posición final.
-pub fn place_placed(ctx: &mut Ctx<'_, '_>, placed: &PlacedFeature, origin: Pos, top_level: bool) -> bool {
+pub fn place_placed(
+    ctx: &mut Ctx<'_, '_>,
+    placed: &PlacedFeature,
+    origin: Pos,
+    top_level: bool,
+) -> bool {
     apply_from(ctx, placed, 0, origin, top_level)
 }
 
-fn apply_from(ctx: &mut Ctx<'_, '_>, placed: &PlacedFeature, index: usize, pos: Pos, top_level: bool) -> bool {
+fn apply_from(
+    ctx: &mut Ctx<'_, '_>,
+    placed: &PlacedFeature,
+    index: usize,
+    pos: Pos,
+    top_level: bool,
+) -> bool {
     let Some(modifier) = placed.placement.get(index) else {
         return place_feature(ctx, &placed.feature, pos);
     };
@@ -120,7 +161,13 @@ fn apply_from(ctx: &mut Ctx<'_, '_>, placed: &PlacedFeature, index: usize, pos: 
     any
 }
 
-fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &PlacedFeature, top_level: bool) -> Vec<Pos> {
+fn modify(
+    ctx: &mut Ctx<'_, '_>,
+    modifier: &Placement,
+    pos: Pos,
+    placed: &PlacedFeature,
+    top_level: bool,
+) -> Vec<Pos> {
     let (x, y, z) = pos;
     let keep = |ok: bool| if ok { vec![pos] } else { Vec::new() };
     match modifier {
@@ -137,7 +184,10 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
         }
         Placement::Heightmap(kind) => {
             let height = ctx.region.height_at(*kind, x, z);
-            keep(height > ctx.region.min_y()).into_iter().map(|_| (x, height, z)).collect()
+            keep(height > ctx.region.min_y())
+                .into_iter()
+                .map(|_| (x, height, z))
+                .collect()
         }
         Placement::Biome => {
             if !top_level {
@@ -160,7 +210,12 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
             let surface = ctx.region.height_at(HeightmapKind::WorldSurface, x, z);
             keep(surface - floor <= *max)
         }
-        Placement::EnvironmentScan { direction, target, allowed, max_steps } => {
+        Placement::EnvironmentScan {
+            direction,
+            target,
+            allowed,
+            max_steps,
+        } => {
             let mut cursor = pos;
             if !allowed.test(ctx, cursor.0, cursor.1, cursor.2) {
                 return Vec::new();
@@ -169,7 +224,11 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
                 if target.test(ctx, cursor.0, cursor.1, cursor.2) {
                     return vec![cursor];
                 }
-                cursor = (cursor.0 + direction.0, cursor.1 + direction.1, cursor.2 + direction.2);
+                cursor = (
+                    cursor.0 + direction.0,
+                    cursor.1 + direction.1,
+                    cursor.2 + direction.2,
+                );
                 if ctx.region.outside_build_height(cursor.1) {
                     return Vec::new();
                 }
@@ -205,12 +264,20 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
             }
             out
         }
-        Placement::NoiseThresholdCount { level, below, above } => {
+        Placement::NoiseThresholdCount {
+            level,
+            below,
+            above,
+        } => {
             let noise = super::noise::biome_info(f64::from(x) / 200.0, f64::from(z) / 200.0);
             let count = if noise < *level { *below } else { *above };
             vec![pos; count.max(0) as usize]
         }
-        Placement::NoiseBasedCount { ratio, factor, offset } => {
+        Placement::NoiseBasedCount {
+            ratio,
+            factor,
+            offset,
+        } => {
             let noise = super::noise::biome_info(f64::from(x) / factor, f64::from(z) / factor);
             let count = ((noise + offset) * f64::from(*ratio)).ceil() as i32;
             vec![pos; count.max(0) as usize]
@@ -229,7 +296,9 @@ fn modify(ctx: &mut Ctx<'_, '_>, modifier: &Placement, pos: Pos, placed: &Placed
         }
         Placement::Fixed(positions) => positions
             .iter()
-            .filter(|p| p.0.div_euclid(16) == x.div_euclid(16) && p.2.div_euclid(16) == z.div_euclid(16))
+            .filter(|p| {
+                p.0.div_euclid(16) == x.div_euclid(16) && p.2.div_euclid(16) == z.div_euclid(16)
+            })
             .copied()
             .collect(),
     }
@@ -258,7 +327,12 @@ fn on_ground_layer(ctx: &Ctx<'_, '_>, x: i32, start: i32, z: i32, wanted: i32) -
 /// `Feature.place`.
 pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> bool {
     match feature {
-        Feature::Ore { targets, size, discard_on_air, scattered } => {
+        Feature::Ore {
+            targets,
+            size,
+            discard_on_air,
+            scattered,
+        } => {
             if *scattered {
                 place_scattered_ore(ctx, targets, *size, *discard_on_air, origin)
             } else {
@@ -266,9 +340,12 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
             }
         }
         Feature::SimpleBlock(provider) => place_simple_block(ctx, provider, origin),
-        Feature::BlockColumn { layers, direction, allowed, prioritize_tip } => {
-            place_block_column(ctx, layers, *direction, allowed, *prioritize_tip, origin)
-        }
+        Feature::BlockColumn {
+            layers,
+            direction,
+            allowed,
+            prioritize_tip,
+        } => place_block_column(ctx, layers, *direction, allowed, *prioritize_tip, origin),
         Feature::RandomSelector { features, default } => {
             for (chance, feature) in features {
                 if ctx.random.next_float() < *chance {
@@ -285,7 +362,11 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
             place_placed(ctx, &features[index], origin, false)
         }
         Feature::RandomBoolean(first, second) => {
-            let chosen = if ctx.random.next_bool() { first } else { second };
+            let chosen = if ctx.random.next_bool() {
+                first
+            } else {
+                second
+            };
             place_placed(ctx, chosen, origin, false)
         }
         Feature::WeightedRandomSelector(entries) => {
@@ -302,34 +383,106 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
             any
         }
         Feature::Tree(config) => config.place(ctx, origin),
-        Feature::Lake { fluid, barrier, can_place, replace_with_air_or_fluid, replace_with_barrier } => {
-            place_lake(ctx, fluid, barrier, can_place, replace_with_air_or_fluid, replace_with_barrier, origin)
-        }
-        Feature::Spring { state, requires_block_below, rock_count, hole_count, valid } => {
-            place_spring(ctx, *state, *requires_block_below, *rock_count, *hole_count, valid, origin)
-        }
-        Feature::Disk { provider, target, radius, half_height } => {
-            place_disk(ctx, provider, target, radius, *half_height, origin)
-        }
-        Feature::BlockBlob { state, can_place_on } => place_block_blob(ctx, *state, can_place_on, origin),
+        Feature::Lake {
+            fluid,
+            barrier,
+            can_place,
+            replace_with_air_or_fluid,
+            replace_with_barrier,
+        } => place_lake(
+            ctx,
+            fluid,
+            barrier,
+            can_place,
+            replace_with_air_or_fluid,
+            replace_with_barrier,
+            origin,
+        ),
+        Feature::Spring {
+            state,
+            requires_block_below,
+            rock_count,
+            hole_count,
+            valid,
+        } => place_spring(
+            ctx,
+            *state,
+            *requires_block_below,
+            *rock_count,
+            *hole_count,
+            valid,
+            origin,
+        ),
+        Feature::Disk {
+            provider,
+            target,
+            radius,
+            half_height,
+        } => place_disk(ctx, provider, target, radius, *half_height, origin),
+        Feature::BlockBlob {
+            state,
+            can_place_on,
+        } => place_block_blob(ctx, *state, can_place_on, origin),
         Feature::FreezeTopLayer => place_freeze_top_layer(ctx, origin),
         Feature::MonsterRoom => place_monster_room(ctx, origin),
         Feature::Geode(config) => place_geode(ctx, config, origin),
         Feature::Vines => super::features_extra::place_vines(ctx, origin),
         Feature::NoOp => false,
-        Feature::NeighborSpread { block, accepted, can_replace, attempts, xz_offset, y_offset } => {
-            super::features_extra::place_neighbor_spread(ctx, block, accepted, can_replace, attempts, xz_offset, y_offset, origin)
-        }
-        Feature::Pillar { block, can_replace, chance, direction, cap } => {
-            super::features_extra::place_pillar(ctx, block, can_replace, *chance, *direction, cap.as_ref(), origin)
-        }
-        Feature::HugeMushroom { red, cap, stem, radius, can_place_on } => {
-            super::features_extra::place_huge_mushroom(ctx, *red, cap, stem, *radius, can_place_on, origin)
-        }
+        Feature::NeighborSpread {
+            block,
+            accepted,
+            can_replace,
+            attempts,
+            xz_offset,
+            y_offset,
+        } => super::features_extra::place_neighbor_spread(
+            ctx,
+            block,
+            accepted,
+            can_replace,
+            attempts,
+            xz_offset,
+            y_offset,
+            origin,
+        ),
+        Feature::Pillar {
+            block,
+            can_replace,
+            chance,
+            direction,
+            cap,
+        } => super::features_extra::place_pillar(
+            ctx,
+            block,
+            can_replace,
+            *chance,
+            *direction,
+            cap.as_ref(),
+            origin,
+        ),
+        Feature::HugeMushroom {
+            red,
+            cap,
+            stem,
+            radius,
+            can_place_on,
+        } => super::features_extra::place_huge_mushroom(
+            ctx,
+            *red,
+            cap,
+            stem,
+            *radius,
+            can_place_on,
+            origin,
+        ),
         Feature::Multiface(config) => super::features_extra::place_multiface(ctx, config, origin),
-        Feature::HugeFungus(config) => super::features_extra::place_huge_fungus(ctx, config, origin),
+        Feature::HugeFungus(config) => {
+            super::features_extra::place_huge_fungus(ctx, config, origin)
+        }
         Feature::EndSpikes => super::features_extra::place_end_spikes(ctx, origin),
-        Feature::FallenTree(config) => super::features_extra::place_fallen_tree(ctx, config, origin),
+        Feature::FallenTree(config) => {
+            super::features_extra::place_fallen_tree(ctx, config, origin)
+        }
         Feature::Template(entries) => super::template::place_template(ctx, entries, origin),
         Feature::Unsupported(_) => false,
     }
@@ -339,7 +492,13 @@ pub fn place_feature(ctx: &mut Ctx<'_, '_>, feature: &Feature, origin: Pos) -> b
 // Menas
 // ---------------------------------------------------------------------------
 
-fn can_place_ore(ctx: &mut Ctx<'_, '_>, state: i32, test: &RuleTest, discard: f32, pos: Pos) -> bool {
+fn can_place_ore(
+    ctx: &mut Ctx<'_, '_>,
+    state: i32,
+    test: &RuleTest,
+    discard: f32,
+    pos: Pos,
+) -> bool {
     if !test.test(state, pos.1, ctx.blocks, ctx.random) {
         return false;
     }
@@ -354,13 +513,26 @@ fn can_place_ore(ctx: &mut Ctx<'_, '_>, state: i32, test: &RuleTest, discard: f3
 }
 
 fn adjacent_to_air(ctx: &Ctx<'_, '_>, pos: Pos) -> bool {
-    [(0, -1, 0), (0, 1, 0), (0, 0, -1), (0, 0, 1), (-1, 0, 0), (1, 0, 0)]
-        .iter()
-        .any(|(dx, dy, dz)| ctx.is_air(ctx.get(pos.0 + dx, pos.1 + dy, pos.2 + dz)))
+    [
+        (0, -1, 0),
+        (0, 1, 0),
+        (0, 0, -1),
+        (0, 0, 1),
+        (-1, 0, 0),
+        (1, 0, 0),
+    ]
+    .iter()
+    .any(|(dx, dy, dz)| ctx.is_air(ctx.get(pos.0 + dx, pos.1 + dy, pos.2 + dz)))
 }
 
 /// `OreFeature.place` + `doPlace`.
-fn place_ore(ctx: &mut Ctx<'_, '_>, targets: &[(RuleTest, i32)], size: i32, discard: f32, origin: Pos) -> bool {
+fn place_ore(
+    ctx: &mut Ctx<'_, '_>,
+    targets: &[(RuleTest, i32)],
+    size: i32,
+    discard: f32,
+    origin: Pos,
+) -> bool {
     let dir = ctx.random.next_float() * std::f32::consts::PI;
     let spread = size as f32 / 8.0;
     let max_radius = ((size as f32 / 16.0 * 2.0 + 1.0) / 2.0).ceil() as i32;
@@ -420,7 +592,12 @@ fn place_ore(ctx: &mut Ctx<'_, '_>, targets: &[(RuleTest, i32)], size: i32, disc
             }
         }
     }
-    let mut tested = vec![false; (size_xz.max(0) as usize + 1) * (size_y.max(0) as usize + 1) * (size_xz.max(0) as usize + 1)];
+    let mut tested = vec![
+        false;
+        (size_xz.max(0) as usize + 1)
+            * (size_y.max(0) as usize + 1)
+            * (size_xz.max(0) as usize + 1)
+    ];
     let mut placed = 0;
     for i in 0..count {
         let r = data[i * 4 + 3];
@@ -449,8 +626,12 @@ fn place_ore(ctx: &mut Ctx<'_, '_>, targets: &[(RuleTest, i32)], size: i32, disc
                     if xd * xd + yd * yd + zd * zd >= 1.0 || ctx.region.outside_build_height(y) {
                         continue;
                     }
-                    let bit = (x - x_start) + (y - y_start) * size_xz + (z - z_start) * size_xz * size_y;
-                    let Some(flag) = usize::try_from(bit).ok().and_then(|bit| tested.get_mut(bit)) else {
+                    let bit =
+                        (x - x_start) + (y - y_start) * size_xz + (z - z_start) * size_xz * size_y;
+                    let Some(flag) = usize::try_from(bit)
+                        .ok()
+                        .and_then(|bit| tested.get_mut(bit))
+                    else {
                         continue;
                     };
                     if *flag {
@@ -476,11 +657,18 @@ fn place_ore(ctx: &mut Ctx<'_, '_>, targets: &[(RuleTest, i32)], size: i32, disc
 }
 
 /// `ScatteredOreFeature.place`.
-fn place_scattered_ore(ctx: &mut Ctx<'_, '_>, targets: &[(RuleTest, i32)], size: i32, discard: f32, origin: Pos) -> bool {
+fn place_scattered_ore(
+    ctx: &mut Ctx<'_, '_>,
+    targets: &[(RuleTest, i32)],
+    size: i32,
+    discard: f32,
+    origin: Pos,
+) -> bool {
     let tries = ctx.random.next_int_bounded(size + 1);
     for i in 0..tries {
         let spread = i.min(7) as f32;
-        let mut axis = || ((ctx.random.next_float() - ctx.random.next_float()) * spread).round() as i32;
+        let mut axis =
+            || ((ctx.random.next_float() - ctx.random.next_float()) * spread).round() as i32;
         let (dx, dy, dz) = (axis(), axis(), axis());
         let pos = (origin.0 + dx, origin.1 + dy, origin.2 + dz);
         let state = ctx.get(pos.0, pos.1, pos.2);
@@ -508,14 +696,25 @@ fn place_simple_block(ctx: &mut Ctx<'_, '_>, provider: &StateProvider, origin: P
     }
     if ctx.blocks.property(state, "half") == Some("lower") {
         let above = ctx.get(origin.0, origin.1 + 1, origin.2);
-        let same_fluid = ctx.is_water_source(above) == ctx.is_water_source(ctx.get(origin.0, origin.1, origin.2));
+        let same_fluid = ctx.is_water_source(above)
+            == ctx.is_water_source(ctx.get(origin.0, origin.1, origin.2));
         if !ctx.is_air(above) && !(same_fluid && ctx.is_replaceable(above)) {
             return false;
         }
-        let mut upper = ctx.blocks.with_property(state, "half", "upper").unwrap_or(state);
+        let mut upper = ctx
+            .blocks
+            .with_property(state, "half", "upper")
+            .unwrap_or(state);
         if ctx.blocks.property(upper, "waterlogged").is_some() {
-            let water = if ctx.is_water_source(above) { "true" } else { "false" };
-            upper = ctx.blocks.with_property(upper, "waterlogged", water).unwrap_or(upper);
+            let water = if ctx.is_water_source(above) {
+                "true"
+            } else {
+                "false"
+            };
+            upper = ctx
+                .blocks
+                .with_property(upper, "waterlogged", water)
+                .unwrap_or(upper);
         }
         ctx.set(origin.0, origin.1, origin.2, state);
         ctx.set(origin.0, origin.1 + 1, origin.2, upper);
@@ -534,18 +733,29 @@ fn place_block_column(
     prioritize_tip: bool,
     origin: Pos,
 ) -> bool {
-    let mut heights: Vec<i32> = layers.iter().map(|(height, _)| height.sample(ctx.random)).collect();
+    let mut heights: Vec<i32> = layers
+        .iter()
+        .map(|(height, _)| height.sample(ctx.random))
+        .collect();
     let total: i32 = heights.iter().sum();
     if total == 0 {
         return false;
     }
-    let mut next = (origin.0 + direction.0, origin.1 + direction.1, origin.2 + direction.2);
+    let mut next = (
+        origin.0 + direction.0,
+        origin.1 + direction.1,
+        origin.2 + direction.2,
+    );
     for y in 0..total {
         if !allowed.test(ctx, next.0, next.1, next.2) {
             truncate(&mut heights, total, y, prioritize_tip);
             break;
         }
-        next = (next.0 + direction.0, next.1 + direction.1, next.2 + direction.2);
+        next = (
+            next.0 + direction.0,
+            next.1 + direction.1,
+            next.2 + direction.2,
+        );
     }
     let mut pos = origin;
     for (index, (_, provider)) in layers.iter().enumerate() {
@@ -553,7 +763,11 @@ fn place_block_column(
             if let Some(state) = provider.state(ctx, pos.0, pos.1, pos.2) {
                 ctx.set(pos.0, pos.1, pos.2, state);
             }
-            pos = (pos.0 + direction.0, pos.1 + direction.1, pos.2 + direction.2);
+            pos = (
+                pos.0 + direction.0,
+                pos.1 + direction.1,
+                pos.2 + direction.2,
+            );
         }
     }
     true
@@ -656,19 +870,30 @@ fn place_lake(
                 if grid[index(xx, zz, yy)] {
                     let pos = (origin.0 + xx, origin.1 + yy, origin.2 + zz);
                     if replace_air_fluid.test(ctx, pos.0, pos.1, pos.2) {
-                        ctx.set(pos.0, pos.1, pos.2, if yy >= 4 { cave_air } else { fluid_state });
+                        ctx.set(
+                            pos.0,
+                            pos.1,
+                            pos.2,
+                            if yy >= 4 { cave_air } else { fluid_state },
+                        );
                     }
                 }
             }
         }
     }
-    if let Some(barrier_state) = barrier.state(ctx, origin.0, origin.1, origin.2).filter(|state| !ctx.is_air(*state)) {
+    if let Some(barrier_state) = barrier
+        .state(ctx, origin.0, origin.1, origin.2)
+        .filter(|state| !ctx.is_air(*state))
+    {
         for xx in 0..16 {
             for zz in 0..16 {
                 for yy in 0..8 {
-                    if border(&grid, xx, zz, yy) && (yy < 4 || ctx.random.next_int_bounded(2) != 0) {
+                    if border(&grid, xx, zz, yy) && (yy < 4 || ctx.random.next_int_bounded(2) != 0)
+                    {
                         let pos = (origin.0 + xx, origin.1 + yy, origin.2 + zz);
-                        if ctx.is_solid(ctx.get(pos.0, pos.1, pos.2)) && replace_barrier.test(ctx, pos.0, pos.1, pos.2) {
+                        if ctx.is_solid(ctx.get(pos.0, pos.1, pos.2))
+                            && replace_barrier.test(ctx, pos.0, pos.1, pos.2)
+                        {
                             ctx.set(pos.0, pos.1, pos.2, barrier_state);
                         }
                     }
@@ -681,7 +906,9 @@ fn place_lake(
         for xx in 0..16 {
             for zz in 0..16 {
                 let pos = (origin.0 + xx, origin.1 + 4, origin.2 + zz);
-                if ctx.library.should_freeze(ctx, pos) && replace_air_fluid.test(ctx, pos.0, pos.1, pos.2) {
+                if ctx.library.should_freeze(ctx, pos)
+                    && replace_air_fluid.test(ctx, pos.0, pos.1, pos.2)
+                {
                     ctx.set(pos.0, pos.1, pos.2, ice);
                 }
             }
@@ -700,7 +927,8 @@ fn place_spring(
     origin: Pos,
 ) -> bool {
     let (x, y, z) = origin;
-    let is_valid = |ctx: &Ctx<'_, '_>, x: i32, y: i32, z: i32| valid.contains(ctx.get(x, y, z), ctx.blocks);
+    let is_valid =
+        |ctx: &Ctx<'_, '_>, x: i32, y: i32, z: i32| valid.contains(ctx.get(x, y, z), ctx.blocks);
     if !is_valid(ctx, x, y + 1, z) || (requires_below && !is_valid(ctx, x, y - 1, z)) {
         return false;
     }
@@ -709,7 +937,10 @@ fn place_spring(
         return false;
     }
     let around = [(-1, 0, 0), (1, 0, 0), (0, 0, -1), (0, 0, 1), (0, -1, 0)];
-    let rocks = around.iter().filter(|(dx, dy, dz)| is_valid(ctx, x + dx, y + dy, z + dz)).count() as i32;
+    let rocks = around
+        .iter()
+        .filter(|(dx, dy, dz)| is_valid(ctx, x + dx, y + dy, z + dz))
+        .count() as i32;
     let holes = around
         .iter()
         .filter(|(dx, dy, dz)| ctx.is_air(ctx.get(x + dx, y + dy, z + dz)))
@@ -756,9 +987,16 @@ fn place_disk(
     any
 }
 
-fn place_block_blob(ctx: &mut Ctx<'_, '_>, state: i32, can_place_on: &BlockPredicate, origin: Pos) -> bool {
+fn place_block_blob(
+    ctx: &mut Ctx<'_, '_>,
+    state: i32,
+    can_place_on: &BlockPredicate,
+    origin: Pos,
+) -> bool {
     let mut origin = origin;
-    while origin.1 > ctx.region.min_y() + 3 && !can_place_on.test(ctx, origin.0, origin.1 - 1, origin.2) {
+    while origin.1 > ctx.region.min_y() + 3
+        && !can_place_on.test(ctx, origin.0, origin.1 - 1, origin.2)
+    {
         origin.1 -= 1;
     }
     if origin.1 <= ctx.region.min_y() + 3 {
@@ -819,7 +1057,8 @@ fn place_freeze_top_layer(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
 /// entidades de bloque, que el servidor aún no guarda (se gastan las mismas tiradas).
 fn place_monster_room(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
     let replaceable = |ctx: &Ctx<'_, '_>, x: i32, y: i32, z: i32| {
-        !ctx.blocks.in_tag(ctx.get(x, y, z), "minecraft:features_cannot_replace")
+        !ctx.blocks
+            .in_tag(ctx.get(x, y, z), "minecraft:features_cannot_replace")
     };
     let xr = ctx.random.next_int_bounded(2) + 2;
     let zr = ctx.random.next_int_bounded(2) + 2;
@@ -847,8 +1086,14 @@ fn place_monster_room(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
         return false;
     }
     let cave_air = ctx.blocks.default_state("minecraft:cave_air").unwrap_or(0);
-    let mossy = ctx.blocks.default_state("minecraft:mossy_cobblestone").unwrap_or(1);
-    let cobble = ctx.blocks.default_state("minecraft:cobblestone").unwrap_or(1);
+    let mossy = ctx
+        .blocks
+        .default_state("minecraft:mossy_cobblestone")
+        .unwrap_or(1);
+    let cobble = ctx
+        .blocks
+        .default_state("minecraft:cobblestone")
+        .unwrap_or(1);
     let chest = ctx.blocks.default_state("minecraft:chest").unwrap_or(0);
     let spawner = ctx.blocks.default_state("minecraft:spawner").unwrap_or(0);
     let is_chest = |ctx: &Ctx<'_, '_>, state: i32| ctx.blocks.is(state, "minecraft:chest");
@@ -861,12 +1106,19 @@ fn place_monster_room(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
                     if y >= ctx.region.min_y() && !ctx.is_solid(ctx.get(x, y - 1, z)) {
                         ctx.set(x, y, z, cave_air);
                     } else if ctx.is_solid(state) && !is_chest(ctx, state) {
-                        let wall = if dy == -1 && ctx.random.next_int_bounded(4) != 0 { mossy } else { cobble };
+                        let wall = if dy == -1 && ctx.random.next_int_bounded(4) != 0 {
+                            mossy
+                        } else {
+                            cobble
+                        };
                         if replaceable(ctx, x, y, z) {
                             ctx.set(x, y, z, wall);
                         }
                     }
-                } else if !is_chest(ctx, state) && !ctx.blocks.is(state, "minecraft:spawner") && replaceable(ctx, x, y, z) {
+                } else if !is_chest(ctx, state)
+                    && !ctx.blocks.is(state, "minecraft:spawner")
+                    && replaceable(ctx, x, y, z)
+                {
                     ctx.set(x, y, z, cave_air);
                 }
             }
@@ -892,7 +1144,10 @@ fn place_monster_room(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
                     (0, 1) => "north",
                     _ => "east",
                 };
-                let oriented = ctx.blocks.with_property(chest, "facing", facing).unwrap_or(chest);
+                let oriented = ctx
+                    .blocks
+                    .with_property(chest, "facing", facing)
+                    .unwrap_or(chest);
                 if replaceable(ctx, x, y, z) {
                     ctx.set(x, y, z, oriented);
                 }
@@ -923,8 +1178,10 @@ fn place_geode(ctx: &mut Ctx<'_, '_>, config: &GeodeConfig, origin: Pos) -> bool
     let inner_crust = 1.0 / (config.layers[2] + crack_adjust).sqrt();
     let outer_crust = 1.0 / (config.layers[3] + crack_adjust).sqrt();
     let crack_size = 1.0
-        / (config.base_crack_size + ctx.random.next_double() / 2.0 + if points_count > 3 { crack_adjust } else { 0.0 })
-            .sqrt();
+        / (config.base_crack_size
+            + ctx.random.next_double() / 2.0
+            + if points_count > 3 { crack_adjust } else { 0.0 })
+        .sqrt();
     let crack = f64::from(ctx.random.next_float()) < config.crack_chance;
     let mut invalid = 0;
     let mut points: Vec<(Pos, i32)> = Vec::new();
@@ -957,21 +1214,35 @@ fn place_geode(ctx: &mut Ctx<'_, '_>, config: &GeodeConfig, origin: Pos) -> bool
         }
     }
     let dist_sqr = |a: Pos, b: Pos| {
-        let (dx, dy, dz) = (f64::from(a.0 - b.0), f64::from(a.1 - b.1), f64::from(a.2 - b.2));
+        let (dx, dy, dz) = (
+            f64::from(a.0 - b.0),
+            f64::from(a.1 - b.1),
+            f64::from(a.2 - b.2),
+        );
         dx * dx + dy * dy + dz * dz
     };
-    let can_replace = |ctx: &Ctx<'_, '_>, pos: Pos| !config.cannot_replace.contains(ctx.get(pos.0, pos.1, pos.2), ctx.blocks);
+    let can_replace = |ctx: &Ctx<'_, '_>, pos: Pos| {
+        !config
+            .cannot_replace
+            .contains(ctx.get(pos.0, pos.1, pos.2), ctx.blocks)
+    };
     let mut potential = Vec::new();
     let (low, high) = (config.min_gen_offset, config.max_gen_offset);
     for z in origin.2 + low..=origin.2 + high {
         for y in origin.1 + low..=origin.1 + high {
             for x in origin.0 + low..=origin.0 + high {
                 let pos = (x, y, z);
-                let noise = super::noise::smooth3(f64::from(x) / 16.0, f64::from(y) / 16.0, f64::from(z) / 16.0, ctx.seed)
-                    * config.noise_multiplier;
+                let noise = super::noise::smooth3(
+                    f64::from(x) / 16.0,
+                    f64::from(y) / 16.0,
+                    f64::from(z) / 16.0,
+                    ctx.seed,
+                ) * config.noise_multiplier;
                 let shell: f64 = points
                     .iter()
-                    .map(|(point, offset)| 1.0 / (dist_sqr(pos, *point) + f64::from(*offset)).sqrt() + noise)
+                    .map(|(point, offset)| {
+                        1.0 / (dist_sqr(pos, *point) + f64::from(*offset)).sqrt() + noise
+                    })
                     .sum();
                 if shell < outer_crust {
                     continue;
@@ -989,7 +1260,10 @@ fn place_geode(ctx: &mut Ctx<'_, '_>, config: &GeodeConfig, origin: Pos) -> bool
                 }
                 let crack_sum: f64 = crack_points
                     .iter()
-                    .map(|point| 1.0 / (dist_sqr(pos, *point) + f64::from(config.crack_point_offset)).sqrt() + noise)
+                    .map(|point| {
+                        1.0 / (dist_sqr(pos, *point) + f64::from(config.crack_point_offset)).sqrt()
+                            + noise
+                    })
                     .sum();
                 if crack && crack_sum >= crack_size {
                     if can_replace(ctx, pos) {
@@ -1018,12 +1292,24 @@ fn place_geode(ctx: &mut Ctx<'_, '_>, config: &GeodeConfig, origin: Pos) -> bool
     if config.inner_placements.is_empty() {
         return true;
     }
-    let directions = [(0, -1, 0, "down"), (0, 1, 0, "up"), (0, 0, -1, "north"), (0, 0, 1, "south"), (-1, 0, 0, "west"), (1, 0, 0, "east")];
+    let directions = [
+        (0, -1, 0, "down"),
+        (0, 1, 0, "up"),
+        (0, 0, -1, "north"),
+        (0, 0, 1, "south"),
+        (-1, 0, 0, "west"),
+        (1, 0, 0, "east"),
+    ];
     for crystal in potential {
-        let index = ctx.random.next_int_bounded(config.inner_placements.len() as i32) as usize;
+        let index = ctx
+            .random
+            .next_int_bounded(config.inner_placements.len() as i32) as usize;
         let mut state = config.inner_placements[index];
         for (dx, dy, dz, facing) in directions {
-            state = ctx.blocks.with_property(state, "facing", facing).unwrap_or(state);
+            state = ctx
+                .blocks
+                .with_property(state, "facing", facing)
+                .unwrap_or(state);
             let place = (crystal.0 + dx, crystal.1 + dy, crystal.2 + dz);
             let current = ctx.get(place.0, place.1, place.2);
             let source = ctx.is_water_source(current);

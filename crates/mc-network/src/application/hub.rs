@@ -64,8 +64,17 @@ impl Default for ServerConfig {
 pub enum PlayerOrder {
     Kick(Text),
     SetGameMode(u8),
-    Teleport { x: f64, y: f64, z: f64, yaw: f32, pitch: f32 },
-    Give { item_id: i32, count: i32 },
+    Teleport {
+        x: f64,
+        y: f64,
+        z: f64,
+        yaw: f32,
+        pitch: f32,
+    },
+    Give {
+        item_id: i32,
+        count: i32,
+    },
     /// Quita hasta `max` objetos (`None` = todo, `Some(0)` = solo contar) y responde cuántos.
     Clear {
         item: Option<i32>,
@@ -78,13 +87,27 @@ pub enum PlayerOrder {
     /// Un mensaje de sistema solo para él.
     Message(Text),
     /// `/effect give`: efecto por id de registro, tics (-1 infinito), nivel y partículas.
-    EffectGive { effect: i32, ticks: i32, amplifier: i32, particles: bool },
+    EffectGive {
+        effect: i32,
+        ticks: i32,
+        amplifier: i32,
+        particles: bool,
+    },
     /// `/effect clear`: uno o todos.
-    EffectClear { effect: Option<i32> },
+    EffectClear {
+        effect: Option<i32>,
+    },
     /// `/xp add|set`, en puntos o en niveles.
-    Experience { amount: i32, levels: bool, set: bool },
+    Experience {
+        amount: i32,
+        levels: bool,
+        set: bool,
+    },
     /// `/enchant` sobre la pila de la mano (nombre completo del encantamiento).
-    Enchant { enchantment: String, level: i32 },
+    Enchant {
+        enchantment: String,
+        level: i32,
+    },
 }
 
 /// Lo que se sabe de un jugador conectado, más allá de su posición.
@@ -212,13 +235,24 @@ impl ServerHub {
         self.players
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(info.entity_id, PlayerLink { info, orders: sender });
+            .insert(
+                info.entity_id,
+                PlayerLink {
+                    info,
+                    orders: sender,
+                },
+            );
         receiver
     }
 
     /// La conexión cambió de difusor (viajó a otra dimensión): apunta su id nuevo.
     pub fn set_subscription(&self, entity_id: i32, subscription: u64) {
-        if let Some(link) = self.players.lock().unwrap_or_else(PoisonError::into_inner).get_mut(&entity_id) {
+        if let Some(link) = self
+            .players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_mut(&entity_id)
+        {
             link.info.subscription = subscription;
         }
     }
@@ -317,7 +351,13 @@ impl ServerHub {
     }
 
     /// `PlayerList.canPlayerLogin`: bloqueo, lista blanca, bloqueo de IP y servidor lleno.
-    pub fn check_login(&self, uuid: Uuid, name: &str, address: Option<&str>, online: usize) -> Result<(), Box<Text>> {
+    pub fn check_login(
+        &self,
+        uuid: Uuid,
+        name: &str,
+        address: Option<&str>,
+        online: usize,
+    ) -> Result<(), Box<Text>> {
         let now = unix_now();
         let id = uuid_value(uuid);
         let mut access = self.access();
@@ -329,7 +369,9 @@ impl ServerHub {
             )));
         }
         if self.whitelist_enabled() && !access.is_whitelisted(id, name) && access.op(id).is_none() {
-            return Err(Box::new(Text::key("multiplayer.disconnect.not_whitelisted")));
+            return Err(Box::new(Text::key(
+                "multiplayer.disconnect.not_whitelisted",
+            )));
         }
         if let Some(address) = address {
             if let Some(ban) = access.ip_ban(address, now) {
@@ -340,7 +382,9 @@ impl ServerHub {
                 )));
             }
         }
-        let bypass = access.op(id).is_some_and(|entry| entry.bypasses_player_limit);
+        let bypass = access
+            .op(id)
+            .is_some_and(|entry| entry.bypasses_player_limit);
         if online >= self.config.max_players.max(0) as usize && !bypass {
             return Err(Box::new(Text::key("multiplayer.disconnect.server_full")));
         }
@@ -367,7 +411,9 @@ impl ServerHub {
     // ---------------------------------------------------------------- marcadores
 
     pub fn scoreboard(&self) -> MutexGuard<'_, Scoreboard> {
-        self.scoreboard.lock().unwrap_or_else(PoisonError::into_inner)
+        self.scoreboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn bossbars(&self) -> MutexGuard<'_, BossBars> {
@@ -481,17 +527,25 @@ mod tests {
         hub.set_whitelist_enabled(true);
         assert_eq!(
             hub.check_login(steve, "Steve", None, 0),
-            Err(Box::new(Text::key("multiplayer.disconnect.not_whitelisted")))
+            Err(Box::new(Text::key(
+                "multiplayer.disconnect.not_whitelisted"
+            )))
         );
         hub.access().ban_player(BanEntry {
-            target: NameAndId { uuid: 5, name: "Steve".to_owned() },
+            target: NameAndId {
+                uuid: 5,
+                name: "Steve".to_owned(),
+            },
             created: format_date(0),
             source: "Server".to_owned(),
             expires: None,
             reason: Some("griefing".to_owned()),
         });
         let error = hub.check_login(steve, "Steve", None, 0).unwrap_err();
-        assert_eq!(error.plain(), "You are banned from this server.\nReason: griefing");
+        assert_eq!(
+            error.plain(),
+            "You are banned from this server.\nReason: griefing"
+        );
     }
 
     #[test]

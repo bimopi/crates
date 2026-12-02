@@ -27,6 +27,25 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
+    /// Herramienta, Eficiencia y el castigo de picar con los ojos bajo el agua.
+    fn dig(&self) -> survival::Dig {
+        let held = self.inventory.held();
+        let underwater = self.feet().is_some_and(|(x, y, z)| {
+            !self.sent_on_ground
+                && self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .eyes_in_water(x, y, z)
+        });
+        survival::Dig {
+            item: (!held.is_empty()).then_some(held.item_id),
+            efficiency: held.enchantment_level("efficiency"),
+            underwater,
+            aqua_affinity: self.inventory.armor(3).enchantment_level("aqua_affinity"),
+        }
+    }
+
     fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<bool, SessionError> {
         let changed = self
             .world
@@ -231,7 +250,7 @@ where
         }
         match action {
             0 => {
-                if survival::break_time(self.block_state(position), self.held_item()).is_some() {
+                if survival::break_time_of(self.block_state(position), self.dig()).is_some() {
                     self.breaking = Some((position, Instant::now()));
                 } else {
                     self.breaking = None;
@@ -249,10 +268,9 @@ where
             }
             BLOCK_ACTION_STOP_DESTROY => {
                 let state = self.block_state(position);
-                let held_item = self.held_item();
                 let ready = self.breaking.is_some_and(|(started, at)| {
                     started == position
-                        && survival::break_time(state, held_item)
+                        && survival::break_time_of(state, self.dig())
                             .is_some_and(|time| at.elapsed() >= time)
                 });
                 self.breaking = None;

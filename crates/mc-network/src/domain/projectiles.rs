@@ -102,6 +102,12 @@ pub struct Projectile {
     pub pickup: bool,
     pub age: u32,
     pub damage: f64,
+    /// Poder: se suma después de `arrow_damage` (`power.json`).
+    pub enchant_damage: f32,
+    /// Empuje del arco (`punch.json`).
+    pub punch: i32,
+    /// Llama: tics de fuego al acertar (`flame.json`).
+    pub ignite_ticks: i32,
 }
 
 impl Projectile {
@@ -125,6 +131,9 @@ impl Projectile {
             pickup: false,
             age: 0,
             damage: ARROW_BASE_DAMAGE,
+            enchant_damage: 0.0,
+            punch: 0,
+            ignite_ticks: 0,
         }
     }
 
@@ -150,7 +159,9 @@ impl Projectile {
     /// Daño de la flecha al tocar: `ceil(velocidad · daño base)`, y el crítico suma
     /// hasta la mitad más dos (`AbstractArrow.onHitEntity`). `roll` está en `[0, 1)`.
     pub fn arrow_damage(&self, roll: f64) -> f32 {
-        let base = (self.speed() * self.damage).clamp(0.0, i32::MAX as f64).ceil() as i64;
+        let base = (self.speed() * self.damage)
+            .clamp(0.0, i32::MAX as f64)
+            .ceil() as i64;
         let mut damage = base;
         if self.critical {
             let bonus = (roll * (base / 2 + 2) as f64) as i64;
@@ -189,14 +200,22 @@ pub fn step(
     let mut previous = projectile.position();
     for step in 1..=steps {
         let t = f64::from(step) / f64::from(steps);
-        let at = (projectile.x + vx * t, projectile.y + vy * t, projectile.z + vz * t);
+        let at = (
+            projectile.x + vx * t,
+            projectile.y + vy * t,
+            projectile.z + vz * t,
+        );
         if let Some(entity) = entity_at(at) {
             projectile.x = at.0;
             projectile.y = at.1;
             projectile.z = at.2;
             return Impact::Entity(entity, at);
         }
-        let cell = BlockCoord::new(at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
+        let cell = BlockCoord::new(
+            at.0.floor() as i32,
+            at.1.floor() as i32,
+            at.2.floor() as i32,
+        );
         if solid(cell) {
             projectile.x = previous.0;
             projectile.y = previous.1;
@@ -232,8 +251,14 @@ pub fn launch_velocity(yaw: f32, pitch: f32, power: f64) -> (f64, f64, f64) {
 
 /// `Projectile.shoot`: normaliza la dirección, la desvía con `gaussians` (tres muestras
 /// normales) por `0,0075 · imprecisión` y la escala por la fuerza.
-pub fn aimed_velocity(direction: (f64, f64, f64), power: f64, inaccuracy: f64, gaussians: [f64; 3]) -> (f64, f64, f64) {
-    let length = (direction.0 * direction.0 + direction.1 * direction.1 + direction.2 * direction.2).sqrt();
+pub fn aimed_velocity(
+    direction: (f64, f64, f64),
+    power: f64,
+    inaccuracy: f64,
+    gaussians: [f64; 3],
+) -> (f64, f64, f64) {
+    let length =
+        (direction.0 * direction.0 + direction.1 * direction.1 + direction.2 * direction.2).sqrt();
     if length < 1e-9 {
         return (0.0, 0.0, 0.0);
     }
@@ -259,7 +284,13 @@ mod tests {
 
     #[test]
     fn a_full_shot_deals_six_to_ten_damage() {
-        let mut arrow = Projectile::new(1, ProjectileKind::Arrow, Shooter::Player(2), (0.0, 0.0, 0.0), (3.0, 0.0, 0.0));
+        let mut arrow = Projectile::new(
+            1,
+            ProjectileKind::Arrow,
+            Shooter::Player(2),
+            (0.0, 0.0, 0.0),
+            (3.0, 0.0, 0.0),
+        );
         assert_eq!(arrow.arrow_damage(0.0), 6.0);
         arrow.critical = true;
         assert_eq!(arrow.arrow_damage(0.0), 6.0);
@@ -302,7 +333,10 @@ mod tests {
             (0.0, 0.0, 2.5),
         );
         let target = |at: (f64, f64, f64)| ((at.2 - 1.2).abs() < 0.35).then_some(9);
-        assert!(matches!(step(&mut snowball, |_| false, target), Impact::Entity(9, _)));
+        assert!(matches!(
+            step(&mut snowball, |_| false, target),
+            Impact::Entity(9, _)
+        ));
     }
 
     #[test]
@@ -313,6 +347,9 @@ mod tests {
         assert!((up - 1.0).abs() < 1e-9);
         let aimed = aimed_velocity((3.0, 0.0, 4.0), 1.6, 0.0, [0.0; 3]);
         assert!((aimed.0 - 0.96).abs() < 1e-9 && (aimed.2 - 1.28).abs() < 1e-9);
-        assert_eq!(ProjectileKind::from_item_name("ender_pearl"), Some(ProjectileKind::EnderPearl));
+        assert_eq!(
+            ProjectileKind::from_item_name("ender_pearl"),
+            Some(ProjectileKind::EnderPearl)
+        );
     }
 }

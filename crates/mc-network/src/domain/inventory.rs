@@ -335,7 +335,14 @@ mod tests {
         assert!(inventory.held().is_empty() && inventory.carried().is_empty());
         // Cargar una casilla guardada no repone las demás.
         assert!(inventory.set_slot(MAIN_MENU_START, ItemStack::new(1, 3)));
-        assert_eq!(inventory.menu_slots().iter().filter(|stack| !stack.is_empty()).count(), 1);
+        assert_eq!(
+            inventory
+                .menu_slots()
+                .iter()
+                .filter(|stack| !stack.is_empty())
+                .count(),
+            1
+        );
     }
 
     #[test]

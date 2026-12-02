@@ -1,16 +1,16 @@
 mod combat;
 mod decode;
 mod encode;
-mod server;
 pub mod progression;
+mod server;
 
 pub use decode::{decode_clientbound, decode_clientbound_id, decode_serverbound, Decoded};
 pub use encode::encode_clientbound;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::position;
+    use super::*;
     use crate::domain::{
         BlockCoord, ClientboundPacket, ItemStack, ProtocolState, ServerboundPacket,
     };
@@ -338,12 +338,17 @@ mod tests {
             0x03, 0x1a,
         ];
         assert_eq!(&encoded[..prefix.len()], &prefix);
-        assert_eq!(encoded.len(), prefix.len() + LIGHT_SECTIONS * (2 + 2048) + 1);
+        assert_eq!(
+            encoded.len(),
+            prefix.len() + LIGHT_SECTIONS * (2 + 2048) + 1
+        );
         let mut at = prefix.len();
         for _ in 0..LIGHT_SECTIONS {
             // varint(2048) y los 2048 bytes de la sección de cielo.
             assert_eq!(&encoded[at..at + 2], &[0x80, 0x10]);
-            assert!(encoded[at + 2..at + 2 + 2048].iter().all(|byte| *byte == 0xff));
+            assert!(encoded[at + 2..at + 2 + 2048]
+                .iter()
+                .all(|byte| *byte == 0xff));
             at += 2 + 2048;
         }
         // La lista de bloque va vacía.

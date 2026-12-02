@@ -47,8 +47,14 @@ mod tests {
         assert_eq!(block_palette::by_name("stone").map(|b| b.item_id), Some(1));
         assert_eq!(block_palette::by_name("dirt").map(|b| b.item_id), Some(55));
         assert_eq!(block_palette::by_name("sand").map(|b| b.item_id), Some(88));
-        assert_eq!(block_palette::by_name("oak_log").map(|b| b.item_id), Some(163));
-        assert_eq!(block_palette::by_name("obsidian").map(|b| b.item_id), Some(394));
+        assert_eq!(
+            block_palette::by_name("oak_log").map(|b| b.item_id),
+            Some(163)
+        );
+        assert_eq!(
+            block_palette::by_name("obsidian").map(|b| b.item_id),
+            Some(394)
+        );
         let sand = block_palette::by_name("sand").unwrap();
         assert_eq!(item_for_state(sand.state), Some(88));
     }

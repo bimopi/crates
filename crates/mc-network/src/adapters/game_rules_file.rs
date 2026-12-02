@@ -2,8 +2,8 @@
 use std::io::{self, Read, Write};
 use std::path::Path;
 
-use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use mc_commands::domain::gamerules::{GAME_RULES, GameRules, RuleValue};
+use flate2::{read::GzDecoder, write::GzEncoder, Compression};
+use mc_commands::domain::gamerules::{GameRules, RuleValue, GAME_RULES};
 
 const DATA_VERSION: i32 = 5023;
 
@@ -12,7 +12,10 @@ pub fn save(path: &Path, rules: &GameRules) -> io::Result<()> {
     for spec in GAME_RULES {
         let value = rules.get(spec.id).unwrap_or(spec.default);
         let name = format!("minecraft:{}", spec.id);
-        nbt.push(match value { RuleValue::Bool(_) => 1, RuleValue::Int(_) => 3 });
+        nbt.push(match value {
+            RuleValue::Bool(_) => 1,
+            RuleValue::Int(_) => 3,
+        });
         nbt.extend_from_slice(&(name.len() as u16).to_be_bytes());
         nbt.extend_from_slice(name.as_bytes());
         match value {
@@ -42,7 +45,12 @@ fn name(input: &mut impl Read) -> io::Result<String> {
 
 pub fn load(path: &Path) -> io::Result<GameRules> {
     let mut input = GzDecoder::new(std::fs::File::open(path)?).take(128 * 1024);
-    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "game_rules.dat inválido o de otra versión");
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "game_rules.dat inválido o de otra versión",
+        )
+    };
     if read::<1>(&mut input)? != [10] || !name(&mut input)?.is_empty() {
         return Err(invalid());
     }
@@ -50,17 +58,23 @@ pub fn load(path: &Path) -> io::Result<GameRules> {
     let (mut data, mut version) = (false, false);
     loop {
         let [tag] = read(&mut input)?;
-        if tag == 0 { break; }
+        if tag == 0 {
+            break;
+        }
         match (tag, name(&mut input)?.as_str()) {
             (3, "DataVersion") if !version => {
-                if i32::from_be_bytes(read(&mut input)?) != DATA_VERSION { return Err(invalid()); }
+                if i32::from_be_bytes(read(&mut input)?) != DATA_VERSION {
+                    return Err(invalid());
+                }
                 version = true;
             }
             (10, "data") if !data => {
                 data = true;
                 loop {
                     let [tag] = read(&mut input)?;
-                    if tag == 0 { break; }
+                    if tag == 0 {
+                        break;
+                    }
                     let key = name(&mut input)?;
                     let value = match tag {
                         1 => RuleValue::Bool(read::<1>(&mut input)?[0] != 0),
@@ -74,7 +88,9 @@ pub fn load(path: &Path) -> io::Result<GameRules> {
         }
     }
     let mut tail = [0];
-    if !data || !version || input.read(&mut tail)? != 0 { return Err(invalid()); }
+    if !data || !version || input.read(&mut tail)? != 0 {
+        return Err(invalid());
+    }
     Ok(rules)
 }
 

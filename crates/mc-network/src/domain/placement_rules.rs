@@ -59,11 +59,20 @@ fn slab_merge_respects_the_free_half_and_material() {
     let double = merge_slab(wet, bottom, Some(Facing::Up), 0.5).unwrap();
     assert_eq!(block_state::get(double, "type"), Some("double"));
     assert_eq!(block_state::get(double, "waterlogged"), Some("false"));
-    assert_eq!(merge_slab(top, bottom, Some(Facing::Down), 0.5), Some(double));
+    assert_eq!(
+        merge_slab(top, bottom, Some(Facing::Down), 0.5),
+        Some(double)
+    );
     assert_eq!(merge_slab(bottom, bottom, Some(Facing::North), 0.25), None);
-    assert_eq!(merge_slab(bottom, bottom, Some(Facing::North), 0.75), Some(double));
+    assert_eq!(
+        merge_slab(bottom, bottom, Some(Facing::North), 0.75),
+        Some(double)
+    );
     assert_eq!(merge_slab(double, bottom, None, 0.5), None);
-    assert_eq!(merge_slab(bottom, block_state::default_state("oak_slab"), None, 0.5), None);
+    assert_eq!(
+        merge_slab(bottom, block_state::default_state("oak_slab"), None, 0.5),
+        None
+    );
 }
 
 /// Hacia dónde mira el jugador en horizontal (`getHorizontalDirection`).
@@ -109,7 +118,9 @@ pub fn adjust(state: i32, face: i32, hit_y: f32, yaw: f32, pitch: f32) -> i32 {
         "piston" | "sticky_piston" => set_facing(state, looking_facing(yaw, pitch).opposite()),
         "lever" => attach(state, face, yaw),
         _ if block_state::in_tag(state, tag::BUTTONS) => attach(state, face, yaw),
-        _ if block_state::in_tag(state, tag::LEAVES) => block_state::with_bool(state, "persistent", true),
+        _ if block_state::in_tag(state, tag::LEAVES) => {
+            block_state::with_bool(state, "persistent", true)
+        }
         _ if block_state::in_tag(state, tag::TRAPDOORS) => {
             let Some(clicked) = face_direction(face) else {
                 return state;
@@ -118,8 +129,16 @@ pub fn adjust(state: i32, face: i32, hit_y: f32, yaw: f32, pitch: f32) -> i32 {
                 let half = if hit_y > 0.5 { "top" } else { "bottom" };
                 block_state::with(set_facing(state, clicked), "half", half)
             } else {
-                let half = if clicked == Facing::Up { "bottom" } else { "top" };
-                block_state::with(set_facing(state, horizontal_facing(yaw).opposite()), "half", half)
+                let half = if clicked == Facing::Up {
+                    "bottom"
+                } else {
+                    "top"
+                };
+                block_state::with(
+                    set_facing(state, horizontal_facing(yaw).opposite()),
+                    "half",
+                    half,
+                )
             }
         }
         _ => state,
@@ -136,7 +155,11 @@ fn attach(state: i32, face: i32, yaw: f32) -> i32 {
         Facing::Down => ("ceiling", horizontal_facing(yaw)),
         side => ("wall", side),
     };
-    block_state::with(block_state::with(state, "face", attachment), "facing", facing.name())
+    block_state::with(
+        block_state::with(state, "face", attachment),
+        "facing",
+        facing.name(),
+    )
 }
 
 #[cfg(test)]
@@ -170,7 +193,13 @@ mod tests {
         let leaves = adjust(block_state::default_state("oak_leaves"), 1, 0.0, 0.0, 0.0);
         assert_eq!(block_state::get_bool(leaves, "persistent"), Some(true));
         // El polvo empieza en cruz.
-        let wire = adjust(block_state::default_state("redstone_wire"), 1, 0.0, 0.0, 0.0);
+        let wire = adjust(
+            block_state::default_state("redstone_wire"),
+            1,
+            0.0,
+            0.0,
+            0.0,
+        );
         assert_eq!(block_state::get(wire, "north"), Some("side"));
     }
 }

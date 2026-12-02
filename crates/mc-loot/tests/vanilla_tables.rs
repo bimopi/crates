@@ -1,4 +1,4 @@
-//! Las tablas de bloques reales de 26.3 (carpeta `original/`) cargan y se comportan
+//! Las tablas de bloques de 26.3 (`data/minecraft`) cargan y se comportan
 //! como en vanilla. Si la carpeta no está, los tests se saltan.
 
 use std::path::PathBuf;
@@ -9,8 +9,16 @@ use mc_loot::domain::{BlockSnapshot, LootContext, LootStack, ToolSnapshot};
 use mc_loot::ports::WorldView;
 
 fn data_root() -> Option<PathBuf> {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-    root.is_dir().then_some(root)
+    project_data_root()
+}
+
+/// `data/minecraft` del proyecto. No mira el árbol de referencia.
+fn project_data_root() -> Option<PathBuf> {
+    let start = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    start.ancestors().take(6).find_map(|base| {
+        let data = base.join("data").join("minecraft");
+        data.is_dir().then(|| data)
+    })
 }
 
 fn report() -> Option<&'static LoadReport> {

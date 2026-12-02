@@ -7,6 +7,7 @@
 //! golpe de brazo tiene su propio paquete y hay tres paquetes nuevos. De 26.2 a 26.1
 //! (`Protocol26_1To26_2`): un booleano menos en `LOGIN` y sin id de sesión en el login.
 
+use crate::domain::argument_types::{map_argument, ArgumentMapping};
 use crate::domain::packet_names::id_of;
 use crate::domain::version::global_bits;
 
@@ -14,7 +15,7 @@ use super::chunk::{ChunkRewrite, ContainerFormat};
 use super::registries::{registry_data, update_tags};
 use super::translator::{Translator, REMEMBERED_TELEPORTS};
 use super::values::{entity_data_to_client, item_to_client};
-use super::wire::{write_varint, Reader, WireError, WireResult};
+use super::wire::{write_string, write_varint, Reader, WireError, WireResult};
 
 /// Paquetes cuyo formato no cambia entre 26.1 y 26.3 y que no llevan ids de
 /// registro: solo se les cambia el id de paquete.
@@ -335,6 +336,13 @@ impl Translator {
                     return Ok((name, None));
                 }
             }
+            // Árbol de comandos. La forma del nodo no cambia; el id del tipo de
+            // argumento sí (ViaVersion `CommandRewriter.handle1_19`).
+            "COMMANDS" => {
+                if !self.commands(reader, &mut out)? {
+                    return Ok((name, None));
+                }
+            }
             "OPEN_SCREEN" => {
                 write_varint(&mut out, reader.varint()?);
                 let Some(menu) = tables.menus.map(reader.varint()?) else {
@@ -402,9 +410,9 @@ impl Translator {
                 entity_data_to_client(reader, &mut out, tables)?;
             }
             "UPDATE_TAGS" => out = update_tags(reader, tables, &self.registry_maps)?,
-            // Lo demás (árbol de comandos, recetas, partículas, explosiones, entidades
-            // de bloque, mapas, comercios, los tres paquetes nuevos de 26.3...) lleva
-            // ids o formatos que no se traducen todavía.
+            // Lo demás (recetas, partículas, explosiones, entidades de bloque, mapas,
+            // comercios, los tres paquetes nuevos de 26.3...) lleva ids o formatos
+            // que no se traducen todavía.
             _ => return Ok((name, None)),
         }
         Ok((name, Some(out)))
@@ -437,6 +445,52 @@ impl Translator {
         if has_target {
             copy_network_nbt(reader, out)?;
         }
+        Ok(true)
+    }
+
+    /// `Commands`: nodos en anchura y el índice de la raíz. Un tipo que el cliente
+    /// no tiene y cuyas propiedades no se pueden reescribir tira el paquete entero.
+    fn commands(&self, reader: &mut Reader<'_>, out: &mut Vec<u8>) -> WireResult<bool> {
+        let count = reader.length()?;
+        write_varint(out, count as i32);
+        for _ in 0..count {
+            let flags = reader.u8()?;
+            out.push(flags);
+            let children = reader.length()?;
+            write_varint(out, children as i32);
+            for _ in 0..children {
+                write_varint(out, reader.varint()?);
+            }
+            if flags & 0x08 != 0 {
+                write_varint(out, reader.varint()?);
+            }
+            let node_type = flags & 0x03;
+            if node_type == 1 || node_type == 2 {
+                copy_string(reader, out)?;
+            }
+            if node_type == 2 {
+                let server_id = reader.varint()?;
+                let Some(mapped) = map_argument(self.target, server_id) else {
+                    return Ok(false);
+                };
+                match mapped {
+                    ArgumentMapping::Same { id, name } => {
+                        write_varint(out, id);
+                        copy_argument_properties(reader, out, name)?;
+                    }
+                    ArgumentMapping::QuotedString { id } => {
+                        write_varint(out, id);
+                        write_varint(out, 1);
+                    }
+                }
+                if flags & 0x10 != 0 {
+                    copy_string(reader, out)?;
+                }
+            } else if node_type > 2 {
+                return Ok(false);
+            }
+        }
+        write_varint(out, reader.varint()?);
         Ok(true)
     }
 
@@ -525,6 +579,54 @@ impl Translator {
             rewrite.light(reader, out)
         }
     }
+}
+
+fn copy_string(reader: &mut Reader<'_>, out: &mut Vec<u8>) -> WireResult<()> {
+    let text = reader.string()?;
+    write_string(out, &text);
+    Ok(())
+}
+
+/// Propiedades de `ArgumentTypeInfo.serializeToNetwork`. El resto de tipos no
+/// lleva nada. Los números usan el byte de banderas: bit 0 mínimo, bit 1 máximo.
+fn copy_argument_properties(
+    reader: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    name: &str,
+) -> WireResult<()> {
+    match name {
+        "brigadier:float" => copy_bounded_number(reader, out, 4)?,
+        "brigadier:double" => copy_bounded_number(reader, out, 8)?,
+        "brigadier:integer" => copy_bounded_number(reader, out, 4)?,
+        "brigadier:long" => copy_bounded_number(reader, out, 8)?,
+        "brigadier:string" => {
+            let kind = reader.varint()?;
+            write_varint(out, kind);
+        }
+        "entity" | "score_holder" => out.push(reader.u8()?),
+        "time" => out.extend_from_slice(reader.take(4)?),
+        "resource"
+        | "resource_key"
+        | "resource_or_tag"
+        | "resource_or_tag_key"
+        | "resource_selector" => {
+            copy_string(reader, out)?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+fn copy_bounded_number(reader: &mut Reader<'_>, out: &mut Vec<u8>, width: usize) -> WireResult<()> {
+    let flags = reader.u8()?;
+    out.push(flags);
+    if flags & 0x01 != 0 {
+        out.extend_from_slice(reader.take(width)?);
+    }
+    if flags & 0x02 != 0 {
+        out.extend_from_slice(reader.take(width)?);
+    }
+    Ok(())
 }
 
 /// Copia un NBT de red (sin nombre de raíz) tal cual.

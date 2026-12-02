@@ -151,10 +151,15 @@ mod tests {
                         }
                     },
                 );
-                let Some(RayHit { hit, before: Some(before) }) = hit else {
+                let Some(RayHit {
+                    hit,
+                    before: Some(before),
+                }) = hit
+                else {
                     continue;
                 };
-                let distance = (hit.x - before.x).abs() + (hit.y - before.y).abs() + (hit.z - before.z).abs();
+                let distance =
+                    (hit.x - before.x).abs() + (hit.y - before.y).abs() + (hit.z - before.z).abs();
                 assert_eq!(distance, 1, "yaw {yaw} pitch {pitch}: {hit:?} {before:?}");
             }
         }

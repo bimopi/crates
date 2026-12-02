@@ -74,10 +74,37 @@ fn mining_speed(block: &block_breaking::BlockBreaking, held_item: Option<i32>) -
     }
 }
 
+/// Lo que lleva la mano al picar. `break_time` usa eficiencia 0 y suelo seco,
+/// para que las duraciones ya medidas no cambien.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dig {
+    pub item: Option<i32>,
+    pub efficiency: i32,
+    /// Ojos en el agua y sin tocar el suelo: vanilla baja la velocidad a un quinto.
+    pub underwater: bool,
+    pub aqua_affinity: i32,
+}
+
+impl Dig {
+    pub fn bare(item: Option<i32>) -> Self {
+        Self {
+            item,
+            efficiency: 0,
+            underwater: false,
+            aqua_affinity: 0,
+        }
+    }
+}
+
 /// Tiempo para romper el bloque. La mano tarda `dureza * 100` ticks y una
 /// herramienta correcta `dureza * 30 / velocidad`, a 50 ms por tick. Los bloques
 /// con dureza cero son instantáneos y los de dureza negativa son irrompibles.
 pub fn break_time(state: i32, held_item: Option<i32>) -> Option<Duration> {
+    break_time_of(state, Dig::bare(held_item))
+}
+
+/// Igual que `break_time`, con Eficiencia y el castigo de minar bajo el agua.
+pub fn break_time_of(state: i32, dig: Dig) -> Option<Duration> {
     let block = block_breaking::block_breaking(state)?;
     if block.hardness < 0.0 {
         return None;
@@ -85,8 +112,12 @@ pub fn break_time(state: i32, held_item: Option<i32>) -> Option<Duration> {
     if block.hardness == 0.0 {
         return Some(Duration::ZERO);
     }
-    let speed = mining_speed(block, held_item);
-    let factor = if can_harvest(state, held_item) {
+    let mut speed = mining_speed(block, dig.item);
+    if speed > 1.0 {
+        speed += super::combat::enchantments::efficiency_bonus(dig.efficiency);
+    }
+    speed *= super::combat::enchantments::mining_water_factor(dig.underwater, dig.aqua_affinity);
+    let factor = if can_harvest(state, dig.item) {
         30.0
     } else {
         100.0
@@ -166,11 +197,26 @@ pub fn step_breath(
     body_in_water: bool,
     in_lava: bool,
 ) -> Option<(f32, Hazard)> {
+    step_breath_scaled(breath, eyes_in_water, body_in_water, in_lava, 1.0, false)
+}
+
+/// Igual que `step_breath`. `burn_scale` acorta el fuego de la lava (Protección
+/// contra el fuego). `keep_air` es el tiro de Respiración de este tic.
+pub fn step_breath_scaled(
+    breath: &mut Breath,
+    eyes_in_water: bool,
+    body_in_water: bool,
+    in_lava: bool,
+    burn_scale: f32,
+    keep_air: bool,
+) -> Option<(f32, Hazard)> {
     let mut damage = 0.0;
     let mut cause = None;
 
     if eyes_in_water {
-        breath.air -= 1;
+        if !keep_air {
+            breath.air -= 1;
+        }
         if breath.air == -20 {
             breath.air = 0;
             damage += DROWN_DAMAGE;
@@ -182,7 +228,7 @@ pub fn step_breath(
 
     if in_lava && breath.lava_cooldown == 0 {
         breath.lava_cooldown = LAVA_INTERVAL;
-        breath.fire_ticks = LAVA_FIRE_TICKS;
+        breath.fire_ticks = (LAVA_FIRE_TICKS as f32 * burn_scale.max(0.0)).round() as i32;
         damage += LAVA_DAMAGE;
         cause = Some(Hazard::Lava);
     }
@@ -333,7 +379,10 @@ mod tests {
     fn tool_speed_and_tier_change_the_break_time() {
         // Piedra: dureza 1.5 y pico obligatorio de nivel 1.
         assert_eq!(break_time(1, None), Some(Duration::from_millis(7_500)));
-        assert_eq!(break_time(1, Some(1027)), Some(Duration::from_millis(1_150)));
+        assert_eq!(
+            break_time(1, Some(1027)),
+            Some(Duration::from_millis(1_150))
+        );
         assert_eq!(break_time(1, Some(1052)), Some(Duration::from_millis(300)));
         // Tierra: dureza 0.5 y no exige herramienta.
         assert_eq!(break_time(10, None), Some(Duration::from_millis(750)));
@@ -342,8 +391,14 @@ mod tests {
     #[test]
     fn obsidian_needs_a_high_tier_pickaxe() {
         // Obsidiana: dureza 50 y pico de nivel 4.
-        assert_eq!(break_time(4925, Some(1052)), Some(Duration::from_millis(9_400)));
-        assert_eq!(break_time(4925, Some(1047)), Some(Duration::from_millis(41_700)));
+        assert_eq!(
+            break_time(4925, Some(1052)),
+            Some(Duration::from_millis(9_400))
+        );
+        assert_eq!(
+            break_time(4925, Some(1047)),
+            Some(Duration::from_millis(41_700))
+        );
     }
 
     #[test]

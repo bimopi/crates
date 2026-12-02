@@ -11,7 +11,10 @@ use serde_json::Value;
 
 use super::blocks::BlockRegistry;
 use super::features::{Feature, GeodeConfig};
-use super::model::{BlockPredicate, BlockSet, Ctx, IntProvider, PlacedFeature, Placement, RuleTest, StateProvider, parse_state};
+use super::model::{
+    parse_state, BlockPredicate, BlockSet, Ctx, IntProvider, PlacedFeature, Placement, RuleTest,
+    StateProvider,
+};
 use super::trees::TreeConfig;
 
 /// Lo que la decoración necesita de un bioma.
@@ -170,7 +173,9 @@ impl Loader<'_> {
                         .collect()
                 };
                 match kind.trim_start_matches("minecraft:") {
-                    "simple_state_provider" => parse_state(object.get("state")?, blocks).map(StateProvider::Simple),
+                    "simple_state_provider" => {
+                        parse_state(object.get("state")?, blocks).map(StateProvider::Simple)
+                    }
                     "rotated" | "rotated_block_provider" => {
                         parse_state(object.get("state")?, blocks).map(StateProvider::Rotated)
                     }
@@ -197,17 +202,29 @@ impl Loader<'_> {
                     }
                     "rule_based" | "rule_based_state_provider" => {
                         let mut rules = Vec::new();
-                        for rule in object.get("rules").and_then(Value::as_array).into_iter().flatten() {
+                        for rule in object
+                            .get("rules")
+                            .and_then(Value::as_array)
+                            .into_iter()
+                            .flatten()
+                        {
                             let predicate = BlockPredicate::parse(rule.get("if_true")?, blocks);
                             let then = self.provider(rule.get("then")?)?;
                             rules.push((predicate, then));
                         }
-                        let fallback = object.get("fallback").and_then(|fallback| self.provider(fallback)).map(Box::new);
+                        let fallback = object
+                            .get("fallback")
+                            .and_then(|fallback| self.provider(fallback))
+                            .map(Box::new);
                         Some(StateProvider::RuleBased(rules, fallback))
                     }
                     "noise_threshold" | "noise_threshold_provider" => {
                         let mut all = states("low_states");
-                        all.extend(object.get("default_state").and_then(|state| parse_state(state, blocks)));
+                        all.extend(
+                            object
+                                .get("default_state")
+                                .and_then(|state| parse_state(state, blocks)),
+                        );
                         all.extend(states("high_states"));
                         Some(StateProvider::Noise(all))
                     }
@@ -215,7 +232,10 @@ impl Loader<'_> {
                         Some(StateProvider::Noise(states("states")))
                     }
                     other => {
-                        *self.unsupported.entry(format!("proveedor {other}")).or_default() += 1;
+                        *self
+                            .unsupported
+                            .entry(format!("proveedor {other}"))
+                            .or_default() += 1;
                         None
                     }
                 }
@@ -235,9 +255,16 @@ impl Loader<'_> {
 
     fn feature_inline(&mut self, value: &Value) -> Feature {
         let blocks = self.blocks;
-        let kind = value.get("type").and_then(Value::as_str).unwrap_or_default();
+        let kind = value
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
         let kind = kind.trim_start_matches("minecraft:");
-        let predicate = |key: &str| value.get(key).map_or(BlockPredicate::True, |p| BlockPredicate::parse(p, blocks));
+        let predicate = |key: &str| {
+            value
+                .get(key)
+                .map_or(BlockPredicate::True, |p| BlockPredicate::parse(p, blocks))
+        };
         let feature = match kind {
             "ore" | "scattered_ore" => {
                 let targets = value
@@ -266,21 +293,45 @@ impl Loader<'_> {
                 .map(Feature::SimpleBlock),
             "block_column" => {
                 let mut layers = Vec::new();
-                for layer in value.get("layers").and_then(Value::as_array).into_iter().flatten() {
-                    if let Some(provider) = layer.get("provider").and_then(|provider| self.provider(provider)) {
-                        layers.push((IntProvider::parse(layer.get("height").unwrap_or(&Value::Null)), provider));
+                for layer in value
+                    .get("layers")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
+                    if let Some(provider) = layer
+                        .get("provider")
+                        .and_then(|provider| self.provider(provider))
+                    {
+                        layers.push((
+                            IntProvider::parse(layer.get("height").unwrap_or(&Value::Null)),
+                            provider,
+                        ));
                     }
                 }
                 Some(Feature::BlockColumn {
                     layers,
-                    direction: super::model::direction(value.get("direction").and_then(Value::as_str).unwrap_or("up")),
+                    direction: super::model::direction(
+                        value
+                            .get("direction")
+                            .and_then(Value::as_str)
+                            .unwrap_or("up"),
+                    ),
                     allowed: predicate("allowed_placement"),
-                    prioritize_tip: value.get("prioritize_tip").and_then(Value::as_bool).unwrap_or(false),
+                    prioritize_tip: value
+                        .get("prioritize_tip")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false),
                 })
             }
             "random_selector" => {
                 let mut features = Vec::new();
-                for entry in value.get("features").and_then(Value::as_array).into_iter().flatten() {
+                for entry in value
+                    .get("features")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let chance = entry.get("chance").and_then(Value::as_f64).unwrap_or(0.0) as f32;
                     let feature = self.placed_holder(entry.get("feature").unwrap_or(&Value::Null));
                     features.push((chance, feature));
@@ -288,7 +339,9 @@ impl Loader<'_> {
                 let default = self.placed_holder(value.get("default").unwrap_or(&Value::Null));
                 Some(Feature::RandomSelector { features, default })
             }
-            "simple_random_selector" => Some(Feature::SimpleRandomSelector(self.placed_list(value.get("features")))),
+            "simple_random_selector" => Some(Feature::SimpleRandomSelector(
+                self.placed_list(value.get("features")),
+            )),
             "random_boolean_selector" => {
                 let first = self.placed_holder(value.get("feature_true").unwrap_or(&Value::Null));
                 let second = self.placed_holder(value.get("feature_false").unwrap_or(&Value::Null));
@@ -296,13 +349,23 @@ impl Loader<'_> {
             }
             "weighted_random_selector" => {
                 let mut entries = Vec::new();
-                for entry in value.get("features").and_then(Value::as_array).into_iter().flatten() {
+                for entry in value
+                    .get("features")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let feature = self.placed_holder(entry.get("data").unwrap_or(&Value::Null));
-                    entries.push((feature, entry.get("weight").and_then(Value::as_i64).unwrap_or(1) as i32));
+                    entries.push((
+                        feature,
+                        entry.get("weight").and_then(Value::as_i64).unwrap_or(1) as i32,
+                    ));
                 }
                 Some(Feature::WeightedRandomSelector(entries))
             }
-            "sequence" | "overlay" => Some(Feature::Sequence(self.placed_list(value.get("features")))),
+            "sequence" | "overlay" => {
+                Some(Feature::Sequence(self.placed_list(value.get("features"))))
+            }
             "tree" => {
                 let mut cache: HashMap<String, Option<StateProvider>> = HashMap::new();
                 // `TreeConfig::parse` pide los proveedores por un cierre; se resuelven antes.
@@ -312,7 +375,12 @@ impl Loader<'_> {
                         cache.insert(raw.to_string(), provider);
                     }
                 }
-                for decorator in value.get("decorators").and_then(Value::as_array).into_iter().flatten() {
+                for decorator in value
+                    .get("decorators")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     for key in ["provider", "block_state_provider"] {
                         if let Some(raw) = decorator.get(key) {
                             let provider = self.provider(raw);
@@ -321,7 +389,8 @@ impl Loader<'_> {
                     }
                 }
                 let lookup = |raw: &Value| cache.get(&raw.to_string()).cloned().flatten();
-                TreeConfig::parse(value, blocks, &lookup).map(|config| Feature::Tree(Box::new(config)))
+                TreeConfig::parse(value, blocks, &lookup)
+                    .map(|config| Feature::Tree(Box::new(config)))
             }
             "lake" => {
                 let fluid = self.provider(value.get("fluid").unwrap_or(&Value::Null));
@@ -338,8 +407,14 @@ impl Loader<'_> {
                 }
             }
             "spring_feature" => Some(Feature::Spring {
-                state: value.get("state").and_then(|state| parse_state(state, blocks)).unwrap_or(0),
-                requires_block_below: value.get("requires_block_below").and_then(Value::as_bool).unwrap_or(true),
+                state: value
+                    .get("state")
+                    .and_then(|state| parse_state(state, blocks))
+                    .unwrap_or(0),
+                requires_block_below: value
+                    .get("requires_block_below")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true),
                 rock_count: value.get("rock_count").and_then(Value::as_i64).unwrap_or(4) as i32,
                 hole_count: value.get("hole_count").and_then(Value::as_i64).unwrap_or(1) as i32,
                 valid: BlockSet::parse(value.get("valid_blocks").unwrap_or(&Value::Null), blocks),
@@ -351,24 +426,46 @@ impl Loader<'_> {
                     provider,
                     target: predicate("target"),
                     radius: IntProvider::parse(value.get("radius").unwrap_or(&Value::Null)),
-                    half_height: value.get("half_height").and_then(Value::as_i64).unwrap_or(1) as i32,
+                    half_height: value
+                        .get("half_height")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(1) as i32,
                 }),
             "block_blob" => value
                 .get("state")
                 .and_then(|state| parse_state(state, blocks))
-                .map(|state| Feature::BlockBlob { state, can_place_on: predicate("can_place_on") }),
+                .map(|state| Feature::BlockBlob {
+                    state,
+                    can_place_on: predicate("can_place_on"),
+                }),
             "freeze_top_layer" => Some(Feature::FreezeTopLayer),
             "monster_room" => Some(Feature::MonsterRoom),
-            "geode" => self.geode(value).map(|config| Feature::Geode(Box::new(config))),
+            "geode" => self
+                .geode(value)
+                .map(|config| Feature::Geode(Box::new(config))),
             "vines" => Some(Feature::Vines),
             "fallen_tree" => {
                 let mut decorators = |key: &str| -> Vec<super::features_extra::LogDecorator> {
                     let mut out = Vec::new();
-                    for decorator in value.get(key).and_then(Value::as_array).into_iter().flatten() {
-                        match decorator.get("type").and_then(Value::as_str).unwrap_or_default() {
-                            "minecraft:trunk_vine" => out.push(super::features_extra::LogDecorator::TrunkVine),
+                    for decorator in value
+                        .get(key)
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                    {
+                        match decorator
+                            .get("type")
+                            .and_then(Value::as_str)
+                            .unwrap_or_default()
+                        {
+                            "minecraft:trunk_vine" => {
+                                out.push(super::features_extra::LogDecorator::TrunkVine)
+                            }
                             "minecraft:attached_to_logs" => {
-                                let Some(provider) = decorator.get("block_provider").and_then(|p| self.provider(p)) else {
+                                let Some(provider) = decorator
+                                    .get("block_provider")
+                                    .and_then(|p| self.provider(p))
+                                else {
                                     continue;
                                 };
                                 let directions = decorator
@@ -380,7 +477,11 @@ impl Loader<'_> {
                                     .map(super::model::direction)
                                     .collect();
                                 out.push(super::features_extra::LogDecorator::AttachedToLogs {
-                                    probability: decorator.get("probability").and_then(Value::as_f64).unwrap_or(0.0) as f32,
+                                    probability: decorator
+                                        .get("probability")
+                                        .and_then(Value::as_f64)
+                                        .unwrap_or(0.0)
+                                        as f32,
                                     directions,
                                     provider,
                                 });
@@ -392,33 +493,52 @@ impl Loader<'_> {
                 };
                 let stump_decorators = decorators("stump_decorators");
                 let log_decorators = decorators("log_decorators");
-                self.provider(value.get("trunk_provider").unwrap_or(&Value::Null)).map(|trunk| {
-                    Feature::FallenTree(Box::new(super::features_extra::FallenTreeConfig {
-                        trunk,
-                        log_length: IntProvider::parse(value.get("log_length").unwrap_or(&Value::Null)),
-                        stump_decorators,
-                        log_decorators,
-                    }))
-                })
+                self.provider(value.get("trunk_provider").unwrap_or(&Value::Null))
+                    .map(|trunk| {
+                        Feature::FallenTree(Box::new(super::features_extra::FallenTreeConfig {
+                            trunk,
+                            log_length: IntProvider::parse(
+                                value.get("log_length").unwrap_or(&Value::Null),
+                            ),
+                            stump_decorators,
+                            log_decorators,
+                        }))
+                    })
             }
             "template" => {
                 let mut entries = Vec::new();
-                for entry in value.get("templates").and_then(Value::as_array).into_iter().flatten() {
+                for entry in value
+                    .get("templates")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                {
                     let Some(data) = entry.get("data") else {
                         continue;
                     };
                     let Some(id) = data.get("id").and_then(Value::as_str) else {
                         continue;
                     };
-                    let Ok(template) = super::template::Template::load(&self.root, id, blocks) else {
+                    let Ok(template) = super::template::Template::load(&self.root, id, blocks)
+                    else {
                         continue;
                     };
                     let rotations = match data.get("rotations").and_then(Value::as_array) {
-                        Some(list) => list.iter().filter_map(Value::as_str).filter_map(super::template::Rotation::parse).collect(),
+                        Some(list) => list
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .filter_map(super::template::Rotation::parse)
+                            .collect(),
                         None => super::template::Rotation::ALL.to_vec(),
                     };
                     let weight = entry.get("weight").and_then(Value::as_i64).unwrap_or(1) as i32;
-                    entries.push((super::template::TemplateEntry { template, rotations }, weight));
+                    entries.push((
+                        super::template::TemplateEntry {
+                            template,
+                            rotations,
+                        },
+                        weight,
+                    ));
                 }
                 (!entries.is_empty()).then_some(Feature::Template(entries))
             }
@@ -426,15 +546,21 @@ impl Loader<'_> {
             "end_spike" => Some(Feature::EndSpikes),
             "no_op" => Some(Feature::NoOp),
             "random_neighbor_spread" => {
-                let ints = |key: &str| IntProvider::parse(value.get(key).unwrap_or(&serde_json::Value::Null));
-                self.provider(value.get("block").unwrap_or(&Value::Null)).map(|block| Feature::NeighborSpread {
-                    block,
-                    accepted: BlockSet::parse(value.get("accepted_neighbors").unwrap_or(&Value::Null), blocks),
-                    can_replace: predicate("can_replace"),
-                    attempts: ints("attempts"),
-                    xz_offset: ints("xz_offset"),
-                    y_offset: ints("y_offset"),
-                })
+                let ints = |key: &str| {
+                    IntProvider::parse(value.get(key).unwrap_or(&serde_json::Value::Null))
+                };
+                self.provider(value.get("block").unwrap_or(&Value::Null))
+                    .map(|block| Feature::NeighborSpread {
+                        block,
+                        accepted: BlockSet::parse(
+                            value.get("accepted_neighbors").unwrap_or(&Value::Null),
+                            blocks,
+                        ),
+                        can_replace: predicate("can_replace"),
+                        attempts: ints("attempts"),
+                        xz_offset: ints("xz_offset"),
+                        y_offset: ints("y_offset"),
+                    })
             }
             "single_block_pillar" => {
                 let block = self.provider(value.get("block").unwrap_or(&Value::Null));
@@ -442,8 +568,16 @@ impl Loader<'_> {
                 block.map(|block| Feature::Pillar {
                     block,
                     can_replace: predicate("can_replace"),
-                    chance: value.get("chance_to_continue").and_then(Value::as_f64).unwrap_or(1.0) as f32,
-                    direction: super::model::direction(value.get("direction").and_then(Value::as_str).unwrap_or("up")),
+                    chance: value
+                        .get("chance_to_continue")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(1.0) as f32,
+                    direction: super::model::direction(
+                        value
+                            .get("direction")
+                            .and_then(Value::as_str)
+                            .unwrap_or("up"),
+                    ),
                     cap,
                 })
             }
@@ -455,7 +589,10 @@ impl Loader<'_> {
                         red: kind == "huge_red_mushroom",
                         cap,
                         stem,
-                        radius: value.get("foliage_radius").and_then(Value::as_i64).unwrap_or(2) as i32,
+                        radius: value
+                            .get("foliage_radius")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(2) as i32,
                         can_place_on: predicate("can_place_on"),
                     }),
                     _ => None,
@@ -463,17 +600,25 @@ impl Loader<'_> {
             }
             "huge_fungus" => {
                 let state = |key: &str| value.get(key).and_then(|state| parse_state(state, blocks));
-                match (state("valid_base_block"), state("stem_state"), state("hat_state"), state("decor_state")) {
-                    (Some(base), Some(stem), Some(hat), Some(decor)) => Some(Feature::HugeFungus(Box::new(
-                        super::features_extra::FungusConfig {
+                match (
+                    state("valid_base_block"),
+                    state("stem_state"),
+                    state("hat_state"),
+                    state("decor_state"),
+                ) {
+                    (Some(base), Some(stem), Some(hat), Some(decor)) => Some(Feature::HugeFungus(
+                        Box::new(super::features_extra::FungusConfig {
                             valid_base: blocks.block_of(base).unwrap_or(usize::MAX),
                             stem,
                             hat,
                             decor,
                             replaceable: predicate("replaceable_blocks"),
-                            planted: value.get("planted").and_then(Value::as_bool).unwrap_or(false),
-                        },
-                    ))),
+                            planted: value
+                                .get("planted")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(false),
+                        }),
+                    )),
                     _ => None,
                 }
             }
@@ -481,15 +626,26 @@ impl Loader<'_> {
                 .get("block")
                 .and_then(|state| parse_state(state, blocks))
                 .map(|block| {
-                    let flag = |key: &str, default: bool| value.get(key).and_then(Value::as_bool).unwrap_or(default);
+                    let flag = |key: &str, default: bool| {
+                        value.get(key).and_then(Value::as_bool).unwrap_or(default)
+                    };
                     Feature::Multiface(Box::new(super::features_extra::MultifaceConfig {
                         block,
-                        search_range: value.get("search_range").and_then(Value::as_i64).unwrap_or(10) as i32,
+                        search_range: value
+                            .get("search_range")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(10) as i32,
                         floor: flag("can_place_on_floor", false),
                         ceiling: flag("can_place_on_ceiling", false),
                         wall: flag("can_place_on_wall", false),
-                        spreading_chance: value.get("chance_of_spreading").and_then(Value::as_f64).unwrap_or(0.5) as f32,
-                        can_be_placed_on: BlockSet::parse(value.get("can_be_placed_on").unwrap_or(&Value::Null), blocks),
+                        spreading_chance: value
+                            .get("chance_of_spreading")
+                            .and_then(Value::as_f64)
+                            .unwrap_or(0.5) as f32,
+                        can_be_placed_on: BlockSet::parse(
+                            value.get("can_be_placed_on").unwrap_or(&Value::Null),
+                            blocks,
+                        ),
                     }))
                 }),
             _ => None,
@@ -505,8 +661,14 @@ impl Loader<'_> {
         let settings = value.get("blocks")?;
         let layers = value.get("layers").unwrap_or(&Value::Null);
         let crack = value.get("crack").unwrap_or(&Value::Null);
-        let number = |source: &Value, key: &str, default: f64| source.get(key).and_then(Value::as_f64).unwrap_or(default);
-        let ints = |key: &str, min: i32, max: i32| value.get(key).map_or(IntProvider::Uniform(min, max), IntProvider::parse);
+        let number = |source: &Value, key: &str, default: f64| {
+            source.get(key).and_then(Value::as_f64).unwrap_or(default)
+        };
+        let ints = |key: &str, min: i32, max: i32| {
+            value
+                .get(key)
+                .map_or(IntProvider::Uniform(min, max), IntProvider::parse)
+        };
         let mut provider = |key: &str| self.provider(settings.get(key).unwrap_or(&Value::Null));
         Some(GeodeConfig {
             filling: provider("filling_provider")?,
@@ -521,8 +683,14 @@ impl Loader<'_> {
                 .flatten()
                 .filter_map(|state| parse_state(state, blocks))
                 .collect(),
-            cannot_replace: BlockSet::parse(settings.get("cannot_replace").unwrap_or(&Value::Null), blocks),
-            invalid_blocks: BlockSet::parse(settings.get("invalid_blocks").unwrap_or(&Value::Null), blocks),
+            cannot_replace: BlockSet::parse(
+                settings.get("cannot_replace").unwrap_or(&Value::Null),
+                blocks,
+            ),
+            invalid_blocks: BlockSet::parse(
+                settings.get("invalid_blocks").unwrap_or(&Value::Null),
+                blocks,
+            ),
             layers: [
                 number(layers, "filling", 1.7),
                 number(layers, "inner_layer", 2.2),
@@ -559,7 +727,12 @@ fn empty_placed(id: &str) -> PlacedFeature {
 
 impl Library {
     /// Lee los biomas de `biome_names` y todo lo que su decoración usa.
-    pub fn load(data_root: &Path, blocks: Arc<BlockRegistry>, biome_names: &[String], sea_level: i32) -> Self {
+    pub fn load(
+        data_root: &Path,
+        blocks: Arc<BlockRegistry>,
+        biome_names: &[String],
+        sea_level: i32,
+    ) -> Self {
         let mut loader = Loader {
             root: data_root.to_path_buf(),
             blocks: &blocks,
@@ -598,9 +771,16 @@ impl Library {
                 BiomeInfo {
                     steps,
                     features,
-                    temperature: value.get("temperature").and_then(Value::as_f64).unwrap_or(0.5) as f32,
-                    frozen: value.get("temperature_modifier").and_then(Value::as_str) == Some("frozen"),
-                    has_precipitation: value.get("has_precipitation").and_then(Value::as_bool).unwrap_or(true),
+                    temperature: value
+                        .get("temperature")
+                        .and_then(Value::as_f64)
+                        .unwrap_or(0.5) as f32,
+                    frozen: value.get("temperature_modifier").and_then(Value::as_str)
+                        == Some("frozen"),
+                    has_precipitation: value
+                        .get("has_precipitation")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(true),
                 },
             );
         }
@@ -642,15 +822,23 @@ impl Library {
         let mut temperature = info.temperature;
         if info.frozen {
             // `TemperatureModifier.FROZEN`: bolsas templadas dentro del océano helado.
-            let frozen = super::noise::smooth3(f64::from(pos.0) * 0.05, 0.0, f64::from(pos.2) * 0.05, 3456) * 7.0;
-            let info_noise = super::noise::biome_info(f64::from(pos.0) * 0.2, f64::from(pos.2) * 0.2);
-            if frozen + info_noise < 0.3 && super::noise::biome_info(f64::from(pos.0) * 0.09, f64::from(pos.2) * 0.09) < 0.8 {
+            let frozen =
+                super::noise::smooth3(f64::from(pos.0) * 0.05, 0.0, f64::from(pos.2) * 0.05, 3456)
+                    * 7.0;
+            let info_noise =
+                super::noise::biome_info(f64::from(pos.0) * 0.2, f64::from(pos.2) * 0.2);
+            if frozen + info_noise < 0.3
+                && super::noise::biome_info(f64::from(pos.0) * 0.09, f64::from(pos.2) * 0.09) < 0.8
+            {
                 temperature = 0.2;
             }
         }
         let snow_level = self.sea_level + 17;
         if pos.1 > snow_level {
-            let noise = super::noise::smooth3(f64::from(pos.0) / 8.0, 0.0, f64::from(pos.2) / 8.0, 1234) as f32 * 8.0;
+            let noise =
+                super::noise::smooth3(f64::from(pos.0) / 8.0, 0.0, f64::from(pos.2) / 8.0, 1234)
+                    as f32
+                    * 8.0;
             temperature - (noise + pos.1 as f32 - snow_level as f32) * 0.05 / 40.0
         } else {
             temperature
@@ -670,12 +858,19 @@ impl Library {
     /// `Biome.shouldSnow`: nieve donde nieva, sobre algo que la aguante.
     pub fn should_snow(&self, ctx: &Ctx<'_, '_>, pos: (i32, i32, i32)) -> bool {
         let biome = ctx.region.biome(pos.0, pos.2);
-        let precipitation = self.biomes.get(biome).is_some_and(|info| info.has_precipitation);
-        if !precipitation || self.temperature(biome, pos) >= 0.15 || ctx.region.outside_build_height(pos.1) {
+        let precipitation = self
+            .biomes
+            .get(biome)
+            .is_some_and(|info| info.has_precipitation);
+        if !precipitation
+            || self.temperature(biome, pos) >= 0.15
+            || ctx.region.outside_build_height(pos.1)
+        {
             return false;
         }
         let state = ctx.get(pos.0, pos.1, pos.2);
         let snow = ctx.blocks.default_state("minecraft:snow").unwrap_or(0);
-        (ctx.is_air(state) || ctx.blocks.is(state, "minecraft:snow")) && ctx.can_survive(snow, pos.0, pos.1, pos.2)
+        (ctx.is_air(state) || ctx.blocks.is(state, "minecraft:snow"))
+            && ctx.can_survive(snow, pos.0, pos.1, pos.2)
     }
 }

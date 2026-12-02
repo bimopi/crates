@@ -114,13 +114,18 @@ mod tests {
         assert!(DamageKind::Explosion.no_knockback());
         assert!(!DamageKind::MobAttack.no_knockback());
         assert!(DamageKind::OnFire.is_fire());
-        assert_eq!(DamageKind::PlayerAttack.registry_name(), "minecraft:player_attack");
+        assert_eq!(
+            DamageKind::PlayerAttack.registry_name(),
+            "minecraft:player_attack"
+        );
     }
 
     #[test]
     fn every_kind_exists_in_the_data_pack() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../original/src/data/minecraft/damage_type");
+        let Some(root) = crate::adapters::data_pack::game_data_dir() else {
+            return;
+        };
+        let root = root.join("damage_type");
         if !root.is_dir() {
             return;
         }

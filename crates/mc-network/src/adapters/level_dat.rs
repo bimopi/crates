@@ -43,13 +43,19 @@ fn to_tag(info: &LevelInfo, last_played_ms: i64) -> Tag {
                 ]),
             ),
             ("version".into(), Tag::Int(19_133)),
-            ("version_history".into(), Tag::List(vec![Tag::Int(DATA_VERSION)])),
+            (
+                "version_history".into(),
+                Tag::List(vec![Tag::Int(DATA_VERSION)]),
+            ),
             ("LevelName".into(), Tag::String(info.level_name.clone())),
             ("GameType".into(), Tag::Int(info.game_type)),
             ("Time".into(), Tag::Long(info.time)),
             ("DayTime".into(), Tag::Long(info.time.rem_euclid(24_000))),
             ("LastPlayed".into(), Tag::Long(last_played_ms)),
-            ("ServerBrands".into(), Tag::List(vec![Tag::String("crate".into())])),
+            (
+                "ServerBrands".into(),
+                Tag::List(vec![Tag::String("crate".into())]),
+            ),
             ("initialized".into(), Tag::Byte(1)),
             ("WasModded".into(), Tag::Byte(0)),
             ("allowCommands".into(), Tag::Byte(1)),
@@ -67,13 +73,19 @@ fn to_tag(info: &LevelInfo, last_played_ms: i64) -> Tag {
                     ("pos".into(), Tag::IntArray(vec![x, y, z])),
                     ("pitch".into(), Tag::Float(0.0)),
                     ("yaw".into(), Tag::Float(0.0)),
-                    ("dimension".into(), Tag::String("minecraft:overworld".into())),
+                    (
+                        "dimension".into(),
+                        Tag::String("minecraft:overworld".into()),
+                    ),
                 ]),
             ),
             (
                 "DataPacks".into(),
                 Tag::Compound(vec![
-                    ("Enabled".into(), Tag::List(vec![Tag::String("vanilla".into())])),
+                    (
+                        "Enabled".into(),
+                        Tag::List(vec![Tag::String("vanilla".into())]),
+                    ),
                     ("Disabled".into(), Tag::List(vec![])),
                 ]),
             ),
@@ -88,9 +100,16 @@ fn invalid(message: &str) -> io::Error {
 fn from_tag(root: &Tag) -> io::Result<LevelInfo> {
     let data = root.get("Data").ok_or_else(|| invalid("falta Data"))?;
     let text = |key: &str| {
-        data.get(key).and_then(Tag::as_str).map(str::to_owned).ok_or_else(|| invalid(key))
+        data.get(key)
+            .and_then(Tag::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| invalid(key))
     };
-    let number = |key: &str| data.get(key).and_then(Tag::as_int).ok_or_else(|| invalid(key));
+    let number = |key: &str| {
+        data.get(key)
+            .and_then(Tag::as_int)
+            .ok_or_else(|| invalid(key))
+    };
     let difficulty_name = data
         .get("difficulty_settings")
         .and_then(|settings| settings.get("difficulty"))
@@ -119,7 +138,10 @@ fn from_tag(root: &Tag) -> io::Result<LevelInfo> {
         level_name: text("LevelName")?,
         game_type: number("GameType")?,
         difficulty,
-        time: data.get("Time").and_then(Tag::as_long).ok_or_else(|| invalid("Time"))?,
+        time: data
+            .get("Time")
+            .and_then(Tag::as_long)
+            .ok_or_else(|| invalid("Time"))?,
         spawn,
     })
 }
@@ -223,7 +245,10 @@ pub fn ensure_world_gen_settings(root: &Path, seed: i64) -> io::Result<()> {
                 "minecraft:the_end",
                 generator(
                     "minecraft:end",
-                    Tag::Compound(vec![("type".into(), Tag::String("minecraft:the_end".into()))]),
+                    Tag::Compound(vec![(
+                        "type".into(),
+                        Tag::String("minecraft:the_end".into()),
+                    )]),
                 ),
             ),
         ),
@@ -285,8 +310,12 @@ mod tests {
     fn reads_the_spawn_written_as_an_int_array_by_vanilla() -> io::Result<()> {
         let mut root = to_tag(&sample(), 0);
         if let Tag::Compound(entries) = &mut root {
-            if let Some((_, Tag::Compound(data))) = entries.iter_mut().find(|(name, _)| name == "Data") {
-                if let Some((_, Tag::Compound(spawn))) = data.iter_mut().find(|(name, _)| name == "spawn") {
+            if let Some((_, Tag::Compound(data))) =
+                entries.iter_mut().find(|(name, _)| name == "Data")
+            {
+                if let Some((_, Tag::Compound(spawn))) =
+                    data.iter_mut().find(|(name, _)| name == "spawn")
+                {
                     spawn[0] = ("pos".into(), Tag::IntArray(vec![-32, 72, 0]));
                 }
             }

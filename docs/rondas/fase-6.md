@@ -48,7 +48,7 @@ hay enganches de una o dos líneas.
   igual. Las entidades de bloque van en `block-entities.txt` y el progreso de cada
   jugador (logros, recetas, estadísticas, experiencia, cofre de ender, semilla de
   encantar) en `player-progress/<nombre>.txt`: archivos nuevos, nada se reescribe.
-- **Ids de red** verificados contra `original/`: componentes por orden de
+- **Ids de red** de 26.3: componentes por orden de
   `DataComponents`, encantamientos por el registro sincronizado (orden alfabético,
   se toma del catálogo al arrancar), pociones y efectos por orden de registro,
   menús por `MenuType`, paquetes por el orden de `GameProtocols`.

@@ -18,7 +18,9 @@ pub fn is_combat(id: i32) -> bool {
 /// Lee un paquete de combate si `id` es uno de los suyos.
 pub fn decode(id: i32, reader: &mut Reader<'_>) -> Option<Result<CombatAction, CodecError>> {
     let action = match id {
-        ATTACK => reader.read_varint().map(|entity_id| CombatAction::Attack { entity_id }),
+        ATTACK => reader
+            .read_varint()
+            .map(|entity_id| CombatAction::Attack { entity_id }),
         INTERACT => read_interact(reader),
         PUNCH => Ok(CombatAction::Punch),
         PLAYER_COMMAND => (|| {
@@ -70,7 +72,13 @@ pub fn read_lp_vec3(reader: &mut Reader<'_>) -> Result<(f64, f64, f64), CodecErr
 
 /// `LpVec3.write`.
 pub fn write_lp_vec3(out: &mut Vec<u8>, value: (f64, f64, f64)) {
-    let sanitize = |v: f64| if v.is_nan() { 0.0 } else { v.clamp(-1.7179869183e10, 1.7179869183e10) };
+    let sanitize = |v: f64| {
+        if v.is_nan() {
+            0.0
+        } else {
+            v.clamp(-1.7179869183e10, 1.7179869183e10)
+        }
+    };
     let (x, y, z) = (sanitize(value.0), sanitize(value.1), sanitize(value.2));
     let chessboard = x.abs().max(y.abs()).max(z.abs());
     if chessboard < 3.051944088384301e-5 {
@@ -83,7 +91,8 @@ pub fn write_lp_vec3(out: &mut Vec<u8>, value: (f64, f64, f64)) {
     // `Math.round` de Java: redondeo hacia +∞ en el empate.
     let pack = |v: f64| ((v * 0.5 + 0.5) * 32766.0 + 0.5).floor() as i64;
     let scale_f = scale as f64;
-    let buffer = markers | (pack(x / scale_f) << 3) | (pack(y / scale_f) << 18) | (pack(z / scale_f) << 33);
+    let buffer =
+        markers | (pack(x / scale_f) << 3) | (pack(y / scale_f) << 18) | (pack(z / scale_f) << 33);
     out.push(buffer as u8);
     out.push((buffer >> 8) as u8);
     out.extend_from_slice(&((buffer >> 16) as i32).to_be_bytes());
@@ -155,7 +164,10 @@ pub fn encode(packet: &CombatPacket, out: &mut Vec<u8>) -> Result<(), CodecError
             out.extend_from_slice(&entity_id.to_be_bytes());
             out.push(*event as u8);
         }
-        CombatPacket::Motion { entity_id, velocity } => {
+        CombatPacket::Motion {
+            entity_id,
+            velocity,
+        } => {
             varint::write(out, 0x67);
             varint::write(out, *entity_id);
             write_lp_vec3(out, *velocity);
@@ -373,7 +385,10 @@ mod tests {
             }
         );
         let mut reader = Reader::new(&[]);
-        assert_eq!(decode(PUNCH, &mut reader).unwrap().unwrap(), CombatAction::Punch);
+        assert_eq!(
+            decode(PUNCH, &mut reader).unwrap().unwrap(),
+            CombatAction::Punch
+        );
         let mut reader = Reader::new(&[0x09, 0x01, 0x00]);
         assert_eq!(
             decode(PLAYER_COMMAND, &mut reader).unwrap().unwrap(),
@@ -384,15 +399,35 @@ mod tests {
 
     #[test]
     fn lp_vec3_round_trips_like_vanilla() {
-        for vector in [(0.0, 0.0, 0.0), (0.4, 0.4, -0.25), (1.5, -0.08, 0.0), (-6.0, 3.0, 2.0)] {
+        for vector in [
+            (0.0, 0.0, 0.0),
+            (0.4, 0.4, -0.25),
+            (1.5, -0.08, 0.0),
+            (-6.0, 3.0, 2.0),
+        ] {
             let mut out = Vec::new();
             write_lp_vec3(&mut out, vector);
             let back = read_lp_vec3(&mut Reader::new(&out)).unwrap();
-            let scale = vector.0.abs().max(vector.1.abs()).max(vector.2.abs()).ceil().max(1.0);
+            let scale = vector
+                .0
+                .abs()
+                .max(vector.1.abs())
+                .max(vector.2.abs())
+                .ceil()
+                .max(1.0);
             let tolerance = scale * 2.0 / 32766.0;
-            assert!((back.0 - vector.0).abs() <= tolerance, "{vector:?} -> {back:?}");
-            assert!((back.1 - vector.1).abs() <= tolerance, "{vector:?} -> {back:?}");
-            assert!((back.2 - vector.2).abs() <= tolerance, "{vector:?} -> {back:?}");
+            assert!(
+                (back.0 - vector.0).abs() <= tolerance,
+                "{vector:?} -> {back:?}"
+            );
+            assert!(
+                (back.1 - vector.1).abs() <= tolerance,
+                "{vector:?} -> {back:?}"
+            );
+            assert!(
+                (back.2 - vector.2).abs() <= tolerance,
+                "{vector:?} -> {back:?}"
+            );
         }
         let mut zero = Vec::new();
         write_lp_vec3(&mut zero, (0.0, 0.0, 0.0));
@@ -408,7 +443,13 @@ mod tests {
     fn hurt_swing_and_animate_bytes() {
         let mut expected = vec![0x2b, 5];
         expected.extend_from_slice(&90f32.to_be_bytes());
-        assert_eq!(bytes(CombatPacket::HurtAnimation { entity_id: 5, yaw: 90.0 }), expected);
+        assert_eq!(
+            bytes(CombatPacket::HurtAnimation {
+                entity_id: 5,
+                yaw: 90.0
+            }),
+            expected
+        );
         assert_eq!(
             bytes(CombatPacket::Swing {
                 entity_id: 5,
@@ -418,9 +459,18 @@ mod tests {
             }),
             vec![0x7b, 5, 0, 1, 6]
         );
-        assert_eq!(bytes(CombatPacket::Animate { entity_id: 5, action: 1 }), vec![0x02, 5, 1]);
         assert_eq!(
-            bytes(CombatPacket::EntityEvent { entity_id: 300, event: 3 }),
+            bytes(CombatPacket::Animate {
+                entity_id: 5,
+                action: 1
+            }),
+            vec![0x02, 5, 1]
+        );
+        assert_eq!(
+            bytes(CombatPacket::EntityEvent {
+                entity_id: 300,
+                event: 3
+            }),
             vec![0x22, 0, 0, 1, 44, 3]
         );
     }
@@ -463,7 +513,10 @@ mod tests {
             vec![0x87, 0x01, 5, 9, 1, 100, 6]
         );
         assert_eq!(
-            bytes(CombatPacket::RemoveEffect { entity_id: 5, effect: 9 }),
+            bytes(CombatPacket::RemoveEffect {
+                entity_id: 5,
+                effect: 9
+            }),
             vec![0x4f, 5, 9]
         );
         let kill = bytes(CombatPacket::CombatKill {

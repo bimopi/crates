@@ -378,10 +378,7 @@ pub fn parse_spline(value: &Value) -> Result<Spline, String> {
             })
         })
         .collect::<Result<Vec<SplinePoint>, String>>()?;
-    Ok(Spline::Multipoint {
-        coordinate,
-        points,
-    })
+    Ok(Spline::Multipoint { coordinate, points })
 }
 
 #[cfg(test)]
@@ -428,7 +425,10 @@ mod tests {
 
     #[test]
     fn a_constant_and_a_reference_parse_in_their_short_forms() {
-        assert_eq!(parse(&serde_json::json!(0.5)).unwrap(), Density::Constant(0.5));
+        assert_eq!(
+            parse(&serde_json::json!(0.5)).unwrap(),
+            Density::Constant(0.5)
+        );
         assert_eq!(
             parse(&serde_json::json!("minecraft:overworld/continents")).unwrap(),
             Density::Reference("minecraft:overworld/continents".to_owned())

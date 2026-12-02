@@ -32,8 +32,10 @@ impl BlockRegistry {
     /// Lee `blocks.json` y todos los tags de bloque.
     pub fn load(data_root: &Path) -> Result<Self, String> {
         let path = data_root.join("blocks.json");
-        let text = std::fs::read_to_string(&path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
         let object = value.as_object().ok_or("blocks.json no es un objeto")?;
         let mut registry = Self::default();
         let mut max_id = 0usize;
@@ -44,19 +46,26 @@ impl BlockRegistry {
             let mut list = Vec::with_capacity(states.len());
             let mut default = -1;
             for state in states {
-                let id = state.get("id").and_then(serde_json::Value::as_i64).ok_or("estado sin id")? as i32;
+                let id = state
+                    .get("id")
+                    .and_then(serde_json::Value::as_i64)
+                    .ok_or("estado sin id")? as i32;
                 let mut props: Vec<(String, String)> = state
                     .get("properties")
                     .and_then(serde_json::Value::as_object)
                     .map(|properties| {
                         properties
                             .iter()
-                            .filter_map(|(key, value)| Some((key.clone(), value.as_str()?.to_owned())))
+                            .filter_map(|(key, value)| {
+                                Some((key.clone(), value.as_str()?.to_owned()))
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
                 props.sort();
-                if state.get("default").and_then(serde_json::Value::as_bool) == Some(true) || default < 0 {
+                if state.get("default").and_then(serde_json::Value::as_bool) == Some(true)
+                    || default < 0
+                {
                     default = id;
                 }
                 max_id = max_id.max(id as usize);
@@ -90,7 +99,12 @@ impl BlockRegistry {
         }
     }
 
-    fn expand_tag(&self, name: &str, raw: &HashMap<String, Vec<String>>, seen: &mut HashSet<String>) -> HashSet<usize> {
+    fn expand_tag(
+        &self,
+        name: &str,
+        raw: &HashMap<String, Vec<String>>,
+        seen: &mut HashSet<String>,
+    ) -> HashSet<usize> {
         let mut out = HashSet::new();
         if !seen.insert(name.to_owned()) {
             return out;
@@ -110,7 +124,9 @@ impl BlockRegistry {
 
     /// Estado por defecto de un bloque, si existe.
     pub fn default_state(&self, name: &str) -> Option<i32> {
-        self.by_name.get(&qualified(name)).map(|&block| self.blocks[block].default)
+        self.by_name
+            .get(&qualified(name))
+            .map(|&block| self.blocks[block].default)
     }
 
     /// Un estado con propiedades. Las que no se dan quedan como en el estado por defecto.
@@ -124,7 +140,8 @@ impl BlockRegistry {
 
     /// Nombre del bloque de un estado (`minecraft:stone`).
     pub fn name(&self, state: i32) -> &str {
-        self.entry(state).map_or("minecraft:air", |(entry, _)| entry.name.as_str())
+        self.entry(state)
+            .map_or("minecraft:air", |(entry, _)| entry.name.as_str())
     }
 
     fn entry(&self, state: i32) -> Option<(&BlockEntry, usize)> {
@@ -167,9 +184,17 @@ impl BlockRegistry {
             .states
             .iter()
             .find(|(props, _)| {
-                props.iter().zip(current).all(|((name, val), (old_name, old_val))| {
-                    name == old_name && if name == key { val == value } else { val == old_val }
-                })
+                props
+                    .iter()
+                    .zip(current)
+                    .all(|((name, val), (old_name, old_val))| {
+                        name == old_name
+                            && if name == key {
+                                val == value
+                            } else {
+                                val == old_val
+                            }
+                    })
             })
             .map(|(_, id)| *id)
     }
@@ -220,10 +245,17 @@ fn collect_tag_files(root: &Path, dir: &Path, out: &mut HashMap<String, Vec<Stri
         if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
             continue;
         }
-        let Ok(relative) = path.with_extension("").strip_prefix(root).map(Path::to_path_buf) else {
+        let Ok(relative) = path
+            .with_extension("")
+            .strip_prefix(root)
+            .map(Path::to_path_buf)
+        else {
             continue;
         };
-        let name = format!("minecraft:{}", relative.to_string_lossy().replace('\\', "/"));
+        let name = format!(
+            "minecraft:{}",
+            relative.to_string_lossy().replace('\\', "/")
+        );
         let Ok(text) = std::fs::read_to_string(&path) else {
             continue;
         };
@@ -238,7 +270,10 @@ fn collect_tag_files(root: &Path, dir: &Path, out: &mut HashMap<String, Vec<Stri
                     .iter()
                     .filter_map(|value| match value {
                         serde_json::Value::String(text) => Some(text.clone()),
-                        other => other.get("id").and_then(serde_json::Value::as_str).map(str::to_owned),
+                        other => other
+                            .get("id")
+                            .and_then(serde_json::Value::as_str)
+                            .map(str::to_owned),
                     })
                     .collect()
             })
@@ -252,7 +287,7 @@ pub(crate) mod tests {
     use super::*;
     use std::sync::{Arc, OnceLock};
 
-    /// El registro del data pack del repositorio, si está (`original/`).
+    /// El registro de `data/minecraft`, si el servidor tiene datos.
     pub(crate) fn registry() -> Option<Arc<BlockRegistry>> {
         static REGISTRY: OnceLock<Option<Arc<BlockRegistry>>> = OnceLock::new();
         REGISTRY
@@ -272,7 +307,10 @@ pub(crate) mod tests {
         assert_eq!(blocks.property(log, "axis"), Some("y"));
         let sideways = blocks.with_property(log, "axis", "x").expect("eje x");
         assert_eq!(blocks.property(sideways, "axis"), Some("x"));
-        assert!(blocks.in_tag(log, "minecraft:logs"), "los tags anidados se expanden");
+        assert!(
+            blocks.in_tag(log, "minecraft:logs"),
+            "los tags anidados se expanden"
+        );
         let leaves = blocks.default_state("oak_leaves").expect("hojas");
         assert!(blocks.in_tag(leaves, "#minecraft:leaves"));
         assert!(!blocks.in_tag(log, "minecraft:leaves"));

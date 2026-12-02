@@ -49,7 +49,9 @@ fn hash_chunk(hash: &mut Fnv, (x, z): (i32, i32), chunk: &GeneratedChunk) {
 }
 
 fn main() {
-    let radius: i32 = std::env::args().nth(1).map_or(10, |r| r.parse().expect("radio"));
+    let radius: i32 = std::env::args()
+        .nth(1)
+        .map_or(10, |r| r.parse().expect("radio"));
     let threads: usize = std::env::args().nth(2).map_or_else(
         || std::thread::available_parallelism().map_or(1, |n| n.get()),
         |t| t.parse().expect("hilos"),
@@ -88,7 +90,10 @@ fn main() {
                     })
                 })
                 .collect();
-            handles.into_iter().map(|h| h.join().expect("hilo")).collect()
+            handles
+                .into_iter()
+                .map(|h| h.join().expect("hilo"))
+                .collect()
         });
         let wall = started.elapsed();
         let cpu: Duration = results.iter().map(|(time, _)| *time).sum();

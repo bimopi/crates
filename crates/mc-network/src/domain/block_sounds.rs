@@ -11,11 +11,28 @@ pub fn place_sound(item_name: &str) -> &'static str {
         "minecraft:block.wool.place"
     } else if has("glass") || name == "glowstone" || has("sea_lantern") {
         "minecraft:block.glass.place"
-    } else if has("leaves") || name == "grass_block" || has("sapling") || name == "short_grass" || name == "tall_grass" || name == "fern" || name == "hay_block" || name == "moss_block" {
+    } else if has("leaves")
+        || name == "grass_block"
+        || has("sapling")
+        || name == "short_grass"
+        || name == "tall_grass"
+        || name == "fern"
+        || name == "hay_block"
+        || name == "moss_block"
+    {
         "minecraft:block.grass.place"
-    } else if name == "sand" || name == "red_sand" || has("concrete_powder") || name == "soul_sand" {
+    } else if name == "sand" || name == "red_sand" || has("concrete_powder") || name == "soul_sand"
+    {
         "minecraft:block.sand.place"
-    } else if name == "gravel" || name == "dirt" || name == "coarse_dirt" || name == "farmland" || name == "clay" || name == "rooted_dirt" || name == "podzol" || name == "mycelium" {
+    } else if name == "gravel"
+        || name == "dirt"
+        || name == "coarse_dirt"
+        || name == "farmland"
+        || name == "clay"
+        || name == "rooted_dirt"
+        || name == "podzol"
+        || name == "mycelium"
+    {
         "minecraft:block.gravel.place"
     } else if has("snow") {
         "minecraft:block.snow.place"
@@ -29,10 +46,26 @@ pub fn place_sound(item_name: &str) -> &'static str {
         || name == "barrel"
         || name == "crafting_table"
         || name == "bookshelf"
-        || has("_stairs") && (has("oak") || has("spruce") || has("birch") || has("jungle") || has("acacia") || has("cherry") || has("mangrove") || has("bamboo") || has("crimson") || has("warped"))
+        || has("_stairs")
+            && (has("oak")
+                || has("spruce")
+                || has("birch")
+                || has("jungle")
+                || has("acacia")
+                || has("cherry")
+                || has("mangrove")
+                || has("bamboo")
+                || has("crimson")
+                || has("warped"))
     {
         "minecraft:block.wood.place"
-    } else if has("iron_block") || has("anvil") || name == "iron_door" || name == "iron_trapdoor" || name == "hopper" || name == "cauldron" {
+    } else if has("iron_block")
+        || has("anvil")
+        || name == "iron_door"
+        || name == "iron_trapdoor"
+        || name == "hopper"
+        || name == "cauldron"
+    {
         "minecraft:block.metal.place"
     } else if has("deepslate") {
         "minecraft:block.deepslate.place"

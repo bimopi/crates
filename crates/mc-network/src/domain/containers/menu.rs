@@ -122,12 +122,18 @@ impl Menu {
     pub fn get(&self, inventory: &Inventory, slot: usize) -> ItemStack {
         match self.player_slot(slot) {
             Some(player) => inventory.slot(player),
-            None => self.container.get(slot).copied().unwrap_or_else(ItemStack::empty),
+            None => self
+                .container
+                .get(slot)
+                .copied()
+                .unwrap_or_else(ItemStack::empty),
         }
     }
 
     pub fn all_slots(&self, inventory: &Inventory) -> Vec<ItemStack> {
-        (0..self.len()).map(|slot| self.get(inventory, slot)).collect()
+        (0..self.len())
+            .map(|slot| self.get(inventory, slot))
+            .collect()
     }
 
     fn set(&mut self, inventory: &mut Inventory, slot: usize, stack: ItemStack) {
@@ -232,7 +238,8 @@ impl Menu {
 
     /// `Slot.allowModification`.
     fn allow_modification(&self, env: &MenuEnv, inventory: &Inventory, slot: usize) -> bool {
-        self.may_pickup(env, inventory, slot) && self.may_place(env, slot, self.get(inventory, slot))
+        self.may_pickup(env, inventory, slot)
+            && self.may_place(env, slot, self.get(inventory, slot))
     }
 
     /// `Slot.remove`: un resultado calculado se coge entero.
@@ -347,7 +354,10 @@ impl Menu {
         let Some((_, range)) = self.crafting_grid() else {
             return;
         };
-        let grid: Vec<ItemStack> = range.clone().map(|slot| self.get(inventory, slot)).collect();
+        let grid: Vec<ItemStack> = range
+            .clone()
+            .map(|slot| self.get(inventory, slot))
+            .collect();
         let remainders = crafting::remaining_items(&grid);
         for (offset, slot) in range.enumerate() {
             let current = grid[offset];
@@ -373,7 +383,9 @@ impl Menu {
     pub fn refresh(&mut self, env: &MenuEnv, inventory: &mut Inventory) {
         if let Some((width, range)) = self.crafting_grid() {
             let grid: Vec<ItemStack> = range.map(|slot| self.get(inventory, slot)).collect();
-            let found = env.recipes.and_then(|recipes| recipes.find_crafting(width, &grid));
+            let found = env
+                .recipes
+                .and_then(|recipes| recipes.find_crafting(width, &grid));
             self.station.recipe = found.as_ref().map(|found| found.index);
             let result = found.map_or(ItemStack::empty(), |found| found.result);
             self.set(inventory, 0, result);
@@ -457,7 +469,20 @@ impl Menu {
             _ if self.is_result(slot) => {
                 self.move_to(env, inventory, &mut stack, player_start, player_end, true)
             }
-            _ if !in_player => self.move_to(env, inventory, &mut stack, player_start, player_end, matches!(self.kind, MenuKind::Generic { .. } | MenuKind::Generic3x3 | MenuKind::Hopper | MenuKind::ShulkerBox)),
+            _ if !in_player => self.move_to(
+                env,
+                inventory,
+                &mut stack,
+                player_start,
+                player_end,
+                matches!(
+                    self.kind,
+                    MenuKind::Generic { .. }
+                        | MenuKind::Generic3x3
+                        | MenuKind::Hopper
+                        | MenuKind::ShulkerBox
+                ),
+            ),
             _ => {
                 let targets = self.quick_move_targets(env, stack);
                 let mut moved = false;
@@ -467,14 +492,30 @@ impl Menu {
                         break;
                     }
                 }
-                if !moved && !self.kind.is_workstation() && matches!(self.kind, MenuKind::Generic { .. } | MenuKind::Generic3x3 | MenuKind::Hopper | MenuKind::ShulkerBox) {
+                if !moved
+                    && !self.kind.is_workstation()
+                    && matches!(
+                        self.kind,
+                        MenuKind::Generic { .. }
+                            | MenuKind::Generic3x3
+                            | MenuKind::Hopper
+                            | MenuKind::ShulkerBox
+                    )
+                {
                     false
                 } else if !moved {
                     // Entre el inventario y la barra rápida.
                     if slot < hotbar_start {
                         self.move_to(env, inventory, &mut stack, hotbar_start, player_end, false)
                     } else {
-                        self.move_to(env, inventory, &mut stack, player_start, hotbar_start, false)
+                        self.move_to(
+                            env,
+                            inventory,
+                            &mut stack,
+                            player_start,
+                            hotbar_start,
+                            false,
+                        )
                     }
                 } else {
                     true
@@ -508,7 +549,10 @@ impl Menu {
     fn quick_move_targets(&self, env: &MenuEnv, stack: ItemStack) -> Vec<(usize, usize)> {
         let n = self.container.len();
         match self.kind {
-            MenuKind::Generic { .. } | MenuKind::Generic3x3 | MenuKind::Hopper | MenuKind::ShulkerBox => {
+            MenuKind::Generic { .. }
+            | MenuKind::Generic3x3
+            | MenuKind::Hopper
+            | MenuKind::ShulkerBox => {
                 vec![(0, n)]
             }
             MenuKind::Crafting => vec![(1, 10)],
@@ -670,7 +714,8 @@ impl Menu {
                         } else {
                             (clicked.count + 1) / 2
                         };
-                        if let Some(taken) = self.try_remove(env, inventory, slot, amount, i32::MAX) {
+                        if let Some(taken) = self.try_remove(env, inventory, slot, amount, i32::MAX)
+                        {
                             inventory.set_carried(taken);
                             self.on_take(env, inventory, slot, taken, outcome);
                         }
@@ -729,7 +774,8 @@ impl Menu {
                             self.set(inventory, slot, source);
                         }
                     }
-                } else if self.may_pickup(env, inventory, slot) && self.may_place(env, slot, source) {
+                } else if self.may_pickup(env, inventory, slot) && self.may_place(env, slot, source)
+                {
                     let limit = self.slot_limit(slot, source);
                     if source.count > limit {
                         self.set(inventory, slot, source.with_count(limit));
@@ -810,7 +856,9 @@ impl Menu {
                             continue;
                         }
                         let room = carried.max_stack_size() - carried.count;
-                        if let Some(taken) = self.try_remove(env, inventory, index, target.count, room) {
+                        if let Some(taken) =
+                            self.try_remove(env, inventory, index, target.count, room)
+                        {
                             self.on_take(env, inventory, index, taken, outcome);
                             carried = carried.with_count(carried.count + taken.count);
                         }
@@ -856,7 +904,8 @@ impl Menu {
             let slot = slot_index as usize;
             if self.can_quick_replace(inventory, slot, carried)
                 && self.may_place(env, slot, carried)
-                && (self.quickcraft_type == 2 || carried.count as usize > self.quickcraft_slots.len())
+                && (self.quickcraft_type == 2
+                    || carried.count as usize > self.quickcraft_slots.len())
                 && !self.is_result(slot)
                 && !self.quickcraft_slots.contains(&slot)
             {
@@ -877,7 +926,8 @@ impl Menu {
                 for slot in slots {
                     if self.can_quick_replace(inventory, slot, source)
                         && self.may_place(env, slot, source)
-                        && (self.quickcraft_type == 2 || source.count as usize >= self.quickcraft_slots.len())
+                        && (self.quickcraft_type == 2
+                            || source.count as usize >= self.quickcraft_slots.len())
                     {
                         let current = self.get(inventory, slot);
                         let carry = if current.is_empty() { 0 } else { current.count };
@@ -951,8 +1001,8 @@ impl Menu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::crafting::{Ingredient, Recipe, RecipeEntry, Template};
     use crate::domain::components::ComponentsRef;
+    use crate::domain::crafting::{Ingredient, Recipe, RecipeEntry, Template};
     use mc_registry::domain::item_registry::item_id;
 
     fn id(name: &str) -> i32 {

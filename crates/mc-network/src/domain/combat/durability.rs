@@ -24,7 +24,10 @@ fn build_durability() -> Vec<(&'static str, i32)> {
     let mut out: Vec<(&'static str, i32)> = Vec::new();
     for (prefix, material) in TOOL_MATERIALS {
         for kind in ["sword", "shovel", "pickaxe", "axe", "hoe", "spear"] {
-            out.push((Box::leak(format!("{prefix}_{kind}").into_boxed_str()), material.durability));
+            out.push((
+                Box::leak(format!("{prefix}_{kind}").into_boxed_str()),
+                material.durability,
+            ));
         }
     }
     out.extend([
@@ -92,7 +95,10 @@ fn build_stack_sizes() -> Vec<(&'static str, i32)> {
         "bamboo", "crimson", "warped",
     ] {
         out.push((Box::leak(format!("{wood}_sign").into_boxed_str()), 16));
-        out.push((Box::leak(format!("{wood}_hanging_sign").into_boxed_str()), 16));
+        out.push((
+            Box::leak(format!("{wood}_hanging_sign").into_boxed_str()),
+            16,
+        ));
     }
     out
 }
@@ -111,10 +117,16 @@ pub struct Wear {
 /// del objeto e `unbreakable`.
 pub fn wear(stack: ItemStack, amount: i32) -> Wear {
     if stack.is_empty() || amount <= 0 || !stack.is_damageable() {
-        return Wear { stack, broke: false };
+        return Wear {
+            stack,
+            broke: false,
+        };
     }
     let after = stack.damaged_by(amount);
-    Wear { stack: after, broke: after.is_empty() }
+    Wear {
+        stack: after,
+        broke: after.is_empty(),
+    }
 }
 
 #[cfg(test)]

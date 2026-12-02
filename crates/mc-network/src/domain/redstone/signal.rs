@@ -61,8 +61,17 @@ pub fn is_sturdy_top(state: i32) -> bool {
     // Bloques llenos que no conducen (piedra luminosa, redstone, observador, pistones...).
     matches!(
         name,
-        "redstone_block" | "observer" | "piston" | "sticky_piston" | "glowstone" | "sea_lantern"
-            | "tnt" | "redstone_lamp" | "target" | "dispenser" | "dropper"
+        "redstone_block"
+            | "observer"
+            | "piston"
+            | "sticky_piston"
+            | "glowstone"
+            | "sea_lantern"
+            | "tnt"
+            | "redstone_lamp"
+            | "target"
+            | "dispenser"
+            | "dropper"
     ) && block_state::get_bool(state, "extended") != Some(true)
 }
 
@@ -71,8 +80,14 @@ pub fn is_signal_source(state: i32) -> bool {
     let name = block_state::name(state);
     matches!(
         name,
-        "lever" | "redstone_torch" | "redstone_wall_torch" | "redstone_block" | "redstone_wire"
-            | "repeater" | "comparator" | "observer"
+        "lever"
+            | "redstone_torch"
+            | "redstone_wall_torch"
+            | "redstone_block"
+            | "redstone_wire"
+            | "repeater"
+            | "comparator"
+            | "observer"
     ) || block_state::in_tag(state, tag::BUTTONS)
         || block_state::in_tag(state, tag::PRESSURE_PLATES)
 }
@@ -168,7 +183,9 @@ impl<'a, V: SignalView + ?Sized> Signals<'a, V> {
                     0
                 }
             }
-            _ if block_state::in_tag(state, tag::BUTTONS) => on(block_state::get_bool(state, "powered")),
+            _ if block_state::in_tag(state, tag::BUTTONS) => {
+                on(block_state::get_bool(state, "powered"))
+            }
             _ if block_state::in_tag(state, tag::PRESSURE_PLATES) => plate_signal(state),
             _ => 0,
         }
@@ -192,7 +209,9 @@ impl<'a, V: SignalView + ?Sized> Signals<'a, V> {
                     0
                 }
             }
-            "redstone_wire" | "repeater" | "comparator" | "observer" => self.weak(position, state, dir),
+            "redstone_wire" | "repeater" | "comparator" | "observer" => {
+                self.weak(position, state, dir)
+            }
             _ if block_state::in_tag(state, tag::BUTTONS) => {
                 if attached_direction(state) == Some(dir) {
                     on(block_state::get_bool(state, "powered"))
@@ -200,7 +219,9 @@ impl<'a, V: SignalView + ?Sized> Signals<'a, V> {
                     0
                 }
             }
-            _ if dir == Facing::Up && block_state::in_tag(state, tag::PRESSURE_PLATES) => plate_signal(state),
+            _ if dir == Facing::Up && block_state::in_tag(state, tag::PRESSURE_PLATES) => {
+                plate_signal(state)
+            }
             _ => 0,
         }
     }
@@ -298,9 +319,15 @@ mod tests {
     fn a_torch_powers_the_block_above_strongly_and_not_its_support() {
         let mut blocks = HashMap::new();
         let torch = BlockCoord::new(0, 1, 0);
-        blocks.insert(BlockCoord::new(0, 0, 0), block_state::default_state("stone"));
+        blocks.insert(
+            BlockCoord::new(0, 0, 0),
+            block_state::default_state("stone"),
+        );
         blocks.insert(torch, block_state::default_state("redstone_torch"));
-        blocks.insert(BlockCoord::new(0, 2, 0), block_state::default_state("stone"));
+        blocks.insert(
+            BlockCoord::new(0, 2, 0),
+            block_state::default_state("stone"),
+        );
         let world = view(&blocks);
         let signals = Signals::new(&world);
         // El soporte (debajo) no recibe nada de la antorcha.
@@ -318,13 +345,13 @@ mod tests {
         let mut blocks = HashMap::new();
         let lever = block_state::default_state("lever");
         // Palanca en el suelo, encendida, sobre piedra.
-        let floor_lever = block_state::with_bool(
-            block_state::with(lever, "face", "floor"),
-            "powered",
-            true,
-        );
+        let floor_lever =
+            block_state::with_bool(block_state::with(lever, "face", "floor"), "powered", true);
         blocks.insert(BlockCoord::new(0, 1, 0), floor_lever);
-        blocks.insert(BlockCoord::new(0, 0, 0), block_state::default_state("stone"));
+        blocks.insert(
+            BlockCoord::new(0, 0, 0),
+            block_state::default_state("stone"),
+        );
         let world = view(&blocks);
         let signals = Signals::new(&world);
         assert_eq!(signals.direct_signal_to(BlockCoord::new(0, 0, 0)), 15);

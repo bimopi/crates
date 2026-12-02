@@ -121,7 +121,8 @@ pub struct PortalShape {
 
 impl PortalShape {
     pub fn is_valid(&self) -> bool {
-        (MIN_WIDTH..=MAX_WIDTH).contains(&self.width) && (MIN_HEIGHT..=MAX_HEIGHT).contains(&self.height)
+        (MIN_WIDTH..=MAX_WIDTH).contains(&self.width)
+            && (MIN_HEIGHT..=MAX_HEIGHT).contains(&self.height)
     }
 
     /// `PortalShape.isComplete`: todo el interior es portal.
@@ -149,7 +150,12 @@ impl PortalShape {
 }
 
 /// `PortalShape.findAnyShape`.
-pub fn find_any_shape(get: &impl Fn(BlockCoord) -> i32, position: BlockCoord, axis: Axis, min_y: i32) -> PortalShape {
+pub fn find_any_shape(
+    get: &impl Fn(BlockCoord) -> i32,
+    position: BlockCoord,
+    axis: Axis,
+    min_y: i32,
+) -> PortalShape {
     let right = axis.right();
     let empty = |bottom_left| PortalShape {
         axis,
@@ -205,7 +211,11 @@ fn bottom_left(
 }
 
 /// `getDistanceUntilEdgeAboveFrame`.
-fn distance_until_edge(get: &impl Fn(BlockCoord) -> i32, position: BlockCoord, direction: (i32, i32)) -> i32 {
+fn distance_until_edge(
+    get: &impl Fn(BlockCoord) -> i32,
+    position: BlockCoord,
+    direction: (i32, i32),
+) -> i32 {
     for width in 0..=MAX_WIDTH {
         let cell = moved(position, direction, width);
         let state = get(cell);
@@ -220,7 +230,12 @@ fn distance_until_edge(get: &impl Fn(BlockCoord) -> i32, position: BlockCoord, d
 }
 
 /// `calculateHeight`: la altura del interior y cuántas casillas son ya portal.
-fn height_of(get: &impl Fn(BlockCoord) -> i32, bottom_left: BlockCoord, right: (i32, i32), width: i32) -> (i32, i32) {
+fn height_of(
+    get: &impl Fn(BlockCoord) -> i32,
+    bottom_left: BlockCoord,
+    right: (i32, i32),
+    width: i32,
+) -> (i32, i32) {
     let mut portal_blocks = 0;
     let mut height = MAX_HEIGHT;
     'rows: for up in 0..MAX_HEIGHT {
@@ -286,7 +301,9 @@ pub fn spiral_around(center: BlockCoord, radius: i32) -> Vec<BlockCoord> {
 /// `canPortalReplaceBlock`: reemplazable y sin fluido. Se toma como reemplazable lo
 /// que no bloquea el movimiento (aire, hierba, flores, nieve fina...).
 fn can_replace(state: i32) -> bool {
-    !fluid::is_fluid(state) && !heightmap::blocks_motion(state) && !heightmap::is_motion_blocking(state)
+    !fluid::is_fluid(state)
+        && !heightmap::blocks_motion(state)
+        && !heightmap::is_motion_blocking(state)
 }
 
 /// `isSolid`: bloquea el movimiento.
@@ -305,7 +322,13 @@ pub struct PortalWorld<'a> {
 }
 
 impl PortalWorld<'_> {
-    fn can_host_frame(&self, origin: BlockCoord, direction: (i32, i32), clockwise: (i32, i32), offset: i32) -> bool {
+    fn can_host_frame(
+        &self,
+        origin: BlockCoord,
+        direction: (i32, i32),
+        clockwise: (i32, i32),
+        offset: i32,
+    ) -> bool {
         for width in -1..3 {
             for height in -1..4 {
                 let cell = origin.offset((
@@ -329,7 +352,11 @@ impl PortalWorld<'_> {
 /// `PortalForcer.createPortal`: busca dónde cabe un portal de 2×3 cerca de `origin` y
 /// devuelve su esquina inferior y los bloques que hay que poner. Si no cabe en ningún
 /// sitio, lo hace flotando con una plataforma de obsidiana de 3×2.
-pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Option<(BlockCoord, Vec<(BlockCoord, i32)>)> {
+pub fn create_portal(
+    world: &PortalWorld,
+    origin: BlockCoord,
+    axis: Axis,
+) -> Option<(BlockCoord, Vec<(BlockCoord, i32)>)> {
     let direction = axis.step();
     let clockwise = axis.clockwise();
     let mut best_full: Option<(i64, BlockCoord)> = None;
@@ -343,13 +370,17 @@ pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Opt
         dx * dx + dy * dy + dz * dz
     };
     for column in spiral_around(origin, 16) {
-        let height = world.max_placeable_y.min((world.motion_blocking)(column.x, column.z));
+        let height = world
+            .max_placeable_y
+            .min((world.motion_blocking)(column.x, column.z));
         let mut y = height;
         while y >= world.min_y {
             let cell = BlockCoord::new(column.x, y, column.z);
             if can_replace((world.get)(cell)) {
                 let first_empty = y;
-                while y > world.min_y && can_replace((world.get)(BlockCoord::new(column.x, y - 1, column.z))) {
+                while y > world.min_y
+                    && can_replace((world.get)(BlockCoord::new(column.x, y - 1, column.z)))
+                {
                     y -= 1;
                 }
                 if y + 4 <= world.max_placeable_y {
@@ -364,7 +395,8 @@ pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Opt
                             {
                                 best_full = Some((d, base));
                             }
-                            if best_full.is_none() && best_partial.is_none_or(|(best, _)| best > d) {
+                            if best_full.is_none() && best_partial.is_none_or(|(best, _)| best > d)
+                            {
                                 best_partial = Some((d, base));
                             }
                         }
@@ -391,7 +423,11 @@ pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Opt
             for side in -1..2 {
                 for width in 0..2 {
                     for height in -1..3 {
-                        let state = if height < 0 { OBSIDIAN } else { BLOCK_STATE_AIR };
+                        let state = if height < 0 {
+                            OBSIDIAN
+                        } else {
+                            BLOCK_STATE_AIR
+                        };
                         let cell = corner.offset((
                             width * direction.0 + side * clockwise.0,
                             height,
@@ -407,14 +443,20 @@ pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Opt
     for width in -1..3 {
         for height in -1..4 {
             if width == -1 || width == 2 || height == -1 || height == 3 {
-                changes.push((corner.offset((width * direction.0, height, width * direction.1)), OBSIDIAN));
+                changes.push((
+                    corner.offset((width * direction.0, height, width * direction.1)),
+                    OBSIDIAN,
+                ));
             }
         }
     }
     let portal = portal_state(axis);
     for width in 0..2 {
         for height in 0..3 {
-            changes.push((corner.offset((width * direction.0, height, width * direction.1)), portal));
+            changes.push((
+                corner.offset((width * direction.0, height, width * direction.1)),
+                portal,
+            ));
         }
     }
     Some((corner, changes))
@@ -422,7 +464,11 @@ pub fn create_portal(world: &PortalWorld, origin: BlockCoord, axis: Axis) -> Opt
 
 /// `PortalForcer.findClosestPortalPosition`: el bloque de portal más cercano dentro del
 /// cuadrado de radio `radius` (sin límite vertical); a igual distancia, el más bajo.
-pub fn closest_portal(portals: impl Iterator<Item = BlockCoord>, center: BlockCoord, radius: i32) -> Option<BlockCoord> {
+pub fn closest_portal(
+    portals: impl Iterator<Item = BlockCoord>,
+    center: BlockCoord,
+    radius: i32,
+) -> Option<BlockCoord> {
     portals
         .filter(|p| (p.x - center.x).abs() <= radius && (p.z - center.z).abs() <= radius)
         .min_by_key(|p| {
@@ -439,7 +485,11 @@ pub fn closest_portal(portals: impl Iterator<Item = BlockCoord>, center: BlockCo
 /// centro del rectángulo de portal, a ras de su suelo.
 pub fn arrival_point(get: &impl Fn(BlockCoord) -> i32, portal: BlockCoord) -> (f64, f64, f64) {
     let Some(axis) = portal_axis(get(portal)) else {
-        return (f64::from(portal.x) + 0.5, f64::from(portal.y), f64::from(portal.z) + 0.5);
+        return (
+            f64::from(portal.x) + 0.5,
+            f64::from(portal.y),
+            f64::from(portal.z) + 0.5,
+        );
     };
     let mut bottom = portal;
     while portal_axis(get(bottom.offset((0, -1, 0)))) == Some(axis) {
@@ -489,14 +539,16 @@ mod tests {
     fn un_marco_de_cuatro_por_cinco_se_enciende() {
         let blocks = frame(BlockCoord::new(10, 64, 5), 2, 3);
         let get = getter(&blocks);
-        let shape = find_empty_shape(&get, BlockCoord::new(10, 64, 5), Axis::X, -64).expect("marco");
+        let shape =
+            find_empty_shape(&get, BlockCoord::new(10, 64, 5), Axis::X, -64).expect("marco");
         assert_eq!(shape.axis, Axis::X);
         assert_eq!((shape.width, shape.height), (2, 3));
         assert_eq!(shape.portal_blocks().len(), 6);
         // `rightDir` es el oeste: la esquina es la casilla de más al este.
         assert_eq!(shape.bottom_left, BlockCoord::new(11, 64, 5));
         // Desde cualquier casilla del interior se encuentra el mismo marco.
-        let other = find_empty_shape(&get, BlockCoord::new(11, 66, 5), Axis::Z, -64).expect("marco");
+        let other =
+            find_empty_shape(&get, BlockCoord::new(11, 66, 5), Axis::Z, -64).expect("marco");
         assert_eq!(other.bottom_left, shape.bottom_left);
     }
 
@@ -522,13 +574,22 @@ mod tests {
     #[test]
     fn romper_el_marco_apaga_el_portal() {
         let mut blocks = frame(BlockCoord::new(0, 64, 0), 2, 3);
-        let shape = find_empty_shape(&getter(&blocks), BlockCoord::new(0, 64, 0), Axis::X, -64).expect("marco");
+        let shape = find_empty_shape(&getter(&blocks), BlockCoord::new(0, 64, 0), Axis::X, -64)
+            .expect("marco");
         for (cell, state) in shape.portal_blocks() {
             blocks.insert(cell, state);
         }
-        assert!(portal_survives(&getter(&blocks), BlockCoord::new(0, 65, 0), -64));
+        assert!(portal_survives(
+            &getter(&blocks),
+            BlockCoord::new(0, 65, 0),
+            -64
+        ));
         blocks.remove(&BlockCoord::new(2, 65, 0));
-        assert!(!portal_survives(&getter(&blocks), BlockCoord::new(0, 65, 0), -64));
+        assert!(!portal_survives(
+            &getter(&blocks),
+            BlockCoord::new(0, 65, 0),
+            -64
+        ));
     }
 
     #[test]
@@ -550,9 +611,16 @@ mod tests {
             min_y: -64,
             max_placeable_y: 319,
         };
-        let (corner, changes) = create_portal(&world, BlockCoord::new(0, 64, 0), Axis::X).expect("portal");
+        let (corner, changes) =
+            create_portal(&world, BlockCoord::new(0, 64, 0), Axis::X).expect("portal");
         assert_eq!(corner.y, 64, "sobre el suelo");
-        assert_eq!(changes.iter().filter(|(_, s)| *s == NETHER_PORTAL_X).count(), 6);
+        assert_eq!(
+            changes
+                .iter()
+                .filter(|(_, s)| *s == NETHER_PORTAL_X)
+                .count(),
+            6
+        );
         assert_eq!(changes.iter().filter(|(_, s)| *s == OBSIDIAN).count(), 14);
         // Todo aire: se crea flotando con plataforma.
         let air = |_: BlockCoord| BLOCK_STATE_AIR;
@@ -562,9 +630,12 @@ mod tests {
             min_y: 0,
             max_placeable_y: 127,
         };
-        let (corner, changes) = create_portal(&world, BlockCoord::new(5, 30, 5), Axis::Z).expect("portal");
+        let (corner, changes) =
+            create_portal(&world, BlockCoord::new(5, 30, 5), Axis::Z).expect("portal");
         assert_eq!(corner.y, 70);
-        assert!(changes.iter().any(|&(cell, state)| cell == corner.offset((0, -1, 0)) && state == OBSIDIAN));
+        assert!(changes
+            .iter()
+            .any(|&(cell, state)| cell == corner.offset((0, -1, 0)) && state == OBSIDIAN));
     }
 
     #[test]
@@ -577,13 +648,17 @@ mod tests {
         ];
         let found = closest_portal(portals.iter().copied(), BlockCoord::new(0, 70, 0), 128);
         assert_eq!(found, Some(BlockCoord::new(10, 60, 0)));
-        assert_eq!(closest_portal(portals.iter().copied(), BlockCoord::new(1000, 70, 0), 16), None);
+        assert_eq!(
+            closest_portal(portals.iter().copied(), BlockCoord::new(1000, 70, 0), 16),
+            None
+        );
     }
 
     #[test]
     fn se_llega_al_centro_del_portal() {
         let mut blocks = frame(BlockCoord::new(0, 64, 0), 2, 3);
-        let shape = find_empty_shape(&getter(&blocks), BlockCoord::new(0, 64, 0), Axis::X, -64).expect("marco");
+        let shape = find_empty_shape(&getter(&blocks), BlockCoord::new(0, 64, 0), Axis::X, -64)
+            .expect("marco");
         for (cell, state) in shape.portal_blocks() {
             blocks.insert(cell, state);
         }

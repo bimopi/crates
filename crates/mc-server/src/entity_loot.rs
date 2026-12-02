@@ -81,11 +81,10 @@ fn weapon_snapshot(stack: ItemStack) -> Option<ToolSnapshot> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     fn drops() -> Option<LootBlockDrops> {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../original/src/data/minecraft");
-        root.is_dir().then(|| LootBlockDrops::load(&root).expect("carga").0)
+        let root = mc_network::adapters::data_pack::game_data_dir()?;
+        Some(LootBlockDrops::load(&root).expect("carga").0)
     }
 
     fn death<'a>(kind: &'a str, by_player: bool, on_fire: bool) -> EntityDeath<'a> {

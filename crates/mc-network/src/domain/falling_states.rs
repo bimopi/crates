@@ -14,4 +14,3 @@ pub const FALLING_ENTITY_TYPE: i32 = 52;
 pub fn is_falling(state: i32) -> bool {
     FALLING_STATES.binary_search(&state).is_ok()
 }
-

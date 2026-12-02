@@ -113,7 +113,9 @@ fn read_packet(stream: &mut TcpStream, compressed: bool) -> (u32, usize, usize) 
 fn join_time_against_the_running_server() {
     let mut stream = TcpStream::connect("127.0.0.1:25565").unwrap();
     stream.set_nodelay(true).unwrap();
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(120))).unwrap();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(120)))
+        .unwrap();
 
     let mut handshake = Vec::new();
     varint(&mut handshake, 777);

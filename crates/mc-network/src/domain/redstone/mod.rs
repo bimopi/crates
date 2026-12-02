@@ -174,7 +174,11 @@ fn connecting_side<V: SignalView + ?Sized>(
         let placeable_above = block_state::name(relative_state).ends_with("_trapdoor")
             || is_sturdy_top(relative_state);
         if placeable_above && should_connect(view.state_at(relative.offset((0, 1, 0))), None) {
-            return if is_conductor(relative_state) { "up" } else { "side" };
+            return if is_conductor(relative_state) {
+                "up"
+            } else {
+                "side"
+            };
         }
     }
     let connects = should_connect(relative_state, Some(dir))
@@ -191,12 +195,18 @@ fn connecting_side<V: SignalView + ?Sized>(
 /// siendo punto; con una sola conexión la línea se prolonga al lado contrario y sin
 /// ninguna queda en cruz.
 pub fn connection_state<V: SignalView + ?Sized>(view: &V, position: BlockCoord, state: i32) -> i32 {
-    let sides = |state: i32| Facing::HORIZONTAL.map(|dir| block_state::get(state, dir.name()) != Some("none"));
+    let sides = |state: i32| {
+        Facing::HORIZONTAL.map(|dir| block_state::get(state, dir.name()) != Some("none"))
+    };
     let was_dot = sides(state).iter().all(|connected| !connected);
     let can_connect_up = !is_conductor(view.state_at(position.offset((0, 1, 0))));
     let mut result = state;
     for dir in Facing::HORIZONTAL {
-        result = block_state::with(result, dir.name(), connecting_side(view, position, dir, can_connect_up));
+        result = block_state::with(
+            result,
+            dir.name(),
+            connecting_side(view, position, dir, can_connect_up),
+        );
     }
     let [north, east, south, west] = sides(result);
     if was_dot && !(north || east || south || west) {
@@ -225,16 +235,18 @@ pub fn placed_wire(state: i32) -> i32 {
     if !is_wire(state) {
         return state;
     }
-    Facing::HORIZONTAL
-        .into_iter()
-        .fold(state, |result, dir| block_state::with(result, dir.name(), "side"))
+    Facing::HORIZONTAL.into_iter().fold(state, |result, dir| {
+        block_state::with(result, dir.name(), "side")
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::domain::flat_world::BLOCK_STATE_AIR;
-    use crate::domain::redstone_states::{wire_power, wire_state, LEVER_POWERED, LEVER_UNPOWERED, WIRE_STATES};
+    use crate::domain::redstone_states::{
+        wire_power, wire_state, LEVER_POWERED, LEVER_UNPOWERED, WIRE_STATES,
+    };
 
     type World = HashMap<BlockCoord, i32>;
 

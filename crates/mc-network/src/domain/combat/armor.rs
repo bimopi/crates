@@ -133,7 +133,10 @@ mod tests {
         let totals = totals(&set);
         assert_eq!(totals.defense, 20.0);
         assert_eq!(totals.toughness, 8.0);
-        assert_eq!(armor_piece(item("diamond_chestplate")).unwrap().durability, 528);
+        assert_eq!(
+            armor_piece(item("diamond_chestplate")).unwrap().durability,
+            528
+        );
         assert_eq!(armor_piece(item("leather_helmet")).unwrap().durability, 55);
     }
 

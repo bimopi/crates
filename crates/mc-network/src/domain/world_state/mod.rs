@@ -5,8 +5,7 @@ use std::time::{Duration, Instant};
 use super::block_items;
 use super::falling_states::is_falling;
 use super::flat_world::{
-    chunk_coord, BLOCK_STATE_AIR, BLOCK_STATE_STONE, MIN_Y,
-    SECTION_COUNT, WORLD_HEIGHT,
+    chunk_coord, BLOCK_STATE_AIR, BLOCK_STATE_STONE, MIN_Y, SECTION_COUNT, WORLD_HEIGHT,
 };
 use super::fluid;
 use super::light::{self, ChunkLight};
@@ -317,7 +316,10 @@ mod tests {
         // Un chunk con ediciones lejos de todos: se conserva él y sus vecinos.
         world.set_block_state(BlockCoord::new(0, 90, 0), BLOCK_STATE_STONE);
         // Por debajo del tope no se libera nada.
-        assert_eq!(world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO, before), 0);
+        assert_eq!(
+            world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO, before),
+            0
+        );
         let freed = world.evict_far_terrain(&[(1000.0, 1000.0)], 2, Duration::ZERO, 0);
         assert!(freed > 0);
         assert!(world.has_terrain(0, 0));
@@ -336,7 +338,10 @@ mod tests {
         assert!(world.set_block_state(cell, BLOCK_STATE_STONE));
         assert!(world.chunk_is_edited(0, 0));
         assert!(world.set_block_state(cell, original));
-        assert!(!world.chunk_is_edited(0, 0), "el chunk vuelve a ser terreno puro");
+        assert!(
+            !world.chunk_is_edited(0, 0),
+            "el chunk vuelve a ser terreno puro"
+        );
         assert_eq!(world.overrides().count(), 0);
         assert_eq!(world.block_state(cell), original);
     }
@@ -352,8 +357,10 @@ mod tests {
         // La hora viaja con el siguiente guardado real.
         world.set_block_state(BlockCoord::new(0, 90, 0), BLOCK_STATE_STONE);
         assert!(world.take_dirty());
-        assert!(crate::adapters::world_file::render(&world).starts_with("@time 20
-"));
+        assert!(crate::adapters::world_file::render(&world).starts_with(
+            "@time 20
+"
+        ));
     }
 
     #[test]
@@ -421,8 +428,8 @@ mod tests {
     fn breaking_a_door_support_removes_both_halves_and_drops_one_door() {
         let mut world = WorldState::flat();
         let lower = BlockCoord::new(2, 64, 2);
-        let (lower_state, upper_state) = super::super::neighbor_updates::door_placement(889, 0.0)
-            .expect("puerta de roble");
+        let (lower_state, upper_state) =
+            super::super::neighbor_updates::door_placement(889, 0.0).expect("puerta de roble");
         world.set_block_state(lower, lower_state);
         world.set_block_state(lower.offset((0, 1, 0)), upper_state);
         assert!(world.step_neighbor_updates().is_empty());
@@ -636,7 +643,10 @@ mod tests {
         world.set_block_state(BlockCoord::new(0, 70, 0), sand());
         let started = world.check_falling(7, BlockCoord::new(0, 70, 0));
         assert_eq!(started, Some((7, sand(), 0.5, 70.0, 0.5)));
-        assert_eq!(world.block_state(BlockCoord::new(0, 70, 0)), BLOCK_STATE_AIR);
+        assert_eq!(
+            world.block_state(BlockCoord::new(0, 70, 0)),
+            BLOCK_STATE_AIR
+        );
         assert_eq!(world.falling().len(), 1);
         // Apoyada en la piedra del suelo no cae.
         world.set_block_state(BlockCoord::new(1, 64, 0), sand());
@@ -743,7 +753,10 @@ mod tests {
         let mut world = WorldState::flat();
         // Sobre suelo: se derrama a los cuatro lados.
         let source = BlockCoord::new(0, 80, 0);
-        world.set_block_state(BlockCoord::new(0, 79, 0), crate::domain::flat_world::BLOCK_STATE_STONE);
+        world.set_block_state(
+            BlockCoord::new(0, 79, 0),
+            crate::domain::flat_world::BLOCK_STATE_STONE,
+        );
         world.set_block_state(source, fluid::WATER);
         world.wake_fluid(source);
         let changes = world.step_fluids();
@@ -781,7 +794,10 @@ mod tests {
         assert_eq!(states.len(), SECTION_COUNT * 4096);
         assert_eq!(states[0], fluid::LAVA);
         assert_eq!(states[top_index], fluid::WATER);
-        assert_eq!(states[top_index - 1], crate::domain::flat_world::BLOCK_STATE_STONE);
+        assert_eq!(
+            states[top_index - 1],
+            crate::domain::flat_world::BLOCK_STATE_STONE
+        );
         assert!(world.chunk_is_edited(-2, -1));
         assert!(!world.chunk_is_edited(-1, -1));
     }
@@ -790,11 +806,17 @@ mod tests {
     fn removing_the_source_lets_the_water_dry_up() {
         let mut world = WorldState::flat();
         let source = BlockCoord::new(4, 80, 4);
-        world.set_block_state(BlockCoord::new(4, 79, 4), crate::domain::flat_world::BLOCK_STATE_STONE);
+        world.set_block_state(
+            BlockCoord::new(4, 79, 4),
+            crate::domain::flat_world::BLOCK_STATE_STONE,
+        );
         world.set_block_state(source, fluid::WATER);
         world.wake_fluid(source);
         world.step_fluids();
-        assert_eq!(world.block_state(source.offset((0, 0, 1))), fluid::WATER + 1);
+        assert_eq!(
+            world.block_state(source.offset((0, 0, 1))),
+            fluid::WATER + 1
+        );
         // Sin fuente, el agua que fluía se seca.
         world.set_block_state(source, BLOCK_STATE_AIR);
         world.wake_fluid(source);
@@ -847,9 +869,17 @@ mod tests {
         }
         // El primer descenso sigue mojado, pero no reinicia un charco de radio 7
         // ni llega al último peldaño.
-        assert!(fluid::is_water(world.block_state(BlockCoord::new(1, 90, 0))));
-        assert_eq!(world.block_state(BlockCoord::new(1, 90, 8)), BLOCK_STATE_AIR);
-        assert_eq!(world.block_state(BlockCoord::new(15, 76, 0)), BLOCK_STATE_AIR);
+        assert!(fluid::is_water(
+            world.block_state(BlockCoord::new(1, 90, 0))
+        ));
+        assert_eq!(
+            world.block_state(BlockCoord::new(1, 90, 8)),
+            BLOCK_STATE_AIR
+        );
+        assert_eq!(
+            world.block_state(BlockCoord::new(15, 76, 0)),
+            BLOCK_STATE_AIR
+        );
     }
 
     #[test]
@@ -858,7 +888,10 @@ mod tests {
         let mut world = WorldState::flat();
         for x in -20..=20 {
             for z in -20..=20 {
-                world.set_block_state(BlockCoord::new(x, 79, z), crate::domain::flat_world::BLOCK_STATE_STONE);
+                world.set_block_state(
+                    BlockCoord::new(x, 79, z),
+                    crate::domain::flat_world::BLOCK_STATE_STONE,
+                );
             }
         }
         let source = BlockCoord::new(0, 80, 0);
@@ -883,7 +916,10 @@ mod tests {
     fn a_lava_source_flows_the_same_way() {
         let mut world = WorldState::flat();
         let source = BlockCoord::new(-3, 80, -3);
-        world.set_block_state(BlockCoord::new(-3, 79, -3), crate::domain::flat_world::BLOCK_STATE_STONE);
+        world.set_block_state(
+            BlockCoord::new(-3, 79, -3),
+            crate::domain::flat_world::BLOCK_STATE_STONE,
+        );
         world.set_block_state(source, fluid::LAVA);
         world.wake_fluid(source);
         world.step_fluids();
@@ -905,7 +941,10 @@ mod tests {
         world.set_block_state(BlockCoord::new(0, 80, 0), fluid::LAVA);
         world.set_block_state(BlockCoord::new(1, 80, 0), fluid::WATER);
         world.step_fluids();
-        assert_eq!(world.block_state(BlockCoord::new(0, 80, 0)), fluid::OBSIDIAN);
+        assert_eq!(
+            world.block_state(BlockCoord::new(0, 80, 0)),
+            fluid::OBSIDIAN
+        );
 
         let mut world = WorldState::flat();
         world.set_block_state(BlockCoord::new(0, 79, 0), BLOCK_STATE_STONE);
@@ -924,7 +963,10 @@ mod tests {
         world.set_block_state(BlockCoord::new(0, 80, 0), fluid::WATER);
         world.set_block_state(BlockCoord::new(0, 81, 0), fluid::LAVA);
         world.step_fluids();
-        assert_eq!(world.block_state(BlockCoord::new(0, 80, 0)), BLOCK_STATE_STONE);
+        assert_eq!(
+            world.block_state(BlockCoord::new(0, 80, 0)),
+            BLOCK_STATE_STONE
+        );
         assert_eq!(world.block_state(BlockCoord::new(0, 81, 0)), fluid::LAVA);
     }
 

@@ -39,8 +39,10 @@ pub struct BlockStates {
 
 impl BlockStates {
     pub fn load(path: &Path) -> Result<Self, String> {
-        let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
-        let value: serde_json::Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
+        let text = std::fs::read_to_string(path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let value: serde_json::Value =
+            serde_json::from_str(&text).map_err(|error| error.to_string())?;
         let object = value.as_object().ok_or("blocks.json no es un objeto")?;
         let mut blocks = HashMap::new();
         let mut defaults = HashMap::new();
@@ -55,7 +57,10 @@ impl BlockStates {
                     .and_then(serde_json::Value::as_i64)
                     .ok_or("estado sin id")? as i32;
                 let mut props = HashMap::new();
-                if let Some(properties) = state.get("properties").and_then(serde_json::Value::as_object) {
+                if let Some(properties) = state
+                    .get("properties")
+                    .and_then(serde_json::Value::as_object)
+                {
                     for (key, value) in properties {
                         if let Some(text) = value.as_str() {
                             props.insert(key.clone(), text.to_owned());
@@ -92,9 +97,15 @@ impl BlockStates {
                 return Ok(*default);
             }
         }
-        let states = self.blocks.get(name).ok_or_else(|| format!("bloque desconocido: {name}"))?;
+        let states = self
+            .blocks
+            .get(name)
+            .ok_or_else(|| format!("bloque desconocido: {name}"))?;
         for (candidate, id) in states {
-            if props.iter().all(|(key, value)| candidate.get(key) == Some(value)) {
+            if props
+                .iter()
+                .all(|(key, value)| candidate.get(key) == Some(value))
+            {
                 return Ok(*id);
             }
         }
@@ -130,7 +141,10 @@ impl VerticalAnchor {
         if let Some(y) = object.get("absolute").and_then(serde_json::Value::as_i64) {
             return Ok(VerticalAnchor::Absolute(y as i32));
         }
-        if let Some(y) = object.get("above_bottom").and_then(serde_json::Value::as_i64) {
+        if let Some(y) = object
+            .get("above_bottom")
+            .and_then(serde_json::Value::as_i64)
+        {
             return Ok(VerticalAnchor::AboveBottom(y as i32));
         }
         if let Some(y) = object.get("below_top").and_then(serde_json::Value::as_i64) {
@@ -277,7 +291,9 @@ fn parse_rule(value: &serde_json::Value) -> Result<RawRule, String> {
                 "bandlands" => Ok(RawRule::Bandlands),
                 "condition" => Ok(RawRule::Condition(
                     parse_condition(object.get("if_true").ok_or("condition sin if_true")?)?,
-                    Box::new(parse_rule(object.get("then_run").ok_or("condition sin then_run")?)?),
+                    Box::new(parse_rule(
+                        object.get("then_run").ok_or("condition sin then_run")?,
+                    )?),
                 )),
                 "sequence" => {
                     let list = object
@@ -285,7 +301,9 @@ fn parse_rule(value: &serde_json::Value) -> Result<RawRule, String> {
                         .and_then(serde_json::Value::as_array)
                         .ok_or("sequence sin lista")?;
                     Ok(RawRule::Sequence(
-                        list.iter().map(parse_rule).collect::<Result<Vec<RawRule>, String>>()?,
+                        list.iter()
+                            .map(parse_rule)
+                            .collect::<Result<Vec<RawRule>, String>>()?,
                     ))
                 }
                 "ore_vein" => Ok(RawRule::OreVein {
@@ -293,9 +311,18 @@ fn parse_rule(value: &serde_json::Value) -> Result<RawRule, String> {
                     raw_ore_block: string_field(object, "raw_ore_block")?,
                     filler_block: string_field(object, "filler_block")?,
                     raw_ore_chance: number_field(object, "raw_ore_chance")? as f32,
-                    density: object.get("density").cloned().ok_or("ore_vein sin density")?,
-                    richness: object.get("richness").cloned().ok_or("ore_vein sin richness")?,
-                    filler_gap: object.get("filler_gap").cloned().ok_or("ore_vein sin filler_gap")?,
+                    density: object
+                        .get("density")
+                        .cloned()
+                        .ok_or("ore_vein sin density")?,
+                    richness: object
+                        .get("richness")
+                        .cloned()
+                        .ok_or("ore_vein sin richness")?,
+                    filler_gap: object
+                        .get("filler_gap")
+                        .cloned()
+                        .ok_or("ore_vein sin filler_gap")?,
                 }),
                 other => Err(format!("regla desconocida: {other}")),
             }
@@ -353,17 +380,23 @@ fn parse_condition(value: &serde_json::Value) -> Result<RawCondition, String> {
                     add_stone_depth: bool_field(object, "add_stone_depth")?,
                 }),
                 "y_above" => Ok(RawCondition::YAbove {
-                    anchor: VerticalAnchor::parse(object.get("anchor").ok_or("y_above sin anchor")?)?,
+                    anchor: VerticalAnchor::parse(
+                        object.get("anchor").ok_or("y_above sin anchor")?,
+                    )?,
                     surface_depth_multiplier: int_field(object, "surface_depth_multiplier")?,
                     add_stone_depth: bool_field(object, "add_stone_depth")?,
                 }),
                 "vertical_gradient" => Ok(RawCondition::VerticalGradient {
                     random_name: string_field(object, "random_name")?,
                     true_at_and_below: VerticalAnchor::parse(
-                        object.get("true_at_and_below").ok_or("sin true_at_and_below")?,
+                        object
+                            .get("true_at_and_below")
+                            .ok_or("sin true_at_and_below")?,
                     )?,
                     false_at_and_above: VerticalAnchor::parse(
-                        object.get("false_at_and_above").ok_or("sin false_at_and_above")?,
+                        object
+                            .get("false_at_and_above")
+                            .ok_or("sin false_at_and_above")?,
                     )?,
                 }),
                 other => Err(format!("condición desconocida: {other}")),
@@ -373,7 +406,10 @@ fn parse_condition(value: &serde_json::Value) -> Result<RawCondition, String> {
     }
 }
 
-fn string_field(object: &serde_json::Map<String, serde_json::Value>, name: &str) -> Result<String, String> {
+fn string_field(
+    object: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Result<String, String> {
     object
         .get(name)
         .and_then(serde_json::Value::as_str)
@@ -381,14 +417,20 @@ fn string_field(object: &serde_json::Map<String, serde_json::Value>, name: &str)
         .ok_or_else(|| format!("falta \"{name}\""))
 }
 
-fn number_field(object: &serde_json::Map<String, serde_json::Value>, name: &str) -> Result<f64, String> {
+fn number_field(
+    object: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Result<f64, String> {
     object
         .get(name)
         .and_then(serde_json::Value::as_f64)
         .ok_or_else(|| format!("\"{name}\" no es un número"))
 }
 
-fn int_field(object: &serde_json::Map<String, serde_json::Value>, name: &str) -> Result<i32, String> {
+fn int_field(
+    object: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Result<i32, String> {
     object
         .get(name)
         .and_then(serde_json::Value::as_i64)
@@ -396,7 +438,10 @@ fn int_field(object: &serde_json::Map<String, serde_json::Value>, name: &str) ->
         .ok_or_else(|| format!("\"{name}\" no es un entero"))
 }
 
-fn bool_field(object: &serde_json::Map<String, serde_json::Value>, name: &str) -> Result<bool, String> {
+fn bool_field(
+    object: &serde_json::Map<String, serde_json::Value>,
+    name: &str,
+) -> Result<bool, String> {
     object
         .get(name)
         .and_then(serde_json::Value::as_bool)
@@ -475,7 +520,9 @@ impl Resolver<'_> {
             RawRule::Block(spec) => Ok(Rule::Block(self.blocks.resolve(spec)?)),
             RawRule::Bandlands => Ok(Rule::Bandlands),
             RawRule::Sequence(list) => Ok(Rule::Sequence(
-                list.iter().map(|entry| self.rule(entry, stack)).collect::<Result<Vec<Rule>, String>>()?,
+                list.iter()
+                    .map(|entry| self.rule(entry, stack))
+                    .collect::<Result<Vec<Rule>, String>>()?,
             )),
             RawRule::Condition(condition, then_run) => Ok(Rule::Condition {
                 condition: self.condition(condition, stack)?,
@@ -501,7 +548,11 @@ impl Resolver<'_> {
         }
     }
 
-    fn condition(&mut self, raw: &RawCondition, stack: &mut Vec<String>) -> Result<Condition, String> {
+    fn condition(
+        &mut self,
+        raw: &RawCondition,
+        stack: &mut Vec<String>,
+    ) -> Result<Condition, String> {
         Ok(match raw {
             RawCondition::Reference(name) => {
                 if stack.iter().any(|seen| seen == name) {
@@ -596,20 +647,32 @@ fn collect_json(dir: &Path, prefix: &str, out: &mut Vec<(String, std::path::Path
     for entry in entries.flatten() {
         let path = entry.path();
         let name = if prefix.is_empty() {
-            path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("").to_owned()
+            path.file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("")
+                .to_owned()
         } else {
-            format!("{prefix}/{}", path.file_stem().and_then(|stem| stem.to_str()).unwrap_or(""))
+            format!(
+                "{prefix}/{}",
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap_or("")
+            )
         };
         if path.is_dir() {
             collect_json(&path, &name, out);
-        } else if path.extension().is_some_and(|extension| extension == "json") {
+        } else if path
+            .extension()
+            .is_some_and(|extension| extension == "json")
+        {
             out.push((name, path));
         }
     }
 }
 
 fn read_json(path: &Path) -> Result<serde_json::Value, String> {
-    let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let text =
+        std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
     serde_json::from_str(&text).map_err(|error| format!("{}: {error}", path.display()))
 }
 
@@ -652,15 +715,20 @@ pub trait SurfaceWorld {
 }
 
 impl SurfaceContext {
-    fn evaluate<W: SurfaceWorld>(&mut self, condition: &Condition, system: &SurfaceSystem, world: &W) -> bool {
+    fn evaluate<W: SurfaceWorld>(
+        &mut self,
+        condition: &Condition,
+        system: &SurfaceSystem,
+        world: &W,
+    ) -> bool {
         match condition {
             Condition::AbovePreliminarySurface => self.block_y >= self.min_surface_level,
             Condition::Hole => self.surface_depth <= 0,
             Condition::Steep => self.surface_gradient_x <= -4 || self.surface_gradient_z >= 4,
             Condition::Not(inner) => !self.evaluate(inner, system, world),
-            Condition::Biome(names) => {
-                names.iter().any(|name| world.has_biome(self.block_x, self.block_y, self.block_z, name))
-            }
+            Condition::Biome(names) => names
+                .iter()
+                .any(|name| world.has_biome(self.block_x, self.block_y, self.block_z, name)),
             Condition::NoiseThreshold {
                 sampler,
                 min,
@@ -682,11 +750,21 @@ impl SurfaceContext {
                 } else {
                     self.stone_depth_above
                 };
-                let surface = if *add_surface_depth { self.surface_depth } else { 0 };
+                let surface = if *add_surface_depth {
+                    self.surface_depth
+                } else {
+                    0
+                };
                 let secondary = if *secondary_depth_range == 0 {
                     0
                 } else {
-                    map(self.surface_secondary, -1.0, 1.0, 0.0, f64::from(*secondary_depth_range)) as i32
+                    map(
+                        self.surface_secondary,
+                        -1.0,
+                        1.0,
+                        0.0,
+                        f64::from(*secondary_depth_range),
+                    ) as i32
                 };
                 stone_depth <= 1 + offset + surface + secondary
             }
@@ -696,15 +774,27 @@ impl SurfaceContext {
                 add_stone_depth,
             } => {
                 self.water_height == i32::MIN
-                    || self.block_y + if *add_stone_depth { self.stone_depth_above } else { 0 }
-                        >= self.water_height + offset + self.surface_depth * surface_depth_multiplier
+                    || self.block_y
+                        + if *add_stone_depth {
+                            self.stone_depth_above
+                        } else {
+                            0
+                        }
+                        >= self.water_height
+                            + offset
+                            + self.surface_depth * surface_depth_multiplier
             }
             Condition::YAbove {
                 anchor,
                 surface_depth_multiplier,
                 add_stone_depth,
             } => {
-                self.block_y + if *add_stone_depth { self.stone_depth_above } else { 0 }
+                self.block_y
+                    + if *add_stone_depth {
+                        self.stone_depth_above
+                    } else {
+                        0
+                    }
                     >= anchor.resolve(system.min_y, system.max_y)
                         + self.surface_depth * surface_depth_multiplier
             }
@@ -720,14 +810,19 @@ impl SurfaceContext {
                 } else if self.block_y >= false_y {
                     false
                 } else {
-                    let probability = map(f64::from(self.block_y), f64::from(true_y), f64::from(false_y), 1.0, 0.0);
+                    let probability = map(
+                        f64::from(self.block_y),
+                        f64::from(true_y),
+                        f64::from(false_y),
+                        1.0,
+                        0.0,
+                    );
                     let mut source = random.at(self.block_x, self.block_y, self.block_z);
                     f64::from(source.next_float()) < probability
                 }
             }
         }
     }
-
 }
 
 impl Rule {
@@ -777,7 +872,8 @@ impl Rule {
                     return None;
                 }
                 let richness_value = world.density(richness, x, y, z);
-                if random.next_float() < richness_value && world.density(filler_gap, x, y, z) < 0.0 {
+                if random.next_float() < richness_value && world.density(filler_gap, x, y, z) < 0.0
+                {
                     Some(if random.next_float() < *raw_ore_chance {
                         *raw_ore_block
                     } else {
@@ -834,7 +930,10 @@ impl SurfaceSystem {
         let clay_offset_noise = worldgen.noise("minecraft:clay_bands_offset");
         let mut band_random = noise_random.from_hash_of("minecraft:clay_bands");
         let clay_bands = generate_bands(&mut band_random, blocks)?;
-        let ore_random = worldgen.positional_state().from_hash_of("minecraft:ore").fork_positional();
+        let ore_random = worldgen
+            .positional_state()
+            .from_hash_of("minecraft:ore")
+            .fork_positional();
         Ok(Self {
             min_y,
             max_y,
@@ -849,7 +948,11 @@ impl SurfaceSystem {
     }
 
     fn noise(noise: &NormalNoise, context: &SurfaceContext, is_3d: bool) -> f64 {
-        let y = if is_3d { f64::from(context.block_y) } else { 0.0 };
+        let y = if is_3d {
+            f64::from(context.block_y)
+        } else {
+            0.0
+        };
         f64::from(noise.get(f64::from(context.block_x), y, f64::from(context.block_z)))
     }
 
@@ -869,12 +972,17 @@ impl SurfaceSystem {
     }
 
     fn surface_secondary(&self, x: i32, z: i32) -> f64 {
-        f64::from(self.surface_secondary_noise.get(f64::from(x), 0.0, f64::from(z)))
+        f64::from(
+            self.surface_secondary_noise
+                .get(f64::from(x), 0.0, f64::from(z)),
+        )
     }
 
     fn band(&self, x: i32, y: i32, z: i32) -> i32 {
-        let offset = (f64::from(self.clay_offset_noise.get(f64::from(x), 0.0, f64::from(z))) * 4.0).round() as i32;
-        let index = (y + offset + self.clay_bands.len() as i32).rem_euclid(self.clay_bands.len() as i32);
+        let offset = (f64::from(self.clay_offset_noise.get(f64::from(x), 0.0, f64::from(z))) * 4.0)
+            .round() as i32;
+        let index =
+            (y + offset + self.clay_bands.len() as i32).rem_euclid(self.clay_bands.len() as i32);
         self.clay_bands[index as usize]
     }
 
@@ -956,7 +1064,10 @@ impl SurfaceSystem {
 }
 
 /// Las bandas de arcilla de las tierras baldías (`MaterialSystem.generateBands`).
-fn generate_bands(random: &mut XoroshiroRandomSource, blocks: &BlockStates) -> Result<[i32; 192], String> {
+fn generate_bands(
+    random: &mut XoroshiroRandomSource,
+    blocks: &BlockStates,
+) -> Result<[i32; 192], String> {
     let terracotta = blocks.resolve("minecraft:terracotta")?;
     let orange = blocks.resolve("minecraft:orange_terracotta")?;
     let yellow = blocks.resolve("minecraft:yellow_terracotta")?;
@@ -1006,7 +1117,12 @@ fn next_bool(random: &mut XoroshiroRandomSource) -> bool {
 }
 
 /// `MaterialSystem.makeBands`: pinta bandas de un color en posiciones al azar.
-fn make_bands(random: &mut XoroshiroRandomSource, bands: &mut [i32; 192], base_width: i32, state: i32) {
+fn make_bands(
+    random: &mut XoroshiroRandomSource,
+    bands: &mut [i32; 192],
+    base_width: i32,
+    state: i32,
+) {
     let band_count = next_range(random, 6, 15);
     for _ in 0..band_count {
         let width = base_width + next_int(random, 3);
@@ -1038,8 +1154,16 @@ mod tests {
         let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         assert_eq!(blocks.resolve("minecraft:stone").unwrap(), 1);
         assert_eq!(blocks.resolve("minecraft:grass_block").unwrap(), 9);
-        assert_eq!(blocks.resolve("minecraft:grass_block[snowy=true]").unwrap(), 8);
-        assert_eq!(blocks.resolve("minecraft:grass_block[snowy=false]").unwrap(), 9);
+        assert_eq!(
+            blocks.resolve("minecraft:grass_block[snowy=true]").unwrap(),
+            8
+        );
+        assert_eq!(
+            blocks
+                .resolve("minecraft:grass_block[snowy=false]")
+                .unwrap(),
+            9
+        );
         assert!(blocks.resolve("minecraft:no_existe").is_err());
     }
 
@@ -1051,7 +1175,8 @@ mod tests {
         };
         let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         let worldgen = VanillaWorldgen::load(&root, 12_345).expect("generador de vanilla");
-        let rules = SurfaceRules::load(&root, "overworld", &blocks, &worldgen).expect("reglas del overworld");
+        let rules = SurfaceRules::load(&root, "overworld", &blocks, &worldgen)
+            .expect("reglas del overworld");
         assert!(matches!(rules.rule, Rule::Sequence(_)));
     }
 
@@ -1063,9 +1188,11 @@ mod tests {
         };
         let blocks = BlockStates::load(&root.join("blocks.json")).expect("registro de bloques");
         let factory = XoroshiroRandomSource::new(99).fork_positional();
-        let first = generate_bands(&mut factory.from_hash_of("minecraft:clay_bands"), &blocks).unwrap();
+        let first =
+            generate_bands(&mut factory.from_hash_of("minecraft:clay_bands"), &blocks).unwrap();
         let factory = XoroshiroRandomSource::new(99).fork_positional();
-        let second = generate_bands(&mut factory.from_hash_of("minecraft:clay_bands"), &blocks).unwrap();
+        let second =
+            generate_bands(&mut factory.from_hash_of("minecraft:clay_bands"), &blocks).unwrap();
         assert_eq!(first, second);
     }
 }

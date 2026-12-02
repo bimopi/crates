@@ -266,7 +266,10 @@ mod tests {
         let mut random = TickRandom::new(9);
         let fuses: Vec<i32> = (0..500).map(|_| chain_fuse(&mut random)).collect();
         assert!(fuses.iter().all(|fuse| (10..=29).contains(fuse)));
-        assert!(fuses.contains(&10) && fuses.contains(&29), "cubre todo el rango");
+        assert!(
+            fuses.contains(&10) && fuses.contains(&29),
+            "cubre todo el rango"
+        );
     }
 
     #[test]

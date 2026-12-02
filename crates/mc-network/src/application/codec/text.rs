@@ -101,7 +101,11 @@ fn write_compound_body(out: &mut Vec<u8>, text: &Text) {
     match &text.content {
         TextContent::Literal(value) => string_field(out, "text", value),
         TextContent::Keybind(key) => string_field(out, "keybind", key),
-        TextContent::Translatable { key, args, fallback } => {
+        TextContent::Translatable {
+            key,
+            args,
+            fallback,
+        } => {
             string_field(out, "translate", key);
             if let Some(fallback) = fallback {
                 string_field(out, "fallback", fallback);
@@ -185,7 +189,11 @@ pub fn to_json(text: &Text) -> String {
     match &text.content {
         TextContent::Literal(value) => fields.push(format!("\"text\":{}", json_string(value))),
         TextContent::Keybind(key) => fields.push(format!("\"keybind\":{}", json_string(key))),
-        TextContent::Translatable { key, args, fallback } => {
+        TextContent::Translatable {
+            key,
+            args,
+            fallback,
+        } => {
             fields.push(format!("\"translate\":{}", json_string(key)));
             if let Some(fallback) = fallback {
                 fields.push(format!("\"fallback\":{}", json_string(fallback)));
@@ -218,7 +226,10 @@ mod tests {
     #[test]
     fn translations_carry_their_arguments_as_a_compound_list() {
         let mut out = Vec::new();
-        write_nbt(&mut out, &Text::translatable("a.b", vec![Text::literal("x")]).color("red"));
+        write_nbt(
+            &mut out,
+            &Text::translatable("a.b", vec![Text::literal("x")]).color("red"),
+        );
         let mut expected = vec![TAG_COMPOUND];
         expected.extend_from_slice(&[TAG_STRING, 0, 9]);
         expected.extend_from_slice(b"translate");
@@ -243,12 +254,16 @@ mod tests {
         let mut out = Vec::new();
         write_mutf8(&mut out, "\u{0}😀");
         // nulo (2 bytes) + dos sustitutos (3 + 3 bytes).
-        assert_eq!(out, vec![0, 8, 0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]);
+        assert_eq!(
+            out,
+            vec![0, 8, 0xc0, 0x80, 0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80]
+        );
     }
 
     #[test]
     fn json_matches_the_component_codec() {
-        let text = Text::translatable("multiplayer.disconnect.kicked", vec![]).append(Text::literal("\"x\""));
+        let text = Text::translatable("multiplayer.disconnect.kicked", vec![])
+            .append(Text::literal("\"x\""));
         assert_eq!(
             to_json(&text),
             r#"{"translate":"multiplayer.disconnect.kicked","extra":[{"text":"\"x\""}]}"#

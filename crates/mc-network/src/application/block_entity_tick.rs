@@ -16,7 +16,11 @@ use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::{BlockCoord, ClientboundPacket, GroundDrop, ItemStack, Uuid, WorldState};
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
 
-fn send<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, packet_value: &ClientboundPacket) {
+fn send<B: Broadcaster, E: JsonEncoder>(
+    broadcaster: &B,
+    encoder: &E,
+    packet_value: &ClientboundPacket,
+) {
     if let Ok(payload) = packet::encode_clientbound(packet_value, encoder) {
         broadcaster.broadcast(frame::encode(&payload));
     }
@@ -41,7 +45,10 @@ pub fn drop_stacks<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             f64::from(position.z) + 0.5,
             *stack,
         );
-        world.lock().unwrap_or_else(PoisonError::into_inner).spawn_drop(drop);
+        world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .spawn_drop(drop);
         send(
             broadcaster,
             encoder,
@@ -88,7 +95,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         entities
             .positions_in(dimension)
             .into_iter()
-            .filter_map(|position| entities.get(dimension, position).map(|entity| (position, entity.kind)))
+            .filter_map(|position| {
+                entities
+                    .get(dimension, position)
+                    .map(|entity| (position, entity.kind))
+            })
             .collect()
     };
     // Solo los chunks en memoria: uno descargado lee aire, y eso borraría el contenido.
@@ -96,7 +107,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         let world = world.lock().unwrap_or_else(PoisonError::into_inner);
         entries
             .iter()
-            .map(|(position, _)| world.is_terrain_loaded(*position).then(|| world.block_state(*position)))
+            .map(|(position, _)| {
+                world
+                    .is_terrain_loaded(*position)
+                    .then(|| world.block_state(*position))
+            })
             .collect()
     };
     let mut block_changes: Vec<(BlockCoord, i32)> = Vec::new();
@@ -124,9 +139,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                     };
                     let tick = block_entities::tick_furnace(entity, *cooking, &gameplay.recipes);
                     if let Some(lit) = tick.lit_changed {
-                        if let Some(lit_state) =
-                            gameplay.blocks.with_property(*state, "lit", if lit { "true" } else { "false" })
-                        {
+                        if let Some(lit_state) = gameplay.blocks.with_property(
+                            *state,
+                            "lit",
+                            if lit { "true" } else { "false" },
+                        ) {
                             block_changes.push((*position, lit_state));
                         }
                     }
@@ -145,9 +162,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                         for (bottle, stack) in entity.items.iter().take(3).enumerate() {
                             let has = !stack.is_empty();
                             let name = format!("has_bottle_{bottle}");
-                            if let Some(changed) =
-                                gameplay.blocks.with_property(next, &name, if has { "true" } else { "false" })
-                            {
+                            if let Some(changed) = gameplay.blocks.with_property(
+                                next,
+                                &name,
+                                if has { "true" } else { "false" },
+                            ) {
                                 next = changed;
                             }
                         }
@@ -163,7 +182,10 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     // Composteros de esta dimensión que terminan: nivel 7 → 8 a los 20 tics.
     // Los de otra dimensión no avanzan en este tic.
     let ready: Vec<BlockCoord> = {
-        let mut composting = gameplay.composting.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut composting = gameplay
+            .composting
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         let mut ready = Vec::new();
         composting.retain_mut(|(stored, position, ticks)| {
             if *stored != dimension {
@@ -180,8 +202,13 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         ready
     };
     for position in ready {
-        let state = world.lock().unwrap_or_else(PoisonError::into_inner).block_state(position);
-        if gameplay.blocks.block_name(state) == Some("composter") && gameplay.blocks.property(state, "level") == Some("7") {
+        let state = world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .block_state(position);
+        if gameplay.blocks.block_name(state) == Some("composter")
+            && gameplay.blocks.property(state, "level") == Some("7")
+        {
             if let Some(full) = gameplay.blocks.with_property(state, "level", "8") {
                 block_changes.push((position, full));
             }
@@ -193,7 +220,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .unwrap_or_else(PoisonError::into_inner)
             .set_block_state(position, state);
         if changed {
-            send(broadcaster, encoder, &ClientboundPacket::BlockUpdate { position, state });
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::BlockUpdate { position, state },
+            );
         }
     }
     for (position, items) in orphans {
@@ -215,19 +246,37 @@ fn dispense<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     broadcaster: &B,
     encoder: &E,
 ) {
-    let fired = world.lock().unwrap_or_else(PoisonError::into_inner).take_dispensed();
+    let fired = world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take_dispensed();
     for position in fired {
-        let state = world.lock().unwrap_or_else(PoisonError::into_inner).block_state(position);
-        let facing = gameplay.blocks.property(state, "facing").unwrap_or("north").to_owned();
+        let state = world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .block_state(position);
+        let facing = gameplay
+            .blocks
+            .property(state, "facing")
+            .unwrap_or("north")
+            .to_owned();
         let stack = {
-            let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut entities = gameplay
+                .block_entities
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             let Some(entity) = entities.get_mut(dimension, position) else {
                 continue;
             };
-            if !matches!(entity.kind, ContainerBlock::Dispenser | ContainerBlock::Dropper) {
+            if !matches!(
+                entity.kind,
+                ContainerBlock::Dispenser | ContainerBlock::Dropper
+            ) {
                 continue;
             }
-            let full: Vec<usize> = (0..entity.items.len()).filter(|&slot| !entity.items[slot].is_empty()).collect();
+            let full: Vec<usize> = (0..entity.items.len())
+                .filter(|&slot| !entity.items[slot].is_empty())
+                .collect();
             if full.is_empty() {
                 continue;
             }
