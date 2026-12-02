@@ -73,10 +73,7 @@ impl BlockMap {
 
     /// Estado Java de piedra (para los estados sin pareja).
     pub fn stone_java(&self) -> i32 {
-        self.bedrock_to_java
-            .get(&self.stone)
-            .copied()
-            .unwrap_or(1)
+        self.bedrock_to_java.get(&self.stone).copied().unwrap_or(1)
     }
 
     /// Estados Java que cayeron a piedra, contados una vez cada uno.
@@ -221,7 +218,11 @@ mod tests {
         let values = decode_storage(&sections[0]);
         // El bloque del índice 0 de Java (0,0,0) acaba en el índice 0 de Bedrock.
         assert_eq!(values[0], map.stone());
-        assert_eq!(values[1], map.runtime_id(0), "la celda de arriba debe ser aire");
+        assert_eq!(
+            values[1],
+            map.runtime_id(0),
+            "la celda de arriba debe ser aire"
+        );
         assert_eq!(
             values.iter().filter(|&&v| v == map.stone()).count(),
             1,
@@ -233,8 +234,9 @@ mod tests {
     fn decode_storage(bytes: &[u8]) -> Vec<u32> {
         let bits = u32::from(bytes[0] >> 1);
         if bits == 0 {
-            let (value, _) =
-                mc_network::application::codec::varint::read(&bytes[1..]).unwrap().unwrap();
+            let (value, _) = mc_network::application::codec::varint::read(&bytes[1..])
+                .unwrap()
+                .unwrap();
             return vec![unzigzag(value); SECTION_CELLS];
         }
         let per_word = 32 / bits as usize;
@@ -247,18 +249,24 @@ mod tests {
             }
         }
         let mut at = 1 + words * 4;
-        let (length, used) =
-            mc_network::application::codec::varint::read(&bytes[at..]).unwrap().unwrap();
+        let (length, used) = mc_network::application::codec::varint::read(&bytes[at..])
+            .unwrap()
+            .unwrap();
         at += used;
         let length = unzigzag(length) as usize;
         let mut palette = Vec::new();
         for _ in 0..length {
-            let (value, used) =
-                mc_network::application::codec::varint::read(&bytes[at..]).unwrap().unwrap();
+            let (value, used) = mc_network::application::codec::varint::read(&bytes[at..])
+                .unwrap()
+                .unwrap();
             at += used;
             palette.push(unzigzag(value));
         }
-        values.iter().take(SECTION_CELLS).map(|&index| palette[index as usize]).collect()
+        values
+            .iter()
+            .take(SECTION_CELLS)
+            .map(|&index| palette[index as usize])
+            .collect()
     }
 
     fn unzigzag(value: i32) -> u32 {

@@ -1,6 +1,6 @@
 # Traducción Bedrock 26.62 → sesión Java 26.3
 
-Encargo para el siguiente agente. El teléfono **ya se conecta** y la sesión ya se traduce hasta el golpe. No hay que rehacer el transporte ni el `Login`. Lo que falta son los cofres.
+Encargo para el siguiente agente. El teléfono **ya se conecta** y la sesión ya se traduce hasta el cofre. No hay que rehacer el transporte ni el `Login`. Lo que falta del combate son las animaciones de daño y la barra de hambre.
 
 La sesión (`mc-network`) solo habla Java 26.3, protocolo 777. El cliente Bedrock 26.62 habla el protocolo **2225** sobre NetherNet. El módulo nuevo se pone entre los dos, igual que `TranslatingTransport` se pone entre un Java 26.2 y la misma sesión.
 
@@ -20,7 +20,7 @@ No cambies RakNet, el handshake WebRTC, `server.properties` ni el anuncio 2225. 
 
 Un jugador Bedrock 26.62 entra al overworld que ya genera el servidor, camina, ve el terreno, rompe y coloca un bloque, y un cliente Java en el mismo mundo ve ese cambio. Al revés también: un bloque que pone el Java le llega al Bedrock.
 
-Eso ya está en el puente, y además el inventario, el modo real (supervivencia por defecto), la vida, las nueve criaturas de tierra, los objetos tirados y el golpe. Los cofres siguen fuera. Esta pasada no ha usado un teléfono: las pruebas son de `mc-bedrock`.
+Eso ya está en el puente, y además el inventario, el modo real (supervivencia por defecto), la vida, las nueve criaturas de tierra, los objetos tirados, el golpe y los cofres. Esta pasada no ha usado un teléfono: las pruebas son de `mc-bedrock`.
 
 ## Cómo se enchufa
 
@@ -152,12 +152,14 @@ Hasta que no se hayan mandado `play_status(0)`, los dos paquetes de recursos y `
 | `text(body)` | chat | `Chat` |
 | `interact(body)` | mirada (acción 4) | se ignora |
 | transacción 3, acción Attack | golpe a un actor | `Combat::Attack` con el runtime id |
+| `ItemStackRequest` (147) | tomar, dejar o intercambiar en el cofre abierto | `ContainerClick` de esa ventana. La respuesta `ItemStackResponse` sale al teléfono |
+| `ContainerClose` (47) | cerrar el cofre | `ContainerClose` Java, y la respuesta Bedrock con tipo −9 |
 
-Lo que no esté en la tabla se ignora y se cuenta (`traducción: N paquetes Bedrock ignorados` una vez al desconectar, con los ids). No cierres la sesión por un paquete desconocido.
+Lo que no esté en la tabla se ignora y se cuenta (`traducción: N paquetes Bedrock ignorados` una vez al desconectar, con los ids). No cierres la sesión por un paquete desconocido. Un `ItemStackRequest` sin cofre abierto se cuenta igual: no es un movimiento de inventario suelto.
 
 ## Orden de implementación
 
-Las oleadas 1 a 6 están en el código y cubiertas por pruebas de `mc-bedrock`, salvo que ningún teléfono las ha repetido. La 7 es lo que queda.
+Las oleadas 1 a 7 están en el código y cubiertas por pruebas de `mc-bedrock`, salvo que ningún teléfono las ha repetido. Lo que queda del combate son las animaciones de daño y la barra de hambre.
 
 1. **Entrar y mirar.** Hecho: `play_status(0)`, recursos vacíos y `StartGame` con el modo de la sesión.
 2. **Terreno.** Hecho: `LevelChunkWithLight` → subchunks con runtime ids de Bedrock. `BlockUpdate` → `update_block`.
@@ -165,7 +167,7 @@ Las oleadas 1 a 6 están en el código y cubiertas por pruebas de `mc-bedrock`, 
 4. **Inventario.** Hecho: `SetContainerContent` y `SetContainerSlot` → `InventoryContent` (ventana 0, armadura 120, mano secundaria 119) con los ids de `items_2225.bin`. `MobEquipment` elige la ranura Java.
 5. **Otros jugadores y criaturas.** Hecho para jugadores, las nueve criaturas de tierra, bloques que caen, dinamita y objetos tirados (`AddItemActor` cuando llega `SetItemEntity`). Un tipo desconocido no se muestra.
 6. **Chat y vida.** Hecho: `SystemChat`, `Chat`, `SetHealth` y `SetTime`. La barra de hambre no se traduce.
-7. **Contenedores.** `ContainerClick` de vuelta y abrir un cofre. Es lo que falta. El golpe de entrada ya está; las animaciones de daño no.
+7. **Contenedores.** Hecho para el cofre (también el doble, el barril y el de ender, que Java abre como menú genérico): `OpenScreen` y el contenido salen como `ContainerOpen` (tipo 0, actor −1) e `InventoryContent` de esa ventana. La posición es el último bloque que el teléfono usó, porque el `BlockEvent` de la tapa no vuelve a quien abre. `ItemStackRequest` de tomar, dejar o intercambiar se vuelve `ContainerClick`, y al cerrar se contesta con tipo −9. Las animaciones de daño y la barra de hambre siguen fuera. Una mesa de trabajo no abre esta ventana.
 
 ## Qué no hacer
 
@@ -173,7 +175,7 @@ Las oleadas 1 a 6 están en el código y cubiertas por pruebas de `mc-bedrock`, 
 - No dependas de `valentine` ni de `jolyne`. Leer el orden de campos en `work/axolotl-upstream` vale; copiar el crate, no. Los campos que mandes tienen que coincidir con el esquema público 2225.
 - No abras otro puerto. NetherNet sigue en el TCP `bedrock-port` y el juego en el UDP que ya negocia el listener.
 - No verifiques la cuenta de Microsoft. El servidor está en `online-mode=false`.
-- No traduzcas aún los `Progression` ni el `Server(...)` de marcadores, equipos y títulos. Se ignoran, como el traductor Java ignora lo que no sabe.
+- No traduzcas el resto de `Progression` ni el `Server(...)` de marcadores, equipos y títulos. El cofre sí: `OpenScreen`, el contenido, la casilla, el cierre y el `BlockEvent` de la tapa. Lo demás se ignora, como el traductor Java ignora lo que no sabe.
 - No cambies el formato de `region/`, `player-progress/` ni `players.txt`.
 
 ## Pruebas
@@ -186,6 +188,6 @@ En `mc-bedrock`, sin teléfono:
 - `subchunks` de una sección de 4096 aires es un subchunk de un solo tipo. Una sección con un bloque en el índice 0 pone ese bloque en (0,0,0) de la sección y el resto aire.
 - El puente, con un `Transport` de mentira que escribe un `LevelChunkWithLight` de 16×16 de piedra en y = -64, entrega un `LevelChunk` cuyo primer subchunk decodifica piedra.
 
-`cargo test -p mc-bedrock --lib` (54 pruebas) y `cargo check -p mc-server` pasan. Esta pasada no ha usado un teléfono.
+`cargo test -p mc-bedrock --lib` (59 pruebas) y `cargo check -p mc-server` pasan. Esta pasada no ha usado un teléfono.
 
 Con el teléfono, cuando se quiera repetir la prueba de verdad: mismo Wi-Fi, `192.168.1.23`, puerto `19132`, cuenta iniciada. Tiene que caminar sobre el terreno generado, llevar un bloque en la mano y dejarlo de forma que un Java lo vea. Si el móvil vuelve a decir Terracota, el fallo es de transporte y no de la traducción: la consola no habrá escrito `Bedrock: <nombre> conectó`.

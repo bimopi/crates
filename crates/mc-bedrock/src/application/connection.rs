@@ -174,7 +174,8 @@ impl Gateway {
 
     /// Respuestas a un datagrama (todas van a `from`).
     pub fn handle(&mut self, from: SocketAddr, datagram: &[u8], now: Instant) -> Vec<Vec<u8>> {
-        self.peers.retain(|_, peer| now.duration_since(peer.last_seen) < PEER_TIMEOUT);
+        self.peers
+            .retain(|_, peer| now.duration_since(peer.last_seen) < PEER_TIMEOUT);
         let Some(&id) = datagram.first() else {
             return Vec::new();
         };
@@ -236,7 +237,12 @@ impl Gateway {
         Ok(vec![out])
     }
 
-    fn open_2(&mut self, from: SocketAddr, datagram: &[u8], now: Instant) -> ReadResult<Vec<Vec<u8>>> {
+    fn open_2(
+        &mut self,
+        from: SocketAddr,
+        datagram: &[u8],
+        now: Instant,
+    ) -> ReadResult<Vec<Vec<u8>>> {
         let mut bytes = Bytes::new(datagram);
         bytes.u8()?;
         if bytes.take(16)? != MAGIC {
@@ -254,7 +260,12 @@ impl Gateway {
         Ok(vec![out])
     }
 
-    fn frame_set(&mut self, from: SocketAddr, datagram: &[u8], now: Instant) -> ReadResult<Vec<Vec<u8>>> {
+    fn frame_set(
+        &mut self,
+        from: SocketAddr,
+        datagram: &[u8],
+        now: Instant,
+    ) -> ReadResult<Vec<Vec<u8>>> {
         let set = parse_frame_set(datagram)?;
         let Some(peer) = self.peers.get_mut(&from) else {
             return Ok(Vec::new());
@@ -370,9 +381,7 @@ pub fn reply(packet: &GamePacket, _config: &GatewayConfig, compression: bool) ->
                 compress: true,
                 compression,
                 close: false,
-                note: Some(format!(
-                    "Bedrock: {who} (protocolo {protocol}) conectó"
-                )),
+                note: Some(format!("Bedrock: {who} (protocolo {protocol}) conectó")),
             })
         }
         _ => None,
@@ -453,7 +462,10 @@ mod tests {
         assert_eq!(&pong[9..17], &0x1234i64.to_be_bytes());
         assert_eq!(&pong[17..33], &MAGIC);
         let motd = String::from_utf8(pong[35..].to_vec()).unwrap();
-        assert!(motd.starts_with("MCPE;Crate;2225;1.26.62;0;20;4660;"), "{motd}");
+        assert!(
+            motd.starts_with("MCPE;Crate;2225;1.26.62;0;20;4660;"),
+            "{motd}"
+        );
     }
 
     #[test]
@@ -501,7 +513,11 @@ mod tests {
             split: None,
             body: message.to_vec(),
         };
-        gateway.handle(client(), &encode_frame_set(sequence, &[frame]), Instant::now())
+        gateway.handle(
+            client(),
+            &encode_frame_set(sequence, &[frame]),
+            Instant::now(),
+        )
     }
 
     #[test]
@@ -524,7 +540,11 @@ mod tests {
         assert_eq!(accepted[0], CONNECTION_REQUEST_ACCEPTED);
 
         // RequestNetworkSettings, protocolo 800, sin comprimir.
-        let out = send(&mut gateway, 1, &[0xfe, 0x06, 0xc1, 0x01, 0x00, 0x00, 0x03, 0x20]);
+        let out = send(
+            &mut gateway,
+            1,
+            &[0xfe, 0x06, 0xc1, 0x01, 0x00, 0x00, 0x03, 0x20],
+        );
         let settings = decode_batch(&received(&out)[0], false).unwrap();
         assert_eq!(settings[0].id, NETWORK_SETTINGS);
 
@@ -556,7 +576,9 @@ mod tests {
         let mut whole = None;
         for datagram in datagrams.iter().rev() {
             for frame in parse_frame_set(datagram).unwrap().frames {
-                whole = other.reassemble(frame.split.as_ref().unwrap(), frame.body).or(whole);
+                whole = other
+                    .reassemble(frame.split.as_ref().unwrap(), frame.body)
+                    .or(whole);
             }
         }
         assert_eq!(whole, Some(message));
@@ -572,7 +594,11 @@ mod tests {
         second.extend_from_slice(&7i64.to_be_bytes());
         gateway.handle(client(), &second, Instant::now());
         // Protocolo 600 (anterior a 1.20.60).
-        let out = send(&mut gateway, 0, &[0xfe, 0x06, 0xc1, 0x01, 0x00, 0x00, 0x02, 0x58]);
+        let out = send(
+            &mut gateway,
+            0,
+            &[0xfe, 0x06, 0xc1, 0x01, 0x00, 0x00, 0x02, 0x58],
+        );
         let status = decode_batch(&received(&out)[0], false).unwrap();
         assert_eq!(status[0], play_status(PLAY_STATUS_FAILED_CLIENT));
     }

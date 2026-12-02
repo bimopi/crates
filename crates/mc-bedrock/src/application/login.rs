@@ -32,7 +32,9 @@ pub fn parse_login(body: &[u8]) -> ReadResult<BedrockLogin> {
 /// Busca `"clave":"valor"` en el contenido de cada JWT que aparezca en el texto.
 fn find_claim(text: &str, claim: &str) -> Option<String> {
     let unescaped = text.replace("\\\"", "\"");
-    for token in unescaped.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))) {
+    for token in
+        unescaped.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
+    {
         let mut parts = token.split('.');
         let (Some(_), Some(payload), Some(_)) = (parts.next(), parts.next(), parts.next()) else {
             continue;
@@ -91,7 +93,8 @@ mod tests {
         const TABLE: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
         let mut out = String::new();
         for chunk in bytes.chunks(3) {
-            let n = chunk.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - chunk.len()));
+            let n =
+                chunk.iter().fold(0u32, |n, b| (n << 8) | u32::from(*b)) << (8 * (3 - chunk.len()));
             for i in 0..=chunk.len() {
                 out.push(TABLE[((n >> (18 - 6 * i)) & 63) as usize] as char);
             }
@@ -100,7 +103,11 @@ mod tests {
     }
 
     fn jwt(payload: &str) -> String {
-        format!("{}.{}.firma", base64_url(b"{\"alg\":\"ES384\"}"), base64_url(payload.as_bytes()))
+        format!(
+            "{}.{}.firma",
+            base64_url(b"{\"alg\":\"ES384\"}"),
+            base64_url(payload.as_bytes())
+        )
     }
 
     fn login(chain: &str, client: &str) -> Vec<u8> {
@@ -129,8 +136,14 @@ mod tests {
 
     #[test]
     fn newer_clients_wrap_the_chain_in_a_certificate() {
-        let inner = format!("{{\"chain\":[\"{}\"]}}", jwt("{\"extraData\":{\"displayName\":\"Alex\"}}"));
-        let chain = format!("{{\"AuthenticationType\":2,\"Certificate\":\"{}\",\"Token\":\"\"}}", inner.replace('"', "\\\""));
+        let inner = format!(
+            "{{\"chain\":[\"{}\"]}}",
+            jwt("{\"extraData\":{\"displayName\":\"Alex\"}}")
+        );
+        let chain = format!(
+            "{{\"AuthenticationType\":2,\"Certificate\":\"{}\",\"Token\":\"\"}}",
+            inner.replace('"', "\\\"")
+        );
         let parsed = parse_login(&login(&chain, "")).unwrap();
         assert_eq!(parsed.name.as_deref(), Some("Alex"));
     }

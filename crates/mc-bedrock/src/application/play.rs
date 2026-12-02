@@ -32,12 +32,17 @@ pub mod ids {
     pub const UPDATE_BLOCK: u32 = 21;
     pub const INVENTORY_TRANSACTION: u32 = 30;
     pub const MOB_EQUIPMENT: u32 = 31;
+    pub const CONTAINER_OPEN: u32 = 46;
+    pub const CONTAINER_CLOSE: u32 = 47;
     pub const INTERACT: u32 = 33;
     pub const PLAYER_ACTION: u32 = 36;
     pub const SET_HEALTH: u32 = 42;
     pub const PLAYER_HOTBAR: u32 = 48;
     pub const INVENTORY_CONTENT: u32 = 49;
+    pub const INVENTORY_SLOT: u32 = 50;
     pub const SET_PLAYER_GAME_TYPE: u32 = 62;
+    pub const ITEM_STACK_REQUEST: u32 = 147;
+    pub const ITEM_STACK_RESPONSE: u32 = 148;
     pub const LEVEL_CHUNK: u32 = 58;
     pub const PLAYER_LIST: u32 = 63;
     pub const REQUEST_CHUNK_RADIUS: u32 = 69;
@@ -194,8 +199,8 @@ fn level_settings(body: &mut Vec<u8>, info: &StartInfo) {
     put_zigzag32(body, 0); // editor world type
     body.push(0); // creado en el editor
     body.push(0); // exportado del editor
-    // Protocolo 2225: int8 justo antes de parar el ciclo del día. 0 = mundo legado.
-    // Sin este byte el cliente lee la distancia de visión como permiso y cierra.
+                  // Protocolo 2225: int8 justo antes de parar el ciclo del día. 0 = mundo legado.
+                  // Sin este byte el cliente lee la distancia de visión como permiso y cierra.
     body.push(0);
     put_zigzag32(body, 0); // day cycle stop time
     put_var_u32(body, 0); // education edition offer (VarUInt)
@@ -242,13 +247,7 @@ fn level_settings(body: &mut Vec<u8>, info: &StartInfo) {
 
 /// `LevelChunk` con los subchunks y los biomas. El payload clásico: versiones y
 /// almacenamientos de cada sección, los biomas paletizados y el contador de borde.
-pub fn level_chunk(
-    x: i32,
-    z: i32,
-    states: &[i32],
-    biome: u32,
-    map: &BlockMap,
-) -> GamePacket {
+pub fn level_chunk(x: i32, z: i32, states: &[i32], biome: u32, map: &BlockMap) -> GamePacket {
     let storages = blocks::subchunks(states, map);
     let mut payload = Vec::new();
     for (index, storage) in storages.iter().enumerate() {
@@ -350,12 +349,18 @@ pub(super) fn player_list_add(id: i64, uuid: Uuid, name: &str) -> GamePacket {
     fallback_skin(&mut body);
     body.extend_from_slice(&[0; 3]); // profesor, anfitrión y subcliente
     body.extend_from_slice(&[255; 4]); // color ARGB de la lista
-    GamePacket { id: ids::PLAYER_LIST, body }
+    GamePacket {
+        id: ids::PLAYER_LIST,
+        body,
+    }
 }
 
 fn fallback_skin(out: &mut Vec<u8>) {
     put_string(out, "crate.default");
-    put_string(out, r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#);
+    put_string(
+        out,
+        r#"{"geometry":{"default":"geometry.humanoid.custom"}}"#,
+    );
     out.extend_from_slice(&64u32.to_le_bytes());
     out.extend_from_slice(&32u32.to_le_bytes());
     put_var_u32(out, 64 * 32 * 4);
@@ -418,24 +423,40 @@ pub(super) fn add_player(
     }
     body.extend_from_slice(&[0; 3]); // enlaces, PassengerOfBlock opcional y dispositivo
     body.extend_from_slice(&UNKNOWN_BUILD_PLATFORM.to_le_bytes());
-    GamePacket { id: ids::ADD_PLAYER, body }
+    GamePacket {
+        id: ids::ADD_PLAYER,
+        body,
+    }
 }
 
 pub(super) fn remove_actor(id: i64) -> GamePacket {
     let mut actor = Vec::new();
     put_zigzag64(&mut actor, id);
-    GamePacket { id: ids::REMOVE_ACTOR, body: actor }
+    GamePacket {
+        id: ids::REMOVE_ACTOR,
+        body: actor,
+    }
 }
 
 pub(super) fn remove_player(id: i64, uuid: Uuid) -> [GamePacket; 2] {
     let mut list = vec![1, 0, 1]; // una entrada, unión Remove (0), acción antigua Remove (1)
     player_uuid(&mut list, uuid);
-    [remove_actor(id), GamePacket { id: ids::PLAYER_LIST, body: list }]
+    [
+        remove_actor(id),
+        GamePacket {
+            id: ids::PLAYER_LIST,
+            body: list,
+        },
+    ]
 }
 
 /// Java 3 (espectador) es 6 en Bedrock. El resto coincide: 0, 1 y 2.
 pub(super) fn bedrock_game_mode(java_mode: i32) -> i32 {
-    if java_mode == 3 { 6 } else { java_mode }
+    if java_mode == 3 {
+        6
+    } else {
+        java_mode
+    }
 }
 
 /// Descriptor de objeto de 2225. Vacío son ocho ceros. El id es el de `items_2225`, nunca el de Java.
@@ -473,7 +494,104 @@ pub(super) fn inventory_content(window: u32, slots: &[ItemStack], map: &BlockMap
     body.push(0); // AnvilInput: el nombre que acepta la ventana del propio jugador
     body.push(0); // sin id dinámico
     body.extend_from_slice(&[0; 8]);
-    GamePacket { id: ids::INVENTORY_CONTENT, body }
+    GamePacket {
+        id: ids::INVENTORY_CONTENT,
+        body,
+    }
+}
+
+/// `ContainerOpen`. El tipo 0 es un cofre (el nombre `LevelEntity` es otro enumerado, el 7,
+/// y no va aquí). El actor −1 es un bloque, no una entidad.
+pub(super) fn container_open(window: u8, kind: u8, (x, y, z): (i32, i32, i32)) -> GamePacket {
+    let mut body = vec![window, kind];
+    put_zigzag32(&mut body, x);
+    put_zigzag32(&mut body, y);
+    put_zigzag32(&mut body, z);
+    put_zigzag64(&mut body, -1);
+    GamePacket {
+        id: ids::CONTAINER_OPEN,
+        body,
+    }
+}
+
+/// `ContainerClose`. Al cerrar, el tipo que espera el cliente es −9 (`NONE`).
+pub(super) fn container_close(window: u8, kind: u8, server: bool) -> GamePacket {
+    GamePacket {
+        id: ids::CONTAINER_CLOSE,
+        body: vec![window, kind, u8::from(server)],
+    }
+}
+
+/// `InventorySlot` de una ventana ya abierta. Sin nombre de contenedor ni objeto de almacenamiento:
+/// la ventana la elige `window`, igual que en `InventoryContent`.
+pub(super) fn inventory_slot(
+    window: u8,
+    slot: u32,
+    stack: ItemStack,
+    map: &BlockMap,
+) -> GamePacket {
+    let mut body = vec![window];
+    put_var_u32(&mut body, slot);
+    body.push(0);
+    body.push(0);
+    write_item(&mut body, stack, map);
+    GamePacket {
+        id: ids::INVENTORY_SLOT,
+        body,
+    }
+}
+
+/// Una casilla tocada por un `ItemStackRequest`, en la respuesta.
+pub(super) struct StackSlot {
+    pub slot: u8,
+    pub amount: u8,
+    pub net_id: Option<i32>,
+}
+
+/// Contenedor tocado, en el orden en que lo nombró el cliente.
+pub(super) struct StackContainer {
+    pub container: u8,
+    pub slots: Vec<StackSlot>,
+}
+
+/// `ItemStackResponse`. `ok` falso no lleva contenedores: el cliente deshace la predicción.
+pub(super) fn item_stack_response(
+    request_id: i32,
+    ok: bool,
+    containers: &[StackContainer],
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u32(&mut body, 1);
+    body.push(u8::from(!ok));
+    put_zigzag32(&mut body, request_id);
+    if ok {
+        body.push(1);
+        put_var_u32(&mut body, containers.len() as u32);
+        for container in containers {
+            body.push(container.container);
+            body.push(0);
+            put_var_u32(&mut body, container.slots.len() as u32);
+            for slot in &container.slots {
+                body.push(slot.slot);
+                body.push(slot.slot);
+                body.push(slot.amount);
+                match slot.net_id {
+                    Some(id) => {
+                        body.push(1);
+                        put_zigzag32(&mut body, id);
+                    }
+                    None => body.push(0),
+                }
+                body.extend_from_slice(&[0, 0, 0]);
+            }
+        }
+    } else {
+        body.push(0);
+    }
+    GamePacket {
+        id: ids::ITEM_STACK_RESPONSE,
+        body,
+    }
 }
 
 /// `PlayerHotbar`: la ranura seleccionada de la ventana 0.
@@ -482,7 +600,10 @@ pub(super) fn player_hotbar(slot: u32) -> GamePacket {
     put_var_u32(&mut body, slot);
     body.push(0); // contenedor del inventario
     body.push(1); // seleccionar la ranura
-    GamePacket { id: ids::PLAYER_HOTBAR, body }
+    GamePacket {
+        id: ids::PLAYER_HOTBAR,
+        body,
+    }
 }
 
 /// `MobEquipment` de la mano del jugador.
@@ -499,21 +620,30 @@ pub(super) fn mob_equipment(
     body.push(slot);
     body.push(selected);
     body.push(0);
-    GamePacket { id: ids::MOB_EQUIPMENT, body }
+    GamePacket {
+        id: ids::MOB_EQUIPMENT,
+        body,
+    }
 }
 
 /// `SetHealth`: un zigzag. 20 es la vida llena.
 pub(super) fn set_health(health: i32) -> GamePacket {
     let mut body = Vec::new();
     put_zigzag32(&mut body, health);
-    GamePacket { id: ids::SET_HEALTH, body }
+    GamePacket {
+        id: ids::SET_HEALTH,
+        body,
+    }
 }
 
 /// `SetPlayerGameType`. `mode` ya está en el enumerado de Bedrock.
 pub(super) fn set_player_game_type(mode: i32) -> GamePacket {
     let mut body = Vec::new();
     put_zigzag32(&mut body, mode);
-    GamePacket { id: ids::SET_PLAYER_GAME_TYPE, body }
+    GamePacket {
+        id: ids::SET_PLAYER_GAME_TYPE,
+        body,
+    }
 }
 
 /// `AddActor`. Los pies, sin el desplazamiento del jugador. Sin atributos ni metadatos.
@@ -537,7 +667,10 @@ pub(super) fn add_actor(
     put_var_u32(&mut body, 0); // propiedades enteras
     put_var_u32(&mut body, 0); // propiedades de coma flotante
     put_var_u32(&mut body, 0); // enlaces
-    GamePacket { id: ids::ADD_ACTOR, body }
+    GamePacket {
+        id: ids::ADD_ACTOR,
+        body,
+    }
 }
 
 /// `AddItemActor`. El objeto va en el descriptor; sin metadatos.
@@ -555,7 +688,10 @@ pub(super) fn add_item_actor(
     put_vec3(&mut body, 0.0, 0.0, 0.0);
     put_var_u32(&mut body, 0);
     body.push(0); // no sale de una caña
-    GamePacket { id: ids::ADD_ITEM_ACTOR, body }
+    GamePacket {
+        id: ids::ADD_ITEM_ACTOR,
+        body,
+    }
 }
 
 /// `MoveActorAbsolute` para criaturas y objetos. El bit 0x01 es «en el suelo».
@@ -573,7 +709,10 @@ pub(super) fn move_actor_absolute(
     body.push(angle_byte(pitch));
     body.push(angle_byte(yaw));
     body.push(angle_byte(head_yaw));
-    GamePacket { id: ids::MOVE_ACTOR_ABSOLUTE, body }
+    GamePacket {
+        id: ids::MOVE_ACTOR_ABSOLUTE,
+        body,
+    }
 }
 
 fn angle_byte(degrees: f32) -> u8 {
@@ -585,7 +724,10 @@ pub fn raw_text(text: &str) -> GamePacket {
     let mut body = vec![0, 0, 0]; // sin traducción, categoría mensaje solo, tipo Raw
     put_string(&mut body, text);
     body.extend_from_slice(&[0, 0, 0]); // XUID, plataforma y texto filtrado ausentes
-    GamePacket { id: ids::TEXT, body }
+    GamePacket {
+        id: ids::TEXT,
+        body,
+    }
 }
 
 /// `SetTime` con el total de ticks.
@@ -700,7 +842,10 @@ mod tests {
         assert_eq!(bytes.var_u32().unwrap(), 4); // ItemVersion::None en ZigZag
         assert_eq!(bytes.take(3).unwrap(), &[10, 0, 0]); // compuesto de red vacío
         let shield = b"minecraft:shield";
-        assert!(packet.body.windows(shield.len()).any(|bytes| bytes == shield));
+        assert!(packet
+            .body
+            .windows(shield.len())
+            .any(|bytes| bytes == shield));
     }
 
     #[test]

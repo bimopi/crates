@@ -5,7 +5,9 @@
 //! índice fiable u24 | índice de secuencia u24 | índice de orden u24 + canal |
 //! trozo: cuántos u32 BE, id u16 BE, índice u32 BE | datos`.
 
-use crate::domain::raknet::{is_ordered, is_reliable, is_sequenced, ACK, FRAME_SET_FIRST, NACK, RELIABLE_ORDERED};
+use crate::domain::raknet::{
+    is_ordered, is_reliable, is_sequenced, ACK, FRAME_SET_FIRST, NACK, RELIABLE_ORDERED,
+};
 
 use super::bytes::{put_u24_le, Bytes, ReadResult, Truncated};
 
@@ -41,7 +43,11 @@ pub fn parse_frame_set(datagram: &[u8]) -> ReadResult<FrameSet> {
         let reliability = flags >> 5;
         let bits = bytes.u16_be()?;
         let length = usize::from(bits).div_ceil(8);
-        let reliable_index = if is_reliable(reliability) { bytes.u24_le()? } else { 0 };
+        let reliable_index = if is_reliable(reliability) {
+            bytes.u24_le()?
+        } else {
+            0
+        };
         if is_sequenced(reliability) {
             bytes.u24_le()?;
         }
@@ -142,7 +148,13 @@ mod tests {
         assert_eq!(datagram[..4], [0x84, 5, 0, 0]);
         // banderas 0x60, 32 bits, índice fiable 7, orden 3, canal 0.
         assert_eq!(datagram[4..15], [0x60, 0, 32, 7, 0, 0, 3, 0, 0, 0, 0x09]);
-        assert_eq!(parse_frame_set(&datagram).unwrap(), FrameSet { sequence: 5, frames });
+        assert_eq!(
+            parse_frame_set(&datagram).unwrap(),
+            FrameSet {
+                sequence: 5,
+                frames
+            }
+        );
     }
 
     #[test]
@@ -160,6 +172,9 @@ mod tests {
         assert_eq!(ack, vec![0xc0, 0, 2, 1, 1, 0, 0, 1, 2, 0, 0]);
         assert_eq!(parse_ack(&ack).unwrap(), vec![1, 2]);
         // Un rango de 4 a 6.
-        assert_eq!(parse_ack(&[0xa0, 0, 1, 0, 4, 0, 0, 6, 0, 0]).unwrap(), vec![4, 5, 6]);
+        assert_eq!(
+            parse_ack(&[0xa0, 0, 1, 0, 4, 0, 0, 6, 0, 0]).unwrap(),
+            vec![4, 5, 6]
+        );
     }
 }

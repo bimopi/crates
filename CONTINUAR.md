@@ -65,12 +65,11 @@ Referencias: `worldgen_bench` da el hash total `7c41f7edf83eae47` con cualquier 
 
 ## Siguientes pasos recomendados
 
-1. **Cofres en Bedrock.** El móvil ya entra, camina, rompe, coloca, ve el inventario, la vida y las criaturas, y el golpe llega a la sesión. Falta abrir un cofre. El detalle está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md). No rehagas la puerta. Ningún teléfono se ha probado en esta pasada.
-2. **Traductor Java**: el chat de jugador y el árbol de comandos se descartan para 26.2/26.1; son los primeros que hay que traducir (formato casi igual, cambian ids de registro).
-3. **Nether y End compilados**: pasar `NoiseDimensionGen` al `DensityProgram` del overworld (hoy usa el intérprete por bloque; las islas del End necesitan un nodo propio en el compilador).
-4. **Encantamientos en combate** (Filo, Protección, Irrompibilidad) ahora que la pila los lleva.
-5. **Fase 8**: mudar mundo y ticks a `mc-world`, pruebas de sesión con un transporte de memoria.
-6. **Entidades de bloque por dimensión** y **guardar los ticks programados**: son los dos huecos de guardado que más se notan.
+1. **Traductor Java**: el chat de jugador y el árbol de comandos se descartan para 26.2/26.1; son los primeros que hay que traducir (formato casi igual, cambian ids de registro).
+2. **Nether y End compilados**: pasar `NoiseDimensionGen` al `DensityProgram` del overworld (hoy usa el intérprete por bloque; las islas del End necesitan un nodo propio en el compilador).
+3. **Encantamientos en combate** (Filo, Protección, Irrompibilidad) ahora que la pila los lleva.
+4. **Fase 8**: mudar mundo y ticks a `mc-world`, pruebas de sesión con un transporte de memoria.
+5. **Guardar los ticks programados**: un pistón a medias se pierde al reiniciar. Las entidades de bloque ya se guardan en las tres dimensiones.
 
 ## Método para portar un sistema desde `original/`
 

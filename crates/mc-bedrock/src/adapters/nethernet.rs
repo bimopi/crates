@@ -50,7 +50,9 @@ impl NetherNetGateway {
         let runtime = match Runtime::new() {
             Ok(runtime) => runtime,
             Err(error) => {
-                log(&format!("no se pudo crear el runtime de NetherNet: {error}"));
+                log(&format!(
+                    "no se pudo crear el runtime de NetherNet: {error}"
+                ));
                 return;
             }
         };
@@ -58,13 +60,18 @@ impl NetherNetGateway {
             let handler = match Handler::serve(self.address).await {
                 Ok(handler) => handler,
                 Err(error) => {
-                    log(&format!("no se pudo abrir NetherNet en TCP {}: {error}", self.address));
+                    log(&format!(
+                        "no se pudo abrir NetherNet en TCP {}: {error}",
+                        self.address
+                    ));
                     return;
                 }
             };
             let bound = handler.local_addr().unwrap_or(self.address);
             if let Err(error) = handler.set_status(status(&self.config)) {
-                log(&format!("no se pudo publicar el estado de NetherNet: {error}"));
+                log(&format!(
+                    "no se pudo publicar el estado de NetherNet: {error}"
+                ));
             }
             log(&format!(
                 "puerta NetherNet en TCP {bound}: los clientes 26.60 o más nuevos entran por aquí"
@@ -245,7 +252,9 @@ async fn session(
             log(&note);
         }
         for (id, count) in bridge.ignored() {
-            log(&format!("traducción: {count} paquetes Bedrock ignorados (id {id})"));
+            log(&format!(
+                "traducción: {count} paquetes Bedrock ignorados (id {id})"
+            ));
         }
         bridge.close();
     }
@@ -277,10 +286,22 @@ mod tests {
     fn el_ultimo_id_de_control_no_requiere_descomprimir_el_lote() {
         use crate::application::game::GamePacket;
 
-        let small = GamePacket { id: 313, body: vec![0] };
-        let large = GamePacket { id: 162, body: vec![0; 1024] };
-        assert_eq!(uncompressed_packet_id(&encode_packets(&[small], true, false)), Some(313));
-        assert_eq!(uncompressed_packet_id(&encode_packets(&[large], true, false)), None);
+        let small = GamePacket {
+            id: 313,
+            body: vec![0],
+        };
+        let large = GamePacket {
+            id: 162,
+            body: vec![0; 1024],
+        };
+        assert_eq!(
+            uncompressed_packet_id(&encode_packets(&[small], true, false)),
+            Some(313)
+        );
+        assert_eq!(
+            uncompressed_packet_id(&encode_packets(&[large], true, false)),
+            None
+        );
         assert_eq!(uncompressed_packet_id(&[COMPRESSION_NONE, 2, 12]), None);
     }
 

@@ -32,7 +32,11 @@ pub fn decode_batch(payload: &[u8], compressed: bool) -> ReadResult<Vec<GamePack
 }
 
 /// Paquetes de un lote. `prefixed` es el `0xFE` de RakNet; NetherNet no lo lleva.
-pub fn decode_packets(payload: &[u8], compressed: bool, prefixed: bool) -> ReadResult<Vec<GamePacket>> {
+pub fn decode_packets(
+    payload: &[u8],
+    compressed: bool,
+    prefixed: bool,
+) -> ReadResult<Vec<GamePacket>> {
     let mut bytes = Bytes::new(payload);
     if prefixed && bytes.u8()? != GAME_PACKET {
         return Err(Truncated);
@@ -148,7 +152,10 @@ mod tests {
         let packets = decode_batch(&batch, false).unwrap();
         assert_eq!(packets.len(), 1);
         assert_eq!(packets[0].id, REQUEST_NETWORK_SETTINGS);
-        assert_eq!(i32::from_be_bytes(packets[0].body[..4].try_into().unwrap()), 766);
+        assert_eq!(
+            i32::from_be_bytes(packets[0].body[..4].try_into().unwrap()),
+            766
+        );
     }
 
     #[test]
@@ -167,7 +174,10 @@ mod tests {
         let batch = [0x06, 0xc1, 0x01, 0x00, 0x00, 0x08, 0xb1];
         let packets = decode_packets(&batch, false, false).unwrap();
         assert_eq!(packets[0].id, REQUEST_NETWORK_SETTINGS);
-        assert_eq!(i32::from_be_bytes(packets[0].body[..4].try_into().unwrap()), 2225);
+        assert_eq!(
+            i32::from_be_bytes(packets[0].body[..4].try_into().unwrap()),
+            2225
+        );
         let encoded = encode_packets(&packets, false, false);
         assert_eq!(encoded, batch);
     }

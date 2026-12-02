@@ -11,8 +11,9 @@
 //! `StartGame` (con el modo real, no el creativo del login), los chunks con los runtime ids
 //! de Bedrock, aparición y movimiento de jugadores, romper/colocar, chat, el inventario del
 //! jugador, la vida, las nueve criaturas de tierra, los objetos tirados y el golpe. Los
-//! jugadores remotos usan una skin de reserva. Cofres y el resto del combate (animaciones,
-//! hambre) quedan pendientes. `MC_BEDROCK_TRACE=1` habilita el registro inicial de paquetes
+//! jugadores remotos usan una skin de reserva. El teléfono abre un cofre y mueve objetos
+//! entre el cofre y su inventario; la sesión Java guarda esas pilas. Quedan pendientes las
+//! animaciones de daño y la barra de hambre. `MC_BEDROCK_TRACE=1` habilita el registro inicial de paquetes
 //! NetherNet.
 //! Ver `docs/rondas/traduccion-bedrock.md`.
 //!

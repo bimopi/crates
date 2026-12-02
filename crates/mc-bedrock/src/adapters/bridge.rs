@@ -204,7 +204,9 @@ impl Transport for BedrockBridge {
             };
             rest = &rest[consumed..];
             if state.phase == translate::Phase::Play && payload.first() == Some(&0x49) {
-                use mc_network::application::codec::{packet::decode_clientbound_id, reader::Reader, varint};
+                use mc_network::application::codec::{
+                    packet::decode_clientbound_id, reader::Reader, varint,
+                };
                 use mc_network::domain::ClientboundPacket;
 
                 if let Ok(Some(ClientboundPacket::PlayerPosition { teleport_id, .. })) =
@@ -266,7 +268,10 @@ fn bedrock_batch_to_java(message: &[u8], state: &mut PlayState) -> Vec<Vec<u8>> 
     for packet in &packets {
         match translate::to_java(packet, state) {
             Ok(frames) => payloads.extend(frames.into_iter().filter_map(|frame| {
-                frame::decode(&frame).ok().flatten().map(|(payload, _)| payload)
+                frame::decode(&frame)
+                    .ok()
+                    .flatten()
+                    .map(|(payload, _)| payload)
             })),
             Err(translate::TranslateError::Unsupported { id }) => {
                 *state.ignored.entry(id).or_insert(0) += 1;
@@ -286,7 +291,7 @@ pub fn encode_bedrock(packets: &[GamePacket]) -> Vec<u8> {
 mod tests {
     use super::*;
     use mc_network::application::codec::packet::encode_clientbound;
-    use mc_network::domain::{ClientboundPacket, light::ChunkLight};
+    use mc_network::domain::{light::ChunkLight, ClientboundPacket};
     use mc_network::ports::JsonEncoder;
 
     struct Enc;
@@ -369,7 +374,9 @@ mod tests {
         // runtime id de piedra.
         assert_eq!(storage[0], 0x01);
         let expected = crate::domain::blocks::BlockMap::shared().stone();
-        let (value, _) = mc_network::application::codec::varint::read(&storage[1..]).unwrap().unwrap();
+        let (value, _) = mc_network::application::codec::varint::read(&storage[1..])
+            .unwrap()
+            .unwrap();
         let value = ((value as u32) >> 1) ^ (0u32.wrapping_sub(value as u32 & 1));
         assert_eq!(value, expected);
     }
@@ -379,7 +386,14 @@ mod tests {
         let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
         let bridge = BedrockBridge::new(None, tx, config());
         // Un lote con un paquete de id 0x3ff (fuera de la tabla).
-        let batch = encode_packets(&[GamePacket { id: 0x3ff, body: vec![] }], true, false);
+        let batch = encode_packets(
+            &[GamePacket {
+                id: 0x3ff,
+                body: vec![],
+            }],
+            true,
+            false,
+        );
         bridge.push_bedrock(&batch);
         assert_eq!(bridge.ignored(), vec![(0x3ff, 1)]);
     }

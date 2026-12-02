@@ -45,7 +45,10 @@ impl BedrockGateway {
                     }
                 }
                 Err(error)
-                    if matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut) => {}
+                    if matches!(
+                        error.kind(),
+                        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut
+                    ) => {}
                 // En Windows un ICMP de puerto cerrado llega como error de lectura.
                 Err(error) if error.kind() == io::ErrorKind::ConnectionReset => {}
                 Err(error) => return Err(error),
@@ -64,13 +67,19 @@ mod tests {
 
     #[test]
     fn answers_a_ping_over_a_real_local_socket() {
-        let mut gateway = BedrockGateway::bind(([127, 0, 0, 1], 0), GatewayConfig::new("Crate", 20, 19132, "26.3")).unwrap();
+        let mut gateway = BedrockGateway::bind(
+            ([127, 0, 0, 1], 0),
+            GatewayConfig::new("Crate", 20, 19132, "26.3"),
+        )
+        .unwrap();
         let address = gateway.local_addr().unwrap();
         let stop = Arc::new(AtomicBool::new(false));
         let running = Arc::clone(&stop);
         let server = std::thread::spawn(move || gateway.run(|| running.load(Ordering::Relaxed)));
         let client = UdpSocket::bind(("127.0.0.1", 0)).unwrap();
-        client.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
         let mut ping = vec![0x01];
         ping.extend_from_slice(&5i64.to_be_bytes());
         ping.extend_from_slice(&MAGIC);

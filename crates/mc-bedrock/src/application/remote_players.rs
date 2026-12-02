@@ -392,7 +392,10 @@ impl RemotePlayers {
 /// Nombre de Bedrock de los nueve mobs de tierra, de un bloque que cae y de la dinamita.
 /// Un tipo desconocido no se inserta: se queda invisible.
 fn actor_name(entity_type: i32) -> Option<&'static str> {
-    if let Some(kind) = MobKind::ALL.into_iter().find(|kind| kind.entity_type() == entity_type) {
+    if let Some(kind) = MobKind::ALL
+        .into_iter()
+        .find(|kind| kind.entity_type() == entity_type)
+    {
         return Some(kind.name());
     }
     match entity_type {
