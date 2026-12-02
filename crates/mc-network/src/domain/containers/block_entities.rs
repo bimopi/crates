@@ -3,13 +3,17 @@
 //!
 //! Se guardan en `block-entities.txt`, un archivo nuevo: `world-overrides.txt` no
 //! cambia. Una línea por entidad, `x y z tipo campo=valor;...`, con las casillas en
-//! el formato de texto de los componentes (sin espacios).
+//! el formato de texto de los componentes (sin espacios). Las del overworld no
+//! llevan dimensión. Las del Nether y el End añaden `dim=the_nether` o
+//! `dim=the_end`, un campo que las versiones anteriores ignoran. Una línea sin
+//! `dim` sigue siendo del overworld.
 
 use std::collections::HashMap;
 
 use super::super::block_coord::BlockCoord;
 use super::super::components::text_format;
 use super::super::crafting::{CookingKind, Recipes};
+use super::super::dimensions::Dimension;
 use super::super::item_stack::ItemStack;
 use super::brewing;
 
@@ -367,48 +371,54 @@ pub fn facing_offset(facing: &str) -> (i32, i32, i32) {
     }
 }
 
-/// Todas las entidades de bloque del mundo.
+/// Todas las entidades de bloque, separadas por dimensión: la misma coordenada en
+/// el overworld y en el Nether son dos cofres distintos.
 #[derive(Debug, Clone, Default)]
 pub struct BlockEntities {
-    map: HashMap<BlockCoord, BlockEntity>,
+    map: HashMap<(Dimension, BlockCoord), BlockEntity>,
     dirty: bool,
 }
 
 impl BlockEntities {
-    pub fn get(&self, position: BlockCoord) -> Option<&BlockEntity> {
-        self.map.get(&position)
+    pub fn get(&self, dimension: Dimension, position: BlockCoord) -> Option<&BlockEntity> {
+        self.map.get(&(dimension, position))
     }
 
-    pub fn get_mut(&mut self, position: BlockCoord) -> Option<&mut BlockEntity> {
+    pub fn get_mut(&mut self, dimension: Dimension, position: BlockCoord) -> Option<&mut BlockEntity> {
         self.dirty = true;
-        self.map.get_mut(&position)
+        self.map.get_mut(&(dimension, position))
     }
 
-    /// La entidad de `position`; se crea vacía si no existe o era de otro tipo.
-    pub fn get_or_create(&mut self, position: BlockCoord, kind: ContainerBlock) -> &mut BlockEntity {
+    /// La entidad de `position` en `dimension`; se crea vacía si no existe o era de otro tipo.
+    pub fn get_or_create(&mut self, dimension: Dimension, position: BlockCoord, kind: ContainerBlock) -> &mut BlockEntity {
         self.dirty = true;
-        let entry = self.map.entry(position).or_insert_with(|| BlockEntity::new(kind));
+        let entry = self.map.entry((dimension, position)).or_insert_with(|| BlockEntity::new(kind));
         if entry.kind != kind {
             *entry = BlockEntity::new(kind);
         }
         entry
     }
 
-    pub fn insert(&mut self, position: BlockCoord, entity: BlockEntity) {
+    pub fn insert(&mut self, dimension: Dimension, position: BlockCoord, entity: BlockEntity) {
         self.dirty = true;
-        self.map.insert(position, entity);
+        self.map.insert((dimension, position), entity);
     }
 
-    pub fn remove(&mut self, position: BlockCoord) -> Option<BlockEntity> {
-        let removed = self.map.remove(&position);
+    pub fn remove(&mut self, dimension: Dimension, position: BlockCoord) -> Option<BlockEntity> {
+        let removed = self.map.remove(&(dimension, position));
         if removed.is_some() {
             self.dirty = true;
         }
         removed
     }
 
-    pub fn positions(&self) -> Vec<BlockCoord> {
-        self.map.keys().copied().collect()
+    /// Posiciones con entidad en una sola dimensión.
+    pub fn positions_in(&self, dimension: Dimension) -> Vec<BlockCoord> {
+        self.map
+            .keys()
+            .filter(|(stored, _)| *stored == dimension)
+            .map(|(_, position)| *position)
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -434,9 +444,11 @@ impl BlockEntities {
     }
 
     /// Un tic de tolva en `position`: empuja un objeto hacia donde mira y tira de uno
-    /// del contenedor de encima. `facing` y `enabled` salen del estado del bloque.
-    pub fn tick_hopper(&mut self, position: BlockCoord, facing: &str, enabled: bool) -> bool {
-        let Some(hopper) = self.map.get_mut(&position) else {
+    /// del contenedor de encima, siempre en la misma dimensión. `facing` y `enabled`
+    /// salen del estado del bloque.
+    pub fn tick_hopper(&mut self, dimension: Dimension, position: BlockCoord, facing: &str, enabled: bool) -> bool {
+        let key = (dimension, position);
+        let Some(hopper) = self.map.get_mut(&key) else {
             return false;
         };
         hopper.hopper_cooldown -= 1;
@@ -446,10 +458,11 @@ impl BlockEntities {
         hopper.hopper_cooldown = 0;
         let mut moved = false;
         // Empujar.
-        let target = position.offset(facing_offset(facing));
-        if target != position && self.map.contains_key(&target) {
+        let target_pos = position.offset(facing_offset(facing));
+        let target = (dimension, target_pos);
+        if target_pos != position && self.map.contains_key(&target) {
             let from_above = facing == "down";
-            let items = self.map[&position].items.clone();
+            let items = self.map[&key].items.clone();
             for (slot, stack) in items.iter().enumerate() {
                 if stack.is_empty() {
                     continue;
@@ -459,7 +472,7 @@ impl BlockEntities {
                     .get_mut(&target)
                     .is_some_and(|entity| insert_one(entity, *stack, from_above));
                 if inserted {
-                    if let Some(hopper) = self.map.get_mut(&position) {
+                    if let Some(hopper) = self.map.get_mut(&key) {
                         hopper.items[slot] = stack.shrink(1);
                     }
                     moved = true;
@@ -468,7 +481,7 @@ impl BlockEntities {
             }
         }
         // Tirar del de encima.
-        let above = position.offset((0, 1, 0));
+        let above = (dimension, position.offset((0, 1, 0)));
         if let Some(source) = self.map.get(&above) {
             let slots = extract_slots(source);
             let source_items = source.items.clone();
@@ -479,7 +492,7 @@ impl BlockEntities {
                 }
                 let inserted = self
                     .map
-                    .get_mut(&position)
+                    .get_mut(&key)
                     .is_some_and(|hopper| insert_one(hopper, stack, true));
                 if inserted {
                     if let Some(source) = self.map.get_mut(&above) {
@@ -491,7 +504,7 @@ impl BlockEntities {
             }
         }
         if moved {
-            if let Some(hopper) = self.map.get_mut(&position) {
+            if let Some(hopper) = self.map.get_mut(&key) {
                 hopper.hopper_cooldown = HOPPER_COOLDOWN;
             }
             self.dirty = true;
@@ -501,8 +514,8 @@ impl BlockEntities {
 
     /// Mete una pila en la tolva de `position` (objetos del suelo que caen encima).
     /// Devuelve lo que no cupo.
-    pub fn hopper_absorb(&mut self, position: BlockCoord, stack: ItemStack) -> ItemStack {
-        let Some(hopper) = self.map.get_mut(&position) else {
+    pub fn hopper_absorb(&mut self, dimension: Dimension, position: BlockCoord, stack: ItemStack) -> ItemStack {
+        let Some(hopper) = self.map.get_mut(&(dimension, position)) else {
             return stack;
         };
         let mut left = stack;
@@ -516,11 +529,11 @@ impl BlockEntities {
     }
 
     pub fn render(&self) -> String {
-        let mut positions: Vec<&BlockCoord> = self.map.keys().collect();
-        positions.sort_by_key(|position| (position.x, position.y, position.z));
+        let mut keys: Vec<&(Dimension, BlockCoord)> = self.map.keys().collect();
+        keys.sort_by_key(|(dimension, position)| (dimension.index(), position.x, position.y, position.z));
         let mut text = format!("{FORMAT_HEADER}\n");
-        for position in positions {
-            let entity = &self.map[position];
+        for (dimension, position) in keys {
+            let entity = &self.map[&(*dimension, *position)];
             let mut fields = vec![format!("items={}", text_format::encode_items(&entity.items))];
             if let ContainerBlock::Furnace(_) = entity.kind {
                 let state = entity.furnace;
@@ -535,6 +548,9 @@ impl BlockEntities {
             }
             if let Some((table, seed)) = &entity.loot_table {
                 fields.push(format!("loot={table}/{seed}"));
+            }
+            if let Some(token) = dimension_token(*dimension) {
+                fields.push(format!("dim={token}"));
             }
             text.push_str(&format!(
                 "{} {} {} {} {}\n",
@@ -566,6 +582,7 @@ impl BlockEntities {
                 continue;
             };
             let mut entity = BlockEntity::new(kind);
+            let mut dimension = Dimension::Overworld;
             for field in parts.next().unwrap_or("").split(';') {
                 let (key, value) = field.split_once('=').unwrap_or((field, ""));
                 match key {
@@ -602,12 +619,23 @@ impl BlockEntities {
                             entity.loot_table = Some((table.to_owned(), seed.parse().unwrap_or(0)));
                         }
                     }
+                    // Un `dim` que no se reconoce se queda en el overworld, igual que si falta.
+                    "dim" => dimension = Dimension::from_key(value).unwrap_or(Dimension::Overworld),
                     _ => {}
                 }
             }
-            entities.map.insert(BlockCoord::new(x, y, z), entity);
+            entities.map.insert((dimension, BlockCoord::new(x, y, z)), entity);
         }
         entities
+    }
+}
+
+/// Nombre corto de la dimensión para `block-entities.txt`. El overworld no se escribe.
+fn dimension_token(dimension: Dimension) -> Option<&'static str> {
+    match dimension {
+        Dimension::Overworld => None,
+        Dimension::Nether => Some("the_nether"),
+        Dimension::End => Some("the_end"),
     }
 }
 
@@ -685,39 +713,75 @@ mod tests {
         let chest_above = BlockCoord::new(0, 65, 0);
         let hopper = BlockCoord::new(0, 64, 0);
         let chest_below = BlockCoord::new(0, 63, 0);
-        entities.get_or_create(chest_above, ContainerBlock::Chest).items[0] = ItemStack::new(1, 3);
-        entities.get_or_create(hopper, ContainerBlock::Hopper);
-        entities.get_or_create(chest_below, ContainerBlock::Chest);
-        assert!(entities.tick_hopper(hopper, "down", true));
-        assert_eq!(entities.get(hopper).unwrap().items[0], ItemStack::one(1));
+        entities.get_or_create(Dimension::Overworld, chest_above, ContainerBlock::Chest).items[0] = ItemStack::new(1, 3);
+        entities.get_or_create(Dimension::Overworld, hopper, ContainerBlock::Hopper);
+        entities.get_or_create(Dimension::Overworld, chest_below, ContainerBlock::Chest);
+        assert!(entities.tick_hopper(Dimension::Overworld, hopper, "down", true));
+        assert_eq!(entities.get(Dimension::Overworld, hopper).unwrap().items[0], ItemStack::one(1));
         for _ in 0..7 {
-            assert!(!entities.tick_hopper(hopper, "down", true));
+            assert!(!entities.tick_hopper(Dimension::Overworld, hopper, "down", true));
         }
-        assert!(entities.tick_hopper(hopper, "down", true));
-        assert_eq!(entities.get(chest_below).unwrap().items[0], ItemStack::one(1));
-        assert_eq!(entities.get(chest_above).unwrap().items[0], ItemStack::one(1));
+        assert!(entities.tick_hopper(Dimension::Overworld, hopper, "down", true));
+        assert_eq!(entities.get(Dimension::Overworld, chest_below).unwrap().items[0], ItemStack::one(1));
+        assert_eq!(entities.get(Dimension::Overworld, chest_above).unwrap().items[0], ItemStack::one(1));
         // Apagada por redstone no hace nada.
         for _ in 0..20 {
-            assert!(!entities.tick_hopper(hopper, "down", false));
+            assert!(!entities.tick_hopper(Dimension::Overworld, hopper, "down", false));
         }
+    }
+
+    #[test]
+    fn the_same_coordinates_in_two_dimensions_do_not_share_a_chest() {
+        let mut entities = BlockEntities::default();
+        let at = BlockCoord::new(4, 64, 4);
+        entities.get_or_create(Dimension::Nether, at, ContainerBlock::Chest).items[0] = ItemStack::new(3, 5);
+        // Una tolva del overworld no tira del cofre del Nether que hay en la misma columna.
+        let hopper = BlockCoord::new(4, 63, 4);
+        entities.get_or_create(Dimension::Overworld, hopper, ContainerBlock::Hopper);
+        assert!(!entities.tick_hopper(Dimension::Overworld, hopper, "up", true));
+        assert_eq!(entities.get(Dimension::Nether, at).unwrap().items[0].count, 5);
+        entities.get_or_create(Dimension::Overworld, at, ContainerBlock::Chest).items[0] = ItemStack::new(1, 2);
+        entities.get_or_create(Dimension::End, at, ContainerBlock::Chest).items[1] = ItemStack::new(7, 1);
+
+        let text = entities.render();
+        let overworld = text.lines().find(|line| line.starts_with("4 64 4 chest") && !line.contains("dim="));
+        assert!(overworld.is_some(), "{text}");
+        assert!(text.contains("dim=the_nether"));
+        assert!(text.contains("dim=the_end"));
+        let back = BlockEntities::parse(&text);
+        assert_eq!(back.get(Dimension::Overworld, at).unwrap().items[0].count, 2);
+        assert_eq!(back.get(Dimension::Nether, at).unwrap().items[0].count, 5);
+        assert_eq!(back.get(Dimension::End, at).unwrap().items[1].count, 1);
+        assert!(back.get(Dimension::Nether, hopper).is_none());
+
+        // Una línea antigua, sin `dim`, sigue siendo del overworld.
+        let old = BlockEntities::parse("#be1\n8 70 8 chest items=\n");
+        assert!(old.get(Dimension::Overworld, BlockCoord::new(8, 70, 8)).is_some());
+        assert!(old.get(Dimension::Nether, BlockCoord::new(8, 70, 8)).is_none());
+        assert!(old.get(Dimension::End, BlockCoord::new(8, 70, 8)).is_none());
     }
 
     #[test]
     fn the_file_format_round_trips() {
         let mut entities = BlockEntities::default();
         let named = ItemStack::one(id("diamond_sword")).with_damage(3);
-        entities.get_or_create(BlockCoord::new(1, 2, 3), ContainerBlock::Chest).items[4] = named;
-        let furnace = entities.get_or_create(BlockCoord::new(-5, 70, 9), ContainerBlock::Furnace(CookingKind::Blasting));
+        entities.get_or_create(Dimension::Overworld, BlockCoord::new(1, 2, 3), ContainerBlock::Chest).items[4] = named;
+        let furnace = entities.get_or_create(
+            Dimension::Overworld,
+            BlockCoord::new(-5, 70, 9),
+            ContainerBlock::Furnace(CookingKind::Blasting),
+        );
         furnace.furnace.lit_time = 40;
         furnace.furnace.stored_xp = 1.5;
         furnace.items[2] = ItemStack::new(id("iron_ingot"), 3);
-        entities.get_or_create(BlockCoord::new(0, 0, 0), ContainerBlock::Barrel).loot_table =
+        entities.get_or_create(Dimension::Overworld, BlockCoord::new(0, 0, 0), ContainerBlock::Barrel).loot_table =
             Some(("minecraft:chests/simple_dungeon".into(), 42));
         let text = entities.render();
+        assert!(!text.contains("dim="));
         let back = BlockEntities::parse(&text);
         assert_eq!(back.len(), 3);
-        for position in entities.positions() {
-            assert_eq!(back.get(position), entities.get(position));
+        for position in entities.positions_in(Dimension::Overworld) {
+            assert_eq!(back.get(Dimension::Overworld, position), entities.get(Dimension::Overworld, position));
         }
         assert!(BlockEntities::parse("basura\n1 2 3 nada x\n").is_empty());
     }

@@ -20,6 +20,7 @@ use crate::domain::containers::block_entities::BlockEntities;
 use crate::domain::containers::experience::Experience;
 use crate::domain::crafting::Recipes;
 use crate::domain::enchanting::EnchantmentRegistry;
+use crate::domain::dimensions::Dimension;
 use crate::domain::{BlockCoord, ItemStack, RegistryCatalog};
 use crate::ports::ContainerLoot;
 
@@ -97,7 +98,8 @@ pub struct Gameplay {
     pub advancements: ProgressService,
     pub block_entities: Mutex<BlockEntities>,
     /// Composteros que llegaron al nivel 7 y pasan a 8 al cabo de 20 tics.
-    pub composting: Mutex<Vec<(BlockCoord, i32)>>,
+    /// La dimensión evita que uno del Nether cambie el bloque del overworld.
+    pub composting: Mutex<Vec<(Dimension, BlockCoord, i32)>>,
     /// Botín de cofres (tablas `chests/*`), si el servidor lo da.
     pub chest_loot: Option<Box<dyn ContainerLoot>>,
     /// Lo que no se pudo cargar del data pack.

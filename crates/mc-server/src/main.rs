@@ -171,14 +171,14 @@ fn save_world(
                 _ => Path::new("."),
             };
             let region_dir = dimension_worlds::region_dir(root, dimension);
-            // Las entidades de bloque son de la overworld; si cambiaron, se exportan sus regiones.
-            let (entities, mut full_regions) = if dimension == Dimension::Overworld {
+            // Entidades de bloque de esta dimensión. Si cambiaron, se exportan sus regiones.
+            let (entities, mut full_regions) = {
                 let map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 let touched = !only_if_dirty || map.is_dirty();
                 let entities: Vec<(BlockCoord, BlockEntity)> = if touched || !changed.is_empty() {
-                    map.positions()
+                    map.positions_in(dimension)
                         .into_iter()
-                        .filter_map(|position| map.get(position).map(|entity| (position, entity.clone())))
+                        .filter_map(|position| map.get(dimension, position).map(|entity| (position, entity.clone())))
                         .collect()
                 } else {
                     Vec::new()
@@ -189,8 +189,6 @@ fn save_world(
                     BTreeSet::new()
                 };
                 (entities, regions)
-            } else {
-                (Vec::new(), BTreeSet::new())
             };
             if !only_if_dirty {
                 match anvil::missing_exports(&region_dir) {
@@ -391,21 +389,24 @@ fn main() -> std::io::Result<()> {
         let (difficulty, weather) = (loaded[0].difficulty(), loaded[0].weather());
         loaded[0].restore_settings(info.time, difficulty, weather);
     }
-    // Entidades de bloque de la overworld guardadas en los `.mca`: se añaden las que el
-    // texto `block-entities.txt` no tenga, sin pisar lo que Crate ya conoce.
-    let imported_entities = anvil::import_block_entities(&dimension_worlds::region_dir(&world_root, Dimension::Overworld))?;
-    if !imported_entities.is_empty() {
+    // Entidades de bloque guardadas en los `.mca` de cada dimensión: se añaden las que
+    // `block-entities.txt` no tenga, sin pisar lo que Crate ya conoce.
+    for dimension in Dimension::ALL {
+        let imported_entities = anvil::import_block_entities(&dimension_worlds::region_dir(&world_root, dimension))?;
+        if imported_entities.is_empty() {
+            continue;
+        }
         let mut map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
         let mut added = 0;
         for (position, entity) in imported_entities {
-            if map.get(position).is_none() {
-                map.insert(position, entity);
+            if map.get(dimension, position).is_none() {
+                map.insert(dimension, position, entity);
                 added += 1;
             }
         }
         if added > 0 {
             map.mark_dirty();
-            println!("overworld: {added} entidades de bloque importadas de Anvil (.mca)");
+            println!("{}: {added} entidades de bloque importadas de Anvil (.mca)", dimension.key());
         }
     }
     let stored_rules = if rules_path.extension().is_some_and(|ext| ext == "dat") {
@@ -719,14 +720,10 @@ fn main() -> std::io::Result<()> {
                     if dimension == Dimension::Overworld {
                         world_tick::tick_clock(world, chat, encoder);
                         world_tick::tick_weather(world, chat, encoder);
-                        // Hornos, tolvas y compostadores: sus entidades de bloque son
-                        // del overworld (ver `use_container_block`).
-                        block_entity_tick::tick(world, gameplay, players, chat, encoder);
-                    } else {
-                        // Sin entidades de bloque fuera del overworld: los disparos de
-                        // dispensadores no tienen inventario que vaciar.
-                        world.lock().unwrap_or_else(PoisonError::into_inner).take_dispensed();
                     }
+                    // Hornos, tolvas, cofres y dispensadores de esta dimensión. El reloj
+                    // y el clima siguen siendo solo del overworld.
+                    block_entity_tick::tick(world, dimension, gameplay, players, chat, encoder);
                 }
             }
         });

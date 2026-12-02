@@ -11,6 +11,7 @@ use super::codec::{frame, packet};
 use super::gameplay::Gameplay;
 use crate::domain::containers::block_entities::ContainerBlock;
 use crate::domain::containers::{block_entities, brewing};
+use crate::domain::dimensions::Dimension;
 use crate::domain::survival::ITEM_ENTITY_TYPE;
 use crate::domain::{BlockCoord, ClientboundPacket, GroundDrop, ItemStack, Uuid, WorldState};
 use crate::ports::{Broadcaster, JsonEncoder, PlayerRegistry};
@@ -69,9 +70,11 @@ pub fn drop_stacks<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     }
 }
 
-/// Un tic de todas las entidades de bloque.
+/// Un tic de las entidades de bloque de `dimension`. El mundo que se pasa es el de
+/// esa dimensión: si el bloque ya no está, el contenido cae ahí y no en otro mundo.
 pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
+    dimension: Dimension,
     gameplay: &Gameplay,
     players: &P,
     broadcaster: &B,
@@ -83,9 +86,9 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         entities
-            .positions()
+            .positions_in(dimension)
             .into_iter()
-            .filter_map(|position| entities.get(position).map(|entity| (position, entity.kind)))
+            .filter_map(|position| entities.get(dimension, position).map(|entity| (position, entity.kind)))
             .collect()
     };
     // Solo los chunks en memoria: uno descargado lee aire, y eso borraría el contenido.
@@ -109,14 +112,14 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             if !gameplay.blocks.is_empty() && ContainerBlock::for_block(name) != Some(*kind) {
                 // El bloque ya no está (explosión, pistón...): el contenido cae. Romperlo
                 // a mano lo gestiona la sesión antes, y la caja de shulker se lo lleva.
-                if let Some(entity) = entities.remove(*position) {
+                if let Some(entity) = entities.remove(dimension, *position) {
                     orphans.push((*position, entity.items));
                 }
                 continue;
             }
             match kind {
                 ContainerBlock::Furnace(cooking) => {
-                    let Some(entity) = entities.get_mut(*position) else {
+                    let Some(entity) = entities.get_mut(dimension, *position) else {
                         continue;
                     };
                     let tick = block_entities::tick_furnace(entity, *cooking, &gameplay.recipes);
@@ -131,10 +134,10 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 ContainerBlock::Hopper => {
                     let facing = gameplay.blocks.property(*state, "facing").unwrap_or("down");
                     let enabled = gameplay.blocks.property(*state, "enabled") != Some("false");
-                    entities.tick_hopper(*position, facing, enabled);
+                    entities.tick_hopper(dimension, *position, facing, enabled);
                 }
                 ContainerBlock::Brewing => {
-                    let Some(entity) = entities.get_mut(*position) else {
+                    let Some(entity) = entities.get_mut(dimension, *position) else {
                         continue;
                     };
                     if brewing::tick(entity, &gameplay.recipes) {
@@ -157,16 +160,23 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             }
         }
     }
-    // Composteros que terminan: nivel 7 → 8 a los 20 tics.
+    // Composteros de esta dimensión que terminan: nivel 7 → 8 a los 20 tics.
+    // Los de otra dimensión no avanzan en este tic.
     let ready: Vec<BlockCoord> = {
         let mut composting = gameplay.composting.lock().unwrap_or_else(PoisonError::into_inner);
-        composting.iter_mut().for_each(|(_, ticks)| *ticks -= 1);
-        let ready = composting
-            .iter()
-            .filter(|(_, ticks)| *ticks <= 0)
-            .map(|(position, _)| *position)
-            .collect();
-        composting.retain(|(_, ticks)| *ticks > 0);
+        let mut ready = Vec::new();
+        composting.retain_mut(|(stored, position, ticks)| {
+            if *stored != dimension {
+                return true;
+            }
+            *ticks -= 1;
+            if *ticks <= 0 {
+                ready.push(*position);
+                false
+            } else {
+                true
+            }
+        });
         ready
     };
     for position in ready {
@@ -189,7 +199,7 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     for (position, items) in orphans {
         drop_stacks(world, players, broadcaster, encoder, position, &items);
     }
-    dispense(world, gameplay, players, broadcaster, encoder);
+    dispense(world, dimension, gameplay, players, broadcaster, encoder);
 }
 
 /// Dispensadores y soltadores que la redstone hizo disparar (fase 2): sacan una
@@ -199,6 +209,7 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 /// objeto en el contenedor de delante; los dos lo dejan en el suelo.
 fn dispense<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
+    dimension: Dimension,
     gameplay: &Gameplay,
     players: &P,
     broadcaster: &B,
@@ -210,7 +221,7 @@ fn dispense<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         let facing = gameplay.blocks.property(state, "facing").unwrap_or("north").to_owned();
         let stack = {
             let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
-            let Some(entity) = entities.get_mut(position) else {
+            let Some(entity) = entities.get_mut(dimension, position) else {
                 continue;
             };
             if !matches!(entity.kind, ContainerBlock::Dispenser | ContainerBlock::Dropper) {

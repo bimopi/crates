@@ -169,7 +169,7 @@ where
                 let entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut items = Vec::with_capacity(open.menu.container.len());
                 for position in positions {
-                    if let Some(entity) = entities.get(*position) {
+                    if let Some(entity) = entities.get(self.dimension, *position) {
                         items.extend_from_slice(&entity.items);
                     }
                 }
@@ -194,7 +194,7 @@ where
                 let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 let mut at = 0;
                 for position in positions {
-                    if let Some(entity) = entities.get_mut(*position) {
+                    if let Some(entity) = entities.get_mut(self.dimension, *position) {
                         let size = entity.items.len();
                         if let Some(slice) = open.menu.container.get(at..at + size) {
                             entity.items.copy_from_slice(slice);
@@ -232,7 +232,7 @@ where
         };
         if let (MenuSource::Blocks(positions), Some(gameplay)) = (&open.source, self.gameplay) {
             let entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some(entity) = positions.first().and_then(|position| entities.get(*position)) {
+            if let Some(entity) = positions.first().and_then(|position| entities.get(self.dimension, *position)) {
                 return entity.data_slots();
             }
         }
@@ -462,7 +462,7 @@ where
         let name = gameplay.blocks.block_name(state).unwrap_or("");
         let viewers = {
             let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
-            match entities.get_mut(position) {
+            match entities.get_mut(self.dimension, position) {
                 Some(entity) => {
                     entity.viewers = (entity.viewers + delta).max(0);
                     entity.viewers
@@ -586,12 +586,10 @@ where
     }
 
     /// Pulsar un bloque con uso de la fase 6. Devuelve si lo gestionó (y no hay que colocar).
-    /// Los datos de la fase 6 para las entidades de bloque (cofres, hornos...). Su
-    /// almacén (`block-entities.txt`) es uno solo y sin dimensión, así que de momento
-    /// solo vale en el overworld: en el Nether y el End un cofre es un bloque sin
-    /// inventario (no se abre ni guarda nada) para no mezclar posiciones de dos mundos.
+    /// Cofres, hornos y el resto de entidades de bloque valen en las tres dimensiones:
+    /// la clave del almacén lleva la dimensión, así que no se mezclan posiciones.
     fn block_entity_gameplay(&self) -> Option<&'a crate::application::gameplay::Gameplay> {
-        self.gameplay.filter(|_| self.dimension == Dimension::Overworld)
+        self.gameplay
     }
 
     fn use_container_block(&mut self, position: BlockCoord, state: i32) -> Result<bool, SessionError> {
@@ -666,7 +664,7 @@ where
         {
             let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
             for at in &positions {
-                let entity = entities.get_or_create(*at, container);
+                let entity = entities.get_or_create(self.dimension, *at, container);
                 // Botín de estructura sin abrir: se tira ahora (`unpackLootTable`).
                 if let Some((table, seed)) = entity.loot_table.take() {
                     if let Some(items) = gameplay
@@ -730,7 +728,7 @@ where
                     .composting
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .push((position, 20));
+                    .push((self.dimension, position, 20));
             }
         }
         if !self.creative {
@@ -784,7 +782,7 @@ where
         let name = gameplay.blocks.block_name(state).unwrap_or("");
         if let Some(container) = crate::domain::containers::block_entities::ContainerBlock::for_block(name) {
             let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
-            let entity = entities.get_or_create(target, container);
+            let entity = entities.get_or_create(self.dimension, target, container);
             entity.items.iter_mut().for_each(|slot| *slot = ItemStack::empty());
             for (slot, stack) in held.container().into_iter().enumerate() {
                 if slot < entity.items.len() {
@@ -817,7 +815,7 @@ where
             .block_entities
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(position);
+            .remove(self.dimension, position);
         let Some(entity) = removed else {
             return drops;
         };
@@ -856,7 +854,7 @@ where
         let still_there = match &open.source {
             MenuSource::Blocks(positions) => self.gameplay.is_some_and(|gameplay| {
                 let entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
-                positions.iter().all(|position| entities.get(*position).is_some())
+                positions.iter().all(|position| entities.get(self.dimension, *position).is_some())
             }),
             _ => self.block_state(anchor) != BLOCK_STATE_AIR,
         };
@@ -948,7 +946,7 @@ where
         let mut entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
         positions
             .first()
-            .and_then(|position| entities.get_mut(*position))
+            .and_then(|position| entities.get_mut(self.dimension, *position))
             .map(|entity| std::mem::take(&mut entity.furnace.stored_xp))
             .unwrap_or(0.0)
     }

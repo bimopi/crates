@@ -75,7 +75,7 @@ hay enganches de una o dos líneas.
   mayús-clic con el `quickMoveStack` de cada menú, tecla numérica y mano
   secundaria, tirar, clonar en creativo, arrastrar (los tres tipos) y doble clic.
   Respeta la pila máxima de cada objeto y los componentes al apilar.
-- Contenedores: cofre, cofre doble (se juntan al colocar), cofre atrapado, barril
+- Contenedores, en las tres dimensiones: cofre, cofre doble (se juntan al colocar), cofre atrapado, barril
   (se abre), cofre de ender (por jugador), shulker (no admite shulkers, se lleva el
   contenido al romperse), horno, alto horno, ahumador (combustible, tiempo,
   experiencia al sacar, se enciende el bloque), tolva (empuja y tira cada 8 tics,
