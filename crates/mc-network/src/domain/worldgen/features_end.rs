@@ -57,12 +57,11 @@ pub fn end_spikes(world_seed: i64) -> Vec<EndSpike> {
 }
 
 /// `EndSpikeFeature.place`: los pilares cuyo centro cae en este chunk, con su jaula de
-/// barrotes si está protegido y la roca madre con fuego donde iría el cristal.
+/// barrotes si está protegido y la roca madre donde se posa el cristal.
 pub fn place_end_spikes(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
     let obsidian = ctx.blocks.default_state("minecraft:obsidian").unwrap_or(0);
     let bars = ctx.blocks.default_state("minecraft:iron_bars").unwrap_or(0);
     let bedrock = ctx.blocks.default_state("minecraft:bedrock").unwrap_or(0);
-    let fire = ctx.blocks.default_state("minecraft:fire").unwrap_or(0);
     let chunk = (origin.0.div_euclid(16), origin.2.div_euclid(16));
     for spike in end_spikes(ctx.seed) {
         if (spike.x.div_euclid(16), spike.z.div_euclid(16)) != chunk {
@@ -108,10 +107,10 @@ pub fn place_end_spikes(ctx: &mut Ctx<'_, '_>, origin: Pos) -> bool {
                 }
             }
         }
-        // El cristal del End es una entidad: se gasta su giro y se ponen sus bloques.
+        // El cristal es una entidad. Se gasta el giro que vanilla usa para orientarlo
+        // y se deja la roca madre; el fuego de antes era un sustituto del cristal.
         let _ = ctx.random.next_float();
         ctx.set(spike.x, spike.height, spike.z, bedrock);
-        ctx.set(spike.x, spike.height + 1, spike.z, fire);
     }
     true
 }

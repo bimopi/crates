@@ -93,12 +93,13 @@ pub fn tick_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 ) {
     let mut targets = targets(players);
     targets.retain(|target| here(target.entity_id));
-    let (mob_events, projectile_events, orb_events) = {
+    let (mob_events, projectile_events, orb_events, end_events) = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
         let mob_events = guard.step_creatures(&targets, || players.allocate_entity_id());
         let projectile_events = guard.step_projectiles(&targets, || players.allocate_entity_id());
         let orb_events = guard.step_orbs(&targets);
-        (mob_events, projectile_events, orb_events)
+        let end_events = guard.step_end(&targets, || players.allocate_entity_id());
+        (mob_events, projectile_events, orb_events, end_events)
     };
     let names: Vec<(i32, MobKind)> = {
         let guard = world.lock().unwrap_or_else(PoisonError::into_inner);
@@ -117,6 +118,7 @@ pub fn tick_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     publish_mobs(world, players, broadcaster, encoder, &mob_events, loot);
     publish_projectiles(players, broadcaster, encoder, &projectile_events, &kind_of);
     publish_orbs(broadcaster, encoder, &orb_events);
+    publish_end(world, players, broadcaster, encoder, &end_events);
 }
 
 /// Anuncia lo que hicieron las criaturas y reparte golpes, muertes y explosiones.
@@ -435,3 +437,4 @@ fn award<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     }
 }
 include!("combat_tick/orb_packet_to_a_zombie_leaves_its.rs");
+include!("combat_tick/end_publish.rs");

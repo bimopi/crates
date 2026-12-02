@@ -59,6 +59,10 @@ where
                 self.send(&data)?;
             }
         }
+        let bodies = self.world.lock().unwrap_or_else(PoisonError::into_inner).end_bodies();
+        for body in bodies {
+            self.send(&crate::domain::dimensions::end_fight::spawn_packet(&body))?;
+        }
         self.send_combat_world()
     }
 }

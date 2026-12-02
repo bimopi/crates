@@ -200,6 +200,8 @@ pub struct WorldState {
     game_rules: mc_commands::domain::gamerules::GameRules,
     /// Proyectiles, orbes de experiencia y muertes pendientes (`combat.rs`).
     combat: CombatWorld,
+    /// Dragón, cristales y portales del End. En las otras dimensiones no se usa.
+    end: super::dimensions::end_fight::EndFight,
 }
 
 impl Default for WorldState {
@@ -234,6 +236,7 @@ impl Default for WorldState {
             block_sim: super::scheduled_ticks::BlockSimulation::default(),
             game_rules: mc_commands::domain::gamerules::GameRules::default(),
             combat: CombatWorld::default(),
+            end: super::dimensions::end_fight::EndFight::default(),
         }
     }
 }
@@ -257,10 +260,12 @@ include!("dimension.rs");
 include!("decoration.rs");
 include!("ticks.rs");
 include!("combat.rs");
+include!("end.rs");
 
 #[cfg(test)]
 mod tests {
     use super::*;
 include!("tests/tests_uuid_to_a_falling_block_falls.rs");
 include!("tests/tests_a_falling_block_that_to_water_lets_the_body.rs");
+include!("tests/tests_end_endermen.rs");
 }

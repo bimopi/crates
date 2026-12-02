@@ -10,6 +10,7 @@
 //! sus bloques viven en sus coordenadas reales, por debajo de 0 queda aire, y al
 //! mandar un chunk se recortan las 16 secciones que el cliente espera (`window`).
 
+pub mod end_fight;
 pub mod end_islands;
 pub mod end_portal;
 pub mod generator;

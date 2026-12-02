@@ -246,7 +246,9 @@ where
         let (at_feet, at_head) = (self.block_state(feet), self.block_state(feet.offset((0, 1, 0))));
         let in_end_portal = at_feet == end_portal::END_PORTAL;
         let in_nether_portal = nether_portal::is_portal(at_feet) || nether_portal::is_portal(at_head);
-        if !in_end_portal && !in_nether_portal {
+        let gateway_at_feet = crate::domain::block_state::is(at_feet, "end_gateway");
+        let gateway_at_head = crate::domain::block_state::is(at_head, "end_gateway");
+        if !in_end_portal && !in_nether_portal && !gateway_at_feet && !gateway_at_head {
             self.portal_entered = None;
             self.left_portal = true;
             return Ok(());
@@ -257,6 +259,10 @@ where
         }
         if in_end_portal {
             return self.cross_end_portal();
+        }
+        if gateway_at_feet || gateway_at_head {
+            let cell = if gateway_at_feet { feet } else { feet.offset((0, 1, 0)) };
+            return self.cross_end_gateway(cell);
         }
         let entered = *self.portal_entered.get_or_insert_with(Instant::now);
         let needed = if self.creative { PORTAL_TIME_CREATIVE } else { PORTAL_TIME_SURVIVAL };

@@ -178,6 +178,9 @@ fn boot() -> std::io::Result<Boot> {
         }
         // Como `forceDifficulty`: manda la dificultad de server.properties.
         world.set_difficulty(properties.difficulty_id());
+        // Los diez pilares del dragón salen de esta semilla. Sin ella los cristales
+        // no coincidirían con la obsidiana ya generada.
+        world.set_world_seed(seed);
     }
     // Los mundos viven lo que el proceso: así el guardado de `/save-all` puede verlos.
     let dimensions: &'static Dimensions<LocalChat> = Box::leak(Box::new(Dimensions::new(

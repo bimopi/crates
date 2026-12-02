@@ -29,9 +29,18 @@ where
             let has_fountain = (0..=252).any(|y| {
                 (0..=3).all(|dy| session.block_state(BlockCoord::new(0, y + dy, 0)) == end_portal::BEDROCK)
             });
+            let defeated = session
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .dragon_defeated();
             if !has_fountain {
                 let center = BlockCoord::new(0, session.spawn_surface()? as i32, 0);
-                session.place_quietly(&end_portal::exit_fountain(center, false))?;
+                session.place_quietly(&end_portal::exit_fountain(center, defeated))?;
+                if defeated {
+                    let egg = crate::domain::block_state::default_state("dragon_egg");
+                    session.place_quietly(&[(center.offset((0, 4, 0)), egg)])?;
+                }
             }
             Ok((
                 f64::from(spawn.x) + 0.5,
@@ -245,6 +254,62 @@ where
                 self.change_block(neighbour, BLOCK_STATE_AIR)?;
             }
         }
+        Ok(())
+    }
+
+    /// Puerta del End: desde las islas se vuelve a la plataforma; desde el centro
+    /// se sale al anillo de islas, sobre el primer suelo que haya.
+    fn cross_end_gateway(&mut self, cell: BlockCoord) -> Result<(), SessionError> {
+        if self.dimension != Dimension::End {
+            return Ok(());
+        }
+        let trip = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.use_end_gateway(cell)
+        };
+        let Some(trip) = trip else {
+            return Ok(());
+        };
+        if !trip.blocks.is_empty() {
+            self.place_quietly(&trip.blocks)?;
+        }
+        let block_x = trip.x.floor() as i32;
+        let block_z = trip.z.floor() as i32;
+        self.generate_around(block_x, block_z, 2)?;
+        let (x, y, z) = if trip.exact_y {
+            (trip.x, trip.y, trip.z)
+        } else {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut found = None;
+            for radius in 0i32..32 {
+                for dz in -radius..=radius {
+                    for dx in -radius..=radius {
+                        if radius > 0 && dx.abs() != radius && dz.abs() != radius {
+                            continue;
+                        }
+                        let height = world.motion_blocking_height(block_x + dx, block_z + dz);
+                        if height > 0 {
+                            found = Some((
+                                f64::from(block_x + dx) + 0.5,
+                                f64::from(height),
+                                f64::from(block_z + dz) + 0.5,
+                            ));
+                            break;
+                        }
+                    }
+                    if found.is_some() {
+                        break;
+                    }
+                }
+                if found.is_some() {
+                    break;
+                }
+            }
+            found.unwrap_or((trip.x, 80.0, trip.z))
+        };
+        self.teleport(x, y, z)?;
+        self.portal_cooldown_until = Some(Instant::now() + PORTAL_COOLDOWN);
+        self.left_portal = false;
         Ok(())
     }
 }

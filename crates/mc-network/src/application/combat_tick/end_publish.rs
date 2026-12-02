@@ -1,0 +1,89 @@
+// Anuncia la pelea del End: cuerpos, golpes, bloques, sonidos y la experiencia.
+
+use crate::domain::dimensions::end_fight::{self, EndEvents};
+
+fn publish_end<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    broadcaster: &B,
+    encoder: &E,
+    events: &EndEvents,
+) {
+    for body in &events.spawn {
+        send(broadcaster, encoder, &end_fight::spawn_packet(body));
+    }
+    for body in &events.sync {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::SyncEntityPosition {
+                entity_id: body.entity_id,
+                x: body.x,
+                y: body.y,
+                z: body.z,
+                yaw: body.yaw,
+                pitch: body.pitch,
+                on_ground: false,
+            },
+        );
+        if body.entity_type == end_fight::DRAGON_TYPE {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::RotateHead {
+                    entity_id: body.entity_id,
+                    yaw: body.yaw,
+                },
+            );
+        }
+    }
+    if !events.remove.is_empty() {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::RemoveEntities {
+                ids: events.remove.clone(),
+            },
+        );
+    }
+    for entity_id in &events.hurt {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::HurtAnimation {
+                entity_id: *entity_id,
+                yaw: 0.0,
+            }),
+        );
+    }
+    for &(position, state) in &events.blocks {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::BlockUpdate { position, state },
+        );
+    }
+    for hit in &events.damage {
+        let mut damage = PlayerDamage::new(hit.amount, hit.message.to_owned()).with_kind(hit.kind);
+        damage.from_mob = true;
+        damage.source = Some(hit.at);
+        players.enqueue_damage(hit.player_id, damage);
+    }
+    for &(name, x, y, z) in &events.sounds {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::Sound {
+                name,
+                source: combat_packets::SoundSource::Hostile,
+                position: (x, y, z),
+                volume: 8.0,
+                pitch: 1.0,
+                seed: 0,
+            }),
+        );
+    }
+    if let Some((x, y, z, points)) = events.xp {
+        award(world, players, broadcaster, encoder, (x, y, z), points);
+    }
+}

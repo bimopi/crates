@@ -22,6 +22,9 @@ pub fn load(path: &Path) -> io::Result<WorldState> {
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix('@') {
+            if world.apply_end_line(rest) {
+                continue;
+            }
             parse_setting(rest, path, &mut time, &mut difficulty, &mut weather)?;
             continue;
         }
@@ -116,6 +119,7 @@ pub fn render(world: &WorldState) -> String {
     let _ = writeln!(text, "@time {}", world.time());
     let _ = writeln!(text, "@difficulty {}", world.difficulty());
     let _ = writeln!(text, "@weather {}", world.weather());
+    text.push_str(&world.end_settings_text());
     // Con regiones, las ediciones viajan en el registro de su chunk y el archivo de
     // texto se queda con la cabecera (así se migran los mundos antiguos).
     if world.has_chunk_store() {
@@ -218,6 +222,33 @@ mod tests {
         assert_eq!(loaded.block_state(BlockCoord::new(5, 64, 7)), 9);
         assert!(!loaded.take_dirty());
 
+        std::fs::remove_file(&path).ok();
+    }
+
+    #[test]
+    fn la_pelea_del_end_se_guarda_y_una_clave_desconocida_no_rompe_el_archivo() {
+        use crate::domain::dimensions::Dimension;
+
+        let path = temp_path("end-pelea");
+        std::fs::write(
+            &path,
+            "@time 9\n@clave_vieja 3\n@dragon_dead 1\n@crystals 5\n@gateways 2\n@exit 1\n8 9 10 11\n",
+        )
+        .expect("escribir");
+        let mut loaded = load(&path).expect("cargar");
+        assert_eq!(loaded.block_state(BlockCoord::new(8, 9, 10)), 11);
+        assert!(loaded.dragon_defeated());
+        loaded.set_dimension(Dimension::End);
+        save(&path, &loaded).expect("guardar");
+        let again = load(&path).expect("recargar");
+        assert!(again.dragon_defeated());
+        assert_eq!(again.block_state(BlockCoord::new(8, 9, 10)), 11);
+        let text = std::fs::read_to_string(&path).expect("leer");
+        assert!(text.contains("@dragon_dead 1\n"));
+        assert!(text.contains("@crystals 5\n"));
+        assert!(text.contains("@gateways 2\n"));
+        assert!(text.contains("@exit 1\n"));
+        assert!(!text.contains("@clave_vieja"));
         std::fs::remove_file(&path).ok();
     }
 }

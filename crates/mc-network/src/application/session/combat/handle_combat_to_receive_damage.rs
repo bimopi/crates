@@ -130,6 +130,19 @@ where
         let Some(outcome) = combat_rules::player_attack(&attacker) else {
             return Ok(());
         };
+        if self.world.lock().unwrap_or_else(PoisonError::into_inner).end_contains(target_id) {
+            let landed = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .hit_end(target_id, eye, outcome.damage);
+            let name = if landed {
+                "minecraft:entity.player.attack.strong"
+            } else {
+                "minecraft:entity.player.attack.nodamage"
+            };
+            return self.sound_here(name, SoundSource::Players, 1.0);
+        }
         let push_power = f64::from(outcome.knockback_bonus)
             + enchantments::knockback_power(held.enchantment_level("knockback"));
         let push = (push_power > 0.0).then(|| (push_power, combat_rules::facing_push(self.sent_yaw)));

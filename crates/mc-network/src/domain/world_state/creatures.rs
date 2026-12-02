@@ -72,6 +72,8 @@ impl WorldState {
             if difficulty > 0 {
                 self.spawn_monster(players, &mut allocate, &mut events);
             }
+        } else if self.dimension == super::dimensions::Dimension::End {
+            self.spawn_endermen(players, &mut allocate, &mut events);
         }
 
         for index in 0..self.mobs.len() {
