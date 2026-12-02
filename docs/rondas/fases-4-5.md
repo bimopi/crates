@@ -75,8 +75,8 @@ los chunks para guardarlos en su región.
 Qué queda sin portar (`cargo run -p mc-network --example decoration_report`): bambú,
 parches de vegetación (musgo, arcilla), espeleotemas, corales, icebergs,
 hielo azul, magma submarino, fósiles, sculk, raíces de azalea; en el Nether los deltas de
-basalto, las columnas escalonadas y las manchas de roca; en el End las islas pequeñas, la
-fruta coral y las puertas. Una característica sin portar no coloca nada.
+basalto, las columnas escalonadas y las manchas de roca. Una característica sin portar no coloca nada.
+Las islas pequeñas del End, la planta de fruta coral y el marco de la puerta de regreso sí se colocan.
 
 Diferencias con vanilla que quedan apuntadas:
 

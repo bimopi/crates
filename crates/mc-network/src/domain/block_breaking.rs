@@ -13,6 +13,7 @@ pub enum ToolKind {
 /// Dureza y herramienta de un estado de bloque, tomadas de 26.3.
 /// `hardness` es `destroyTime`; `-1` es irrompible. `min_tier`: 1 madera/oro,
 /// 2 piedra/cobre, 3 hierro, 4 diamante/netherita.
+#[derive(Clone, Copy)]
 pub struct BlockBreaking {
     pub state: i32,
     pub hardness: f32,

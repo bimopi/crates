@@ -20,7 +20,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 - Generador de vanilla 26.3 para el overworld: densidad compilada (`vanilla_compiled.rs`, bit a bit igual al intérprete de árbol), biomas multi-ruido, reglas de superficie con pizarra profunda, roca madre y vetas, **acuíferos** de vanilla (cuevas secas, lagos subterráneos, barreras, lava bajo y = -54) y **decoración** del data pack (menas, árboles con sus troncos y copas, pasto, flores, lagos, manantiales, geodas, mazmorras, setas gigantes, enredaderas, árboles caídos, pozo del desierto...).
 - Un **grupo de hilos de generación** por dimensión para todo el servidor (`application/worldgen_pool.rs`): un hilo por núcleo menos uno (el del tic), cola urgente delante de la de fondo, un chunk pedido por varias sesiones se genera una vez y los anillos de alrededor se adelantan de fondo. La decoración se reparte entre núcleos por clases de 3×3 sin solaparse y es determinista.
 - Mapas de altura en el paquete de chunk; chunks por regiones (formato propio tipo Anvil que sobrevive a un corte); borde del mundo; protección del spawn; distancia de simulación independiente de la vista.
-- **Nether y End** a la vez que el overworld: generador de ruido con sus ajustes, compilado en el mismo `DensityProgram` (bit a bit igual al intérprete; las islas exteriores del End son un nodo), portales del Nether (marco, encendido, búsqueda y creación en el destino) y del End (marcos con ojo, plataforma), cama y ancla de reaparición. Cada dimensión tiene su mundo y su difusor.
+- **Nether y End** a la vez que el overworld: generador de ruido con sus ajustes, compilado en el mismo `DensityProgram` (bit a bit igual al intérprete; las islas exteriores del End son un nodo), portales del Nether (marco, encendido, búsqueda y creación en el destino) y del End (marcos con ojo, plataforma), cama y ancla de reaparición. En el End la decoración pone las islas pequeñas, la planta de fruta coral y el marco de la puerta de regreso. Cada dimensión tiene su mundo y su difusor.
 
 ### El mundo reacciona (fase 2)
 
@@ -62,7 +62,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 
 Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 
-- **Generación**: los ruidos "legacy" de flores y geodas son un ruido de valor parecido, no `PerlinSimplexNoise`; el Nether y el End siembran sus ruidos con Xoroshiro aunque piden `legacy_random_source` (otra forma para la misma semilla). Faltan bambú, musgo, espeleotemas, corales, icebergs, fósiles, sculk, deltas de basalto y las islas pequeñas del End. Una característica sin portar no coloca nada. Las mazmorras y los cofres de estructura se ponen como bloque, sin botín.
+- **Generación**: los ruidos "legacy" de flores y geodas son un ruido de valor parecido, no `PerlinSimplexNoise`; el Nether y el End siembran sus ruidos con Xoroshiro aunque piden `legacy_random_source` (otra forma para la misma semilla). Faltan bambú, musgo, espeleotemas, corales, icebergs, fósiles, sculk y deltas de basalto. Una característica sin portar no coloca nada. Las mazmorras y los cofres de estructura se ponen como bloque, sin botín. La puerta de regreso del End coloca el bloque y la roca madre; el destino del portal no se guarda.
 - **Entidades de bloque en las tres dimensiones**: cofres, hornos, tolvas y el resto se abren y se guardan igual en el Nether y el End. En `block-entities.txt` una línea sin `dim` es del overworld; el Nether y el End añaden `dim=the_nether` o `dim=the_end`. Las mazmorras siguen colocando el cofre sin botín.
 - **Aparición natural solo en el overworld** (los pesos son los suyos); lo invocado vive en cualquier dimensión.
 - **Criaturas**: si el paso recto cabe van en línea; si hay un muro, un camino corto de cuatro direcciones (suben un bloque; las pasivas no bajan más de uno, los monstruos hasta tres). No es el A* de vanilla. Caen con el mismo daño de caída que el jugador y se ahogan si la cabeza queda bajo el agua.
@@ -116,7 +116,7 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 - Las características que faltan (lista arriba) y las estructuras (aldeas, fortalezas, ciudades del End...).
 - Biomas de cueva con su decoración (hoy el bioma es el de la celda de 4×4 sin altura).
 - Decorar fuera del candado del mundo (hoy en paralelo pero con el mundo bloqueado).
-- Daño y cambio de tamaño del borde. El dragón, la fruta coral y las puertas del End.
+- Daño y cambio de tamaño del borde. El dragón y el destino de las puertas del End (el marco ya se genera).
 
 ### 6. Progresión
 

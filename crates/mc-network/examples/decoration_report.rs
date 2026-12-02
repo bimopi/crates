@@ -13,9 +13,12 @@ use mc_network::domain::dimensions::Dimension;
 use mc_network::domain::world_state::decorator_for;
 
 fn main() {
-    let root = std::env::args().nth(1).map(PathBuf::from).unwrap_or_else(|| {
-        game_data_dir().expect("no hay datos: define MC_DATA_DIR o crea data/minecraft")
-    });
+    let root = std::env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            game_data_dir().expect("no hay datos: define MC_DATA_DIR o crea data/minecraft")
+        });
     for dimension in Dimension::ALL {
         match decorator_for(&root, 0, dimension) {
             Ok(decorator) => {

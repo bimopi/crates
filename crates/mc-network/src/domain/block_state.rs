@@ -34,7 +34,7 @@ pub enum PushReaction {
 }
 
 /// Un bloque del registro.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct BlockDef {
     /// Nombre sin el prefijo `minecraft:`.
     pub name: &'static str,

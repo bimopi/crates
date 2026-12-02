@@ -1,6 +1,7 @@
 /// Emisión y opacidad de cada estado de bloque, en 26.3.
 /// `emission` es la luz que emite (0-15) y `dampening` lo que frena la luz
 /// (0 transparente, 15 opaco). La tabla está ordenada por estado.
+#[derive(Clone, Copy)]
 pub struct LightState {
     pub state: i32,
     pub emission: u8,

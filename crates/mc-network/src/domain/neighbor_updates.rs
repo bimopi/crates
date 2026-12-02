@@ -3,6 +3,7 @@
 use super::flat_world::BLOCK_STATE_AIR;
 use super::fluid;
 use super::foliage;
+use super::survival;
 use super::BlockCoord;
 
 const FARMLAND_FIRST: i32 = 6875;
@@ -232,6 +233,18 @@ pub fn drop_item_if_unsupported(
         return (!supports_torch(block_at(torch.support))).then_some(Some(torch.item_id));
     }
 
+    if foliage::needs_neighbor_support(state) {
+        if !foliage::has_support(state, block_at(position.offset((0, -1, 0)))) {
+            let drop_item = if foliage::is_double_upper(state) {
+                None
+            } else {
+                survival::dropped_item(state, None)
+            };
+            return Some(drop_item);
+        }
+        return None;
+    }
+
     if let Some((item_id, pitcher_half)) = crop_info(state) {
         if let Some(upper) = pitcher_half {
             if upper {
@@ -286,6 +299,7 @@ pub fn needs_neighbor_support(state: i32) -> bool {
     torch_support(BlockCoord::new(0, 0, 0), state).is_some()
         || crop_info(state).is_some()
         || is_door_state(state)
+        || foliage::needs_neighbor_support(state)
 }
 
 fn torch_support(position: BlockCoord, state: i32) -> Option<TorchSupport> {
