@@ -1,7 +1,7 @@
 """Genera `motion_states.rs`: qué estados de bloque cuentan para los mapas de altura.
 
 Uso:
-    python -I -X utf8 tools/gen_motion_states.py original/src/data/minecraft \
+    python -I -X utf8 tools/gen_motion_states.py data/minecraft \
         > crates/mc-network/src/domain/tables/motion_states.rs
 
 Lee `blocks.json` y los tags `blocks_motion_in_heightmap` y

@@ -1,5 +1,7 @@
-"""Genera el registro de objetos de 26.3 (id de protocolo -> nombre) a partir de
-`original/src/net/minecraft/world/item/Items.java`.
+"""Genera el registro de objetos de 26.3 (id de protocolo -> nombre).
+
+La tabla generada vive en el crate. Este script no lo usa el servidor. El argumento
+es una carpeta con el fuente de referencia, fuera del build.
 
 El id de protocolo es el orden de registro: cada campo `Item` registra uno, cada
 `ColorCollection<Item>` registra 16 (orden de DyeColor) y cada
@@ -7,7 +9,7 @@ El id de protocolo es el orden de registro: cada campo `Item` registra uno, cada
 nuevo a oxidado). Los nombres salen de `BlockItemIds` e `ItemIds`.
 
 Uso (desde la raíz del repo):
-    python -I tools/gen_item_registry.py original/src > crates/mc-registry/src/domain/item_names.rs
+    python -I tools/gen_item_registry.py <fuente> > crates/mc-registry/src/domain/item_names.rs
 """
 import re
 import sys

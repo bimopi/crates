@@ -36,6 +36,9 @@ Thumbs.db
 .env
 .env.*
 
+tools/*
+tools/
+
 # original/: referencia para leer cómo está hecho. El servidor no la abre.
 # Los datos de ejecución están en data/minecraft.
 # Se versiona el fuente descompilado y los datos del juego (original/src y los

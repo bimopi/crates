@@ -2,7 +2,7 @@
 
 Lee `work/geyser-mappings/blocks.nbt` (MIT, GeyserMC), que trae, indexado por el id de
 estado Java de 26.3, la identidad del estado Bedrock equivalente (nombre y propiedades)
-cuando difiere del nombre Java, y `original/src/data/minecraft/blocks.json` para el
+cuando difiere del nombre Java, y `data/minecraft/blocks.json` para el
 nombre y las propiedades de cada estado Java.
 
 El runtime id de Bedrock es el ordinal de la paleta canónica de Bedrock
@@ -41,7 +41,7 @@ CANONICAL = (
     / "native"
     / "canonical_block_states.nbt"
 )
-JAVA_BLOCKS = ROOT / "original" / "src" / "data" / "minecraft" / "blocks.json"
+JAVA_BLOCKS = ROOT / "data" / "minecraft" / "blocks.json"
 OUT = ROOT / "crates" / "mc-bedrock" / "src" / "domain" / "tables" / "bedrock_blocks.bin"
 
 

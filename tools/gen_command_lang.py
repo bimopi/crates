@@ -1,7 +1,7 @@
 """Genera crates/mc-commands/src/domain/lang.rs a partir de en_us.json.
 
 Uso:
-    python -I tools/gen_command_lang.py original/src/assets/minecraft/lang/en_us.json \
+    python -I tools/gen_command_lang.py <en_us.json> \
         > crates/mc-commands/src/domain/lang.rs
 
 Solo entran las claves que usan los comandos, el chat y las desconexiones: la consola

@@ -5,7 +5,7 @@ pack, la inflamabilidad de `FireBlock.bootStrap`, la reacción a los pistones y 
 conductividad de `Blocks.java`, y las entidades de bloque de `BlockEntityTypes.java`.
 
 Uso:
-    python -I tools/gen_block_table.py original/src > crates/mc-network/src/domain/tables/block_table.rs
+    python -I tools/gen_block_table.py <fuente> > crates/mc-network/src/domain/tables/block_table.rs
 """
 
 import json

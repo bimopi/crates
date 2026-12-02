@@ -7,7 +7,7 @@ El orden es el mismo que el de `gen_item_registry.py`: la tabla se indexa con el
 id de protocolo del objeto.
 
 Uso (desde la raíz del repo):
-    python -I tools/gen_item_properties.py original/src > crates/mc-registry/src/domain/item_properties_table.rs
+    python -I tools/gen_item_properties.py <fuente> > crates/mc-registry/src/domain/item_properties_table.rs
 """
 import json
 import re
