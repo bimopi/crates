@@ -97,8 +97,12 @@ pub fn process_changes<L: BlockLevel + ?Sized>(level: &mut L) {
     // El polvo que ya recalculó una red no vuelve a recorrerla en este paso.
     let mut settled_wire: HashSet<BlockCoord> = HashSet::new();
     for _ in 0..MAX_ROUNDS {
+        let drained = piston::drain_events(level);
         let changes = level.sim().take_changes();
         if changes.is_empty() {
+            if drained {
+                continue;
+            }
             return;
         }
         for &position in &changes {
@@ -160,5 +164,6 @@ pub fn run_tick<L: BlockLevel + ?Sized>(level: &mut L) {
         scheduled_tick(level, position);
         process_changes(level);
     }
+    piston::tick_moving(level);
     process_changes(level);
 }

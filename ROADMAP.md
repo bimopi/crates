@@ -66,7 +66,7 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Entidades de bloque solo en el overworld**: su almacén (`block-entities.txt`) no tiene dimensión, así que en el Nether y el End un cofre es un bloque que no se abre (para no mezclar posiciones de dos mundos).
 - **Aparición natural solo en el overworld** (los pesos son los suyos); lo invocado vive en cualquier dimensión.
 - **Criaturas**: si el paso recto cabe van en línea; si hay un muro, un camino corto de cuatro direcciones (suben un bloque; las pasivas no bajan más de uno, los monstruos hasta tres). No es el A* de vanilla. Caen con el mismo daño de caída que el jugador y se ahogan si la cabeza queda bajo el agua.
-- **Pistones** sin `moving_piston` ni slime/miel; **árboles por retoño** simples (los de la generación sí son los de vanilla).
+- **Pistones**: empujan con `moving_piston` (el bloque real llega al tercer tic) y el slime y la miel arrastran a sus vecinos, menos entre sí. No empujan entidades. **Árboles por retoño** simples (los de la generación sí son los de vanilla).
 - **Dispensadores**: sueltan el objeto (sin los comportamientos especiales de flechas, cubos o fuegos artificiales) y el soltador no mete en el contenedor de delante.
 - **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
 - **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 sí entra por NetherNet y se desconecta al terminar el login.
@@ -101,7 +101,7 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 
 ### 2. El mundo reacciona
 
-- Guardar los ticks programados con el mundo. Slime y miel en los pistones, `moving_piston`.
+- Guardar los ticks programados con el mundo. Un `moving_piston` a medias tampoco se guarda.
 - Raíles, gancho de cable trampa, sensor de luz, diana; comparadores que leen contenedores (ya hay entidades de bloque).
 - Precipitación (nieve que se acumula, agua que se congela) y pisotear la tierra de cultivo.
 

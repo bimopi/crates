@@ -145,6 +145,22 @@ pub struct BlockSimulation {
     pub primed: Vec<(BlockCoord, i32)>,
     /// Dispensadores y soltadores que dispararon; los vacía el tic de entidades de bloque.
     pub dispensed: Vec<BlockCoord>,
+    /// `moving_piston` en marcha. No se guarda: al reiniciar, el bloque que quede a medias se queda.
+    pub moving_pistons: HashMap<BlockCoord, MovingPiston>,
+    /// `Level.blockEvent` de un pistón: `(casilla, id)`. 0 extiende, 1 recoge, 2 recoge sin arrastrar.
+    pub piston_events: Vec<(BlockCoord, i32)>,
+}
+
+/// Bloque que un `moving_piston` está dejando en su sitio (`PistonMovingBlockEntity`).
+#[derive(Debug, Clone, Copy)]
+pub struct MovingPiston {
+    pub moved_state: i32,
+    /// Índice en `Facing::ALL`: la dirección del pistón, no siempre la del movimiento.
+    pub facing: u8,
+    pub extending: bool,
+    pub source: bool,
+    pub progress: f32,
+    pub last_ticked: i64,
 }
 
 impl Default for BlockSimulation {
@@ -160,6 +176,8 @@ impl Default for BlockSimulation {
             broken: Vec::new(),
             primed: Vec::new(),
             dispensed: Vec::new(),
+            moving_pistons: HashMap::new(),
+            piston_events: Vec::new(),
         }
     }
 }

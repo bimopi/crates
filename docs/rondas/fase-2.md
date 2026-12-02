@@ -54,14 +54,14 @@ queda ardiendo 8 segundos; el creativo no.
 - Señal fuerte/débil como `SignalGetter`, bloques conductores, antorcha que alimenta el bloque de encima, palanca y botón que alimentan su soporte, placa que alimenta el de abajo.
 - Polvo: potencia desde cualquier fuente (no solo palancas), subida y bajada en diagonal, conexiones de vanilla (`getConnectingSide`, puntos, cruces y líneas que se prolongan) y solo alimenta hacia donde apunta.
 - Lámpara (se apaga 4 tics después), antorcha de redstone (2 tics, se quema con 8 cambios en 60 tics y vuelve a los 160), repetidor (retardo 1–4 con clic, bloqueo lateral, prioridades y pulso mínimo), comparador (comparar y restar con clic, salida guardada), botón de piedra 20 tics y de madera 30, placas de presión de madera, piedra y de peso (con jugadores, criaturas y objetos), observador (pulso de 2 tics), puertas, trampillas y puertas de valla con energía (las de hierro no se abren a mano; trampillas de madera y puertas de valla sí), TNT con energía.
-- Pistón y pistón pegajoso: empujan hasta 12 bloques en línea, rompen lo que es `POPPED` soltando su botín, no mueven obsidiana, roca madre, entidades de bloque ni pistones extendidos, conexión "cuasi" del bloque de encima, el pegajoso arrastra un bloque, y cabeza/base se mantienen juntas.
+- Pistón y pistón pegajoso: empujan hasta 12 bloques, rompen lo que es `POPPED` soltando su botín, no mueven obsidiana, roca madre, entidades de bloque ni pistones extendidos, conexión "cuasi" del bloque de encima, y cabeza/base se mantienen juntas. El slime y la miel arrastran a sus vecinos (no entre sí). El movimiento pasa por `moving_piston` dos tics y el bloque queda al tercero (`blockEvent`).
 
 **TNT**: la que enciende una explosión tiene mecha al azar `nextInt(20) + 10` (10 a 29
 tics, igual que `TntBlock.wasExploded`; la petición decía 10–30, vanilla nunca da 30).
 
 ## Diferencias con vanilla
 
-- Los pistones se mueven en el acto, sin `moving_piston` ni animación de 2 tics, y solo en línea recta: el slime y la miel no arrastran a sus vecinos.
+- Los pistones no empujan entidades (el slime no las lanza). El `moving_piston` vive en memoria: si el servidor se cierra a mitad de la animación, el bloque se queda a medias.
 - Los árboles son simples (tronco recto y copa redonda o cónica). No hay roble grande, árboles 2×2 (roble oscuro y roble pálido no crecen), abeto/jungla gigantes ni ramas de acacia; el mangle no crece.
 - El azar no reproduce la secuencia de vanilla (solo sus distribuciones).
 - No hay comparadores leyendo contenedores, pasteles, compostadores ni marcos (no hay entidades de bloque todavía); solo leen señal.
@@ -74,7 +74,6 @@ tics, igual que `TntBlock.wasExploded`; la petición decía 10–30, vanilla nun
 ## Pendiente
 
 - Guardar los ticks programados con el mundo (fase de guardado).
-- Slime y miel en los pistones, animación con `BlockEvent`.
 - Árboles de vanilla con sus features; tallos y retoños con harina de hueso.
 - Dispensador, soltador, tolva, raíles, gancho de cable trampa, sensor de luz, diana y lectores de contenedores para el comparador.
 - Pisotear la tierra de cultivo y la precipitación.
