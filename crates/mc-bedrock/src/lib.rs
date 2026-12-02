@@ -8,10 +8,12 @@
 //!
 //! Lo que hay para jugar: tras el `Login`, `NetherNet` arranca una sesión Java 26.3 con un
 //! `BedrockBridge` delante (`adapters/bridge.rs`). El puente inventa el login Java, traduce
-//! `StartGame`, los chunks con los runtime ids de Bedrock, aparición y movimiento de
-//! jugadores, romper/colocar y chat, y cuenta los paquetes que aún no traduce. Los jugadores
-//! remotos usan una skin de reserva; inventario, criaturas, vida, cofres y combate quedan
-//! pendientes. `MC_BEDROCK_TRACE=1` habilita el registro inicial de paquetes NetherNet.
+//! `StartGame` (con el modo real, no el creativo del login), los chunks con los runtime ids
+//! de Bedrock, aparición y movimiento de jugadores, romper/colocar, chat, el inventario del
+//! jugador, la vida, las nueve criaturas de tierra, los objetos tirados y el golpe. Los
+//! jugadores remotos usan una skin de reserva. Cofres y el resto del combate (animaciones,
+//! hambre) quedan pendientes. `MC_BEDROCK_TRACE=1` habilita el registro inicial de paquetes
+//! NetherNet.
 //! Ver `docs/rondas/traduccion-bedrock.md`.
 //!
 //! Fuentes del formato: la documentación de RakNet de wiki.vg ("Raknet Protocol"),

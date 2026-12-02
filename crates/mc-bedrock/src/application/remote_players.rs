@@ -5,8 +5,11 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use mc_network::application::codec::entity::apply_linear_delta;
 use mc_network::application::codec::reader::Reader;
 use mc_network::domain::flat_world::chunk_coord;
+use mc_network::domain::mobs::MobKind;
 use mc_network::domain::server_packets::info_actions;
-use mc_network::domain::{ClientboundPacket, Uuid};
+use mc_network::domain::survival::ITEM_ENTITY_TYPE;
+use mc_network::domain::tnt::TNT_ENTITY_TYPE;
+use mc_network::domain::{ClientboundPacket, ItemStack, Uuid, FALLING_ENTITY_TYPE};
 
 use super::{game::GamePacket, play, translate::TranslateError};
 
@@ -14,12 +17,23 @@ use super::{game::GamePacket, play, translate::TranslateError};
 pub(super) struct RemotePlayers {
     profiles: HashMap<Uuid, (String, i32)>,
     actors: BTreeMap<i32, Actor>,
+    /// Pila de un objeto que llegó antes que su `AddEntity`.
+    pending_items: HashMap<i32, ItemStack>,
     chunks: HashSet<(i32, i32)>,
     ready: bool,
 }
 
+enum Kind {
+    Player,
+    /// Nombre sin espacio (`zombie`, `falling_block`, `tnt`).
+    Mob(&'static str),
+    /// El objeto llega en `SetItemEntity`; hasta entonces no se muestra.
+    Item(Option<ItemStack>),
+}
+
 struct Actor {
     uuid: Uuid,
+    kind: Kind,
     position: (f64, f64, f64),
     rotation: (f32, f32, f32),
     on_ground: bool,
@@ -28,17 +42,79 @@ struct Actor {
 
 impl Actor {
     fn move_packet(&self, id: i32, mode: i32) -> GamePacket {
-        play::move_player(
-            i64::from(id),
-            self.position,
-            self.rotation,
-            mode,
-            self.on_ground,
-        )
+        match self.kind {
+            Kind::Player => play::move_player(
+                i64::from(id),
+                self.position,
+                self.rotation,
+                mode,
+                self.on_ground,
+            ),
+            Kind::Mob(_) | Kind::Item(_) => play::move_actor_absolute(
+                i64::from(id),
+                self.position,
+                self.rotation,
+                self.on_ground,
+            ),
+        }
     }
 
     fn chunk(&self) -> (i32, i32) {
         (chunk_coord(self.position.0), chunk_coord(self.position.2))
+    }
+
+    /// Un jugador ya visible sigue aunque se le quite el perfil. Uno nuevo necesita perfil.
+    /// Una criatura se ve en cuanto su chunk está cargado; un objeto, cuando ya tiene pila.
+    fn show(&self, profile: Option<&(String, i32)>, loaded: bool) -> bool {
+        if !loaded {
+            return false;
+        }
+        match self.kind {
+            Kind::Player => self.visible || profile.is_some(),
+            Kind::Mob(_) => true,
+            Kind::Item(stack) => stack.is_some(),
+        }
+    }
+
+    fn spawn(&self, id: i32, profile: Option<&(String, i32)>) -> Vec<GamePacket> {
+        match self.kind {
+            Kind::Player => {
+                let Some((name, mode)) = profile else {
+                    return Vec::new();
+                };
+                vec![
+                    play::player_list_add(i64::from(id), self.uuid, name),
+                    play::add_player(
+                        i64::from(id),
+                        self.uuid,
+                        name,
+                        self.position,
+                        self.rotation,
+                        *mode,
+                    ),
+                ]
+            }
+            Kind::Mob(name) => vec![play::add_actor(
+                i64::from(id),
+                name,
+                self.position,
+                self.rotation,
+            )],
+            Kind::Item(Some(stack)) => vec![play::add_item_actor(
+                i64::from(id),
+                stack,
+                self.position,
+                crate::domain::blocks::BlockMap::shared(),
+            )],
+            Kind::Item(None) => Vec::new(),
+        }
+    }
+
+    fn despawn(&self, id: i32) -> Vec<GamePacket> {
+        match self.kind {
+            Kind::Player => play::remove_player(i64::from(id), self.uuid).to_vec(),
+            Kind::Mob(_) | Kind::Item(_) => vec![play::remove_actor(i64::from(id))],
+        }
     }
 
     /// Devuelve si el cliente ya conocía el actor y lo seguirá viendo tras el cambio.
@@ -49,25 +125,20 @@ impl Actor {
         loaded: bool,
         out: &mut Vec<GamePacket>,
     ) -> bool {
-        match (self.visible, loaded, profile) {
-            (true, true, _) => return true,
-            (true, false, _) => {
-                out.extend(play::remove_player(i64::from(id), self.uuid));
-                self.visible = false;
-            }
-            (false, true, Some((name, mode))) => {
-                out.push(play::player_list_add(i64::from(id), self.uuid, name));
-                out.push(play::add_player(
-                    i64::from(id),
-                    self.uuid,
-                    name,
-                    self.position,
-                    self.rotation,
-                    *mode,
-                ));
+        if self.visible && self.show(profile, loaded) {
+            return true;
+        }
+        if self.visible {
+            out.extend(self.despawn(id));
+            self.visible = false;
+            return false;
+        }
+        if self.show(profile, loaded) {
+            let packets = self.spawn(id, profile);
+            if !packets.is_empty() {
+                out.extend(packets);
                 self.visible = true;
             }
-            _ => {}
         }
         false
     }
@@ -181,6 +252,7 @@ impl RemotePlayers {
                 if i64::from(entity_id) != own_id {
                     self.actors.entry(entity_id).or_insert(Actor {
                         uuid,
+                        kind: Kind::Player,
                         position: (x, y, z),
                         rotation: (yaw, pitch, yaw),
                         on_ground: true,
@@ -188,6 +260,50 @@ impl RemotePlayers {
                     });
                     self.spawn_pending(&mut out);
                 }
+                None
+            }
+            ClientboundPacket::AddEntity {
+                entity_id,
+                uuid,
+                entity_type,
+                x,
+                y,
+                z,
+                ..
+            } => {
+                if i64::from(entity_id) != own_id {
+                    let kind = if entity_type == ITEM_ENTITY_TYPE {
+                        Kind::Item(self.pending_items.remove(&entity_id))
+                    } else if let Some(name) = actor_name(entity_type) {
+                        Kind::Mob(name)
+                    } else {
+                        return out;
+                    };
+                    self.actors.entry(entity_id).or_insert(Actor {
+                        uuid,
+                        kind,
+                        position: (x, y, z),
+                        rotation: (0.0, 0.0, 0.0),
+                        on_ground: entity_type != ITEM_ENTITY_TYPE,
+                        visible: false,
+                    });
+                    self.spawn_pending(&mut out);
+                }
+                None
+            }
+            ClientboundPacket::SetItemEntity { entity_id, item } => {
+                if let Some(actor) = self.actors.get_mut(&entity_id) {
+                    if let Kind::Item(slot) = &mut actor.kind {
+                        *slot = Some(item);
+                        if actor.visible {
+                            out.extend(actor.despawn(entity_id));
+                            actor.visible = false;
+                        }
+                    }
+                } else {
+                    self.pending_items.insert(entity_id, item);
+                }
+                self.spawn_pending(&mut out);
                 None
             }
             ClientboundPacket::PlayerInfoRemove { uuids } => {
@@ -198,9 +314,12 @@ impl RemotePlayers {
             }
             ClientboundPacket::RemoveEntities { ids } => {
                 for id in ids {
-                    if let Some(actor) = self.actors.remove(&id).filter(|actor| actor.visible) {
-                        out.extend(play::remove_player(i64::from(id), actor.uuid));
+                    if let Some(actor) = self.actors.remove(&id) {
+                        if actor.visible {
+                            out.extend(actor.despawn(id));
+                        }
                     }
+                    self.pending_items.remove(&id);
                 }
                 None
             }
@@ -267,5 +386,18 @@ impl RemotePlayers {
             }
         }
         out
+    }
+}
+
+/// Nombre de Bedrock de los nueve mobs de tierra, de un bloque que cae y de la dinamita.
+/// Un tipo desconocido no se inserta: se queda invisible.
+fn actor_name(entity_type: i32) -> Option<&'static str> {
+    if let Some(kind) = MobKind::ALL.into_iter().find(|kind| kind.entity_type() == entity_type) {
+        return Some(kind.name());
+    }
+    match entity_type {
+        FALLING_ENTITY_TYPE => Some("falling_block"),
+        TNT_ENTITY_TYPE => Some("tnt"),
+        _ => None,
     }
 }

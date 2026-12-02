@@ -1,6 +1,6 @@
 # Traducción Bedrock 26.62 → sesión Java 26.3
 
-Encargo para el siguiente agente. El teléfono **ya se conecta**. No hay que rehacer el transporte. Hay que dejar de echar al jugador en el `Login` y traducir el juego que la sesión ya simula.
+Encargo para el siguiente agente. El teléfono **ya se conecta** y la sesión ya se traduce hasta el golpe. No hay que rehacer el transporte ni el `Login`. Lo que falta son los cofres.
 
 La sesión (`mc-network`) solo habla Java 26.3, protocolo 777. El cliente Bedrock 26.62 habla el protocolo **2225** sobre NetherNet. El módulo nuevo se pone entre los dos, igual que `TranslatingTransport` se pone entre un Java 26.2 y la misma sesión.
 
@@ -12,7 +12,7 @@ Comprobado con un móvil 26.62 en la LAN (`192.168.1.23:19132`):
 - UDP: RakNet (`BedrockGateway` en `crates/mc-bedrock/src/adapters/udp.rs`). Los clientes anteriores a la 26.60 siguen por aquí.
 - TCP: NetherNet (`NetherNetGateway` en `adapters/nethernet.rs`). `GET /v1/join` anuncia protocolo 2225 y versión `1.26.62`. `POST /v1/join/<id>` negocia WebRTC. El juego va en mensajes sin el byte `0xFE`.
 - `RequestNetworkSettings` → `NetworkSettings` (zlib, umbral 256). Protocolos menores que `MIN_BEDROCK_PROTOCOL` (649) reciben `PlayStatus` de cliente viejo.
-- `Login` se lee con `parse_login` (nombre del JWT, sin verificar la firma). Hoy `reply` responde `Disconnect` y cierra. La consola escribe `Bedrock: <nombre> (protocolo N) conectó; el mundo aún no se traduce`.
+- `Login` se lee con `parse_login` (nombre del JWT, sin verificar la firma). NetherNet no cierra: arranca la sesión Java. La consola escribe `Bedrock: <nombre> (protocolo N) conectó; arrancando la sesión`.
 
 No cambies RakNet, el handshake WebRTC, `server.properties` ni el anuncio 2225. Un cliente 26.60, 26.61 o 26.62 usa el mismo protocolo. Uno más nuevo, con otro número, se rechaza: no adivines un protocolo.
 
@@ -20,7 +20,7 @@ No cambies RakNet, el handshake WebRTC, `server.properties` ni el anuncio 2225. 
 
 Un jugador Bedrock 26.62 entra al overworld que ya genera el servidor, camina, ve el terreno, rompe y coloca un bloque, y un cliente Java en el mismo mundo ve ese cambio. Al revés también: un bloque que pone el Java le llega al Bedrock.
 
-Eso es el cierre de esta tarea. Chat, cofres, criaturas y combate van después, en el orden de más abajo, y no bloquean el cierre.
+Eso ya está en el puente, y además el inventario, el modo real (supervivencia por defecto), la vida, las nueve criaturas de tierra, los objetos tirados y el golpe. Los cofres siguen fuera. Esta pasada no ha usado un teléfono: las pruebas son de `mc-bedrock`.
 
 ## Cómo se enchufa
 
@@ -150,21 +150,22 @@ Hasta que no se hayan mandado `play_status(0)`, los dos paquetes de recursos y `
 | `inventory_transaction(body)` | colocar bloque | `UseItemOn` con posición, cara y `hit_y` |
 | `command_request(body)` | chat que empieza por `/` | `ChatCommand` sin la barra |
 | `text(body)` | chat | `Chat` |
-| `interact(body)` | golpe | `Combat` con la acción de atacar que `decode` ya entiende |
+| `interact(body)` | mirada (acción 4) | se ignora |
+| transacción 3, acción Attack | golpe a un actor | `Combat::Attack` con el runtime id |
 
 Lo que no esté en la tabla se ignora y se cuenta (`traducción: N paquetes Bedrock ignorados` una vez al desconectar, con los ids). No cierres la sesión por un paquete desconocido.
 
 ## Orden de implementación
 
-Haz una oleada y pruébala antes de la siguiente. No adelantes criaturas ni cofres.
+Las oleadas 1 a 6 están en el código y cubiertas por pruebas de `mc-bedrock`, salvo que ningún teléfono las ha repetido. La 7 es lo que queda.
 
-1. **Entrar y mirar.** Quitar el `Disconnect` del `Login`. Mandar `play_status(0)`, recursos vacíos y `start_game` en el aire (un chunk vacío alrededor de la aparición). El móvil deja la pantalla de conexión y ve cielo. Si se queda cargando, el fallo está en `start_game`, no en los chunks.
-2. **Terreno.** `LevelChunkWithLight` → `level_chunk` con `subchunks`. Radio corto (2) en esta oleada para ver el suelo sin esperar 441 chunks. `BlockUpdate` → `update_block`.
-3. **Moverse y editar.** `PlayerAuthInput` → `MovePlayer`. Romper y colocar (`player_action`, `inventory_transaction`) → `PlayerAction` y `UseItemOn`. El bloque tiene que verse en un cliente Java conectado a la vez, y al revés.
-4. **Inventario.** `SetContainerContent` y `SetPlayerInventory` → `inventory_content`. Sin esto el jugador no tiene el bloque en la mano para la oleada 3: si hace falta, adelanta solo la ranura seleccionada y la mano.
-5. **Otros jugadores y criaturas.** `AddPlayerEntity`, `AddEntity`, `RemoveEntities`, `MoveEntityPos`, `MoveEntityPosRot`, `TeleportEntity`.
-6. **Chat y vida.** `SystemChat` y `Chat`. `SetHealth`. `SetTime`.
-7. **Contenedores y combate.** `ContainerClick` de vuelta, `Combat` de ida y vuelta. Es lo último.
+1. **Entrar y mirar.** Hecho: `play_status(0)`, recursos vacíos y `StartGame` con el modo de la sesión.
+2. **Terreno.** Hecho: `LevelChunkWithLight` → subchunks con runtime ids de Bedrock. `BlockUpdate` → `update_block`.
+3. **Moverse y editar.** Hecho: `PlayerAuthInput` → `MovePlayer`. Romper y colocar → `PlayerAction` y `UseItemOn`. En creativo, elegir un objeto también llena la mano Java.
+4. **Inventario.** Hecho: `SetContainerContent` y `SetContainerSlot` → `InventoryContent` (ventana 0, armadura 120, mano secundaria 119) con los ids de `items_2225.bin`. `MobEquipment` elige la ranura Java.
+5. **Otros jugadores y criaturas.** Hecho para jugadores, las nueve criaturas de tierra, bloques que caen, dinamita y objetos tirados (`AddItemActor` cuando llega `SetItemEntity`). Un tipo desconocido no se muestra.
+6. **Chat y vida.** Hecho: `SystemChat`, `Chat`, `SetHealth` y `SetTime`. La barra de hambre no se traduce.
+7. **Contenedores.** `ContainerClick` de vuelta y abrir un cofre. Es lo que falta. El golpe de entrada ya está; las animaciones de daño no.
 
 ## Qué no hacer
 
@@ -185,6 +186,6 @@ En `mc-bedrock`, sin teléfono:
 - `subchunks` de una sección de 4096 aires es un subchunk de un solo tipo. Una sección con un bloque en el índice 0 pone ese bloque en (0,0,0) de la sección y el resto aire.
 - El puente, con un `Transport` de mentira que escribe un `LevelChunkWithLight` de 16×16 de piedra en y = -64, entrega un `LevelChunk` cuyo primer subchunk decodifica piedra.
 
-Las 16 pruebas que ya pasan (`cargo test -p mc-bedrock --lib`) siguen pasando. `cargo check -p mc-server` también.
+`cargo test -p mc-bedrock --lib` (54 pruebas) y `cargo check -p mc-server` pasan. Esta pasada no ha usado un teléfono.
 
-Con el teléfono, solo al cerrar la oleada 3: mismo Wi-Fi, `192.168.1.23`, puerto `19132`, cuenta iniciada. Tiene que caminar sobre el terreno generado y dejar un bloque que un Java vea. Si el móvil vuelve a decir Terracota, el fallo es de transporte y no de este encargo: la consola no habrá escrito `Bedrock: <nombre> conectó`.
+Con el teléfono, cuando se quiera repetir la prueba de verdad: mismo Wi-Fi, `192.168.1.23`, puerto `19132`, cuenta iniciada. Tiene que caminar sobre el terreno generado, llevar un bloque en la mano y dejarlo de forma que un Java lo vea. Si el móvil vuelve a decir Terracota, el fallo es de transporte y no de la traducción: la consola no habrá escrito `Bedrock: <nombre> conectó`.

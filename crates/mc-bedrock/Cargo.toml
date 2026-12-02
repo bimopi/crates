@@ -12,6 +12,7 @@ bytes = "1"
 flate2 = "1"
 futures = "0.3"
 mc-network = { path = "../mc-network" }
+mc-registry = { path = "../mc-registry" }
 mc-protocol-java = { path = "../mc-protocol-java" }
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 tokio-nethernet = { path = "../../work/axolotl-upstream/crates/tokio-nethernet", features = ["endpoint"] }

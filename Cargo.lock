@@ -975,6 +975,7 @@ dependencies = [
  "futures",
  "mc-network",
  "mc-protocol-java",
+ "mc-registry",
  "tokio",
  "tokio-nethernet",
 ]

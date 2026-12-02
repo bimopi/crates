@@ -6,7 +6,7 @@
 //! `domain::blocks`, nunca el id de estado Java.
 
 use mc_network::domain::flat_world::MIN_Y;
-use mc_network::domain::Uuid;
+use mc_network::domain::{ItemStack, Uuid};
 
 use crate::domain::blocks::{self, BlockMap};
 
@@ -24,13 +24,20 @@ pub mod ids {
     pub const SET_TIME: u32 = 10;
     pub const START_GAME: u32 = 11;
     pub const ADD_PLAYER: u32 = 12;
+    pub const ADD_ACTOR: u32 = 13;
+    pub const ADD_ITEM_ACTOR: u32 = 15;
+    pub const MOVE_ACTOR_ABSOLUTE: u32 = 18;
     pub const REMOVE_ACTOR: u32 = 14;
     pub const MOVE_PLAYER: u32 = 19;
     pub const UPDATE_BLOCK: u32 = 21;
     pub const INVENTORY_TRANSACTION: u32 = 30;
+    pub const MOB_EQUIPMENT: u32 = 31;
     pub const INTERACT: u32 = 33;
     pub const PLAYER_ACTION: u32 = 36;
+    pub const SET_HEALTH: u32 = 42;
+    pub const PLAYER_HOTBAR: u32 = 48;
     pub const INVENTORY_CONTENT: u32 = 49;
+    pub const SET_PLAYER_GAME_TYPE: u32 = 62;
     pub const LEVEL_CHUNK: u32 = 58;
     pub const PLAYER_LIST: u32 = 63;
     pub const REQUEST_CHUNK_RADIUS: u32 = 69;
@@ -81,7 +88,7 @@ const UNKNOWN_BUILD_PLATFORM: i32 = -1;
 /// Lo que el cliente 2225 necesita para salir de la pantalla de carga.
 pub struct StartInfo {
     pub entity_id: i64,
-    /// 0 supervivencia, 1 creativo.
+    /// Modo ya en el enumerado de Bedrock: 0 supervivencia, 1 creativo, 2 aventura, 6 espectador.
     pub game_mode: i32,
     pub x: f64,
     pub y: f64,
@@ -414,29 +421,163 @@ pub(super) fn add_player(
     GamePacket { id: ids::ADD_PLAYER, body }
 }
 
-pub(super) fn remove_player(id: i64, uuid: Uuid) -> [GamePacket; 2] {
+pub(super) fn remove_actor(id: i64) -> GamePacket {
     let mut actor = Vec::new();
     put_zigzag64(&mut actor, id);
-    let mut list = vec![1, 0, 1]; // una entrada, unión Remove (0), acción antigua Remove (1)
-    player_uuid(&mut list, uuid);
-    [GamePacket { id: ids::REMOVE_ACTOR, body: actor }, GamePacket { id: ids::PLAYER_LIST, body: list }]
+    GamePacket { id: ids::REMOVE_ACTOR, body: actor }
 }
 
-/// `InventoryContent` de una ventana (mano del jugador o contenedor).
-pub fn inventory_content(window: u32, slots: &[(u32, u32, u8)]) -> GamePacket {
+pub(super) fn remove_player(id: i64, uuid: Uuid) -> [GamePacket; 2] {
+    let mut list = vec![1, 0, 1]; // una entrada, unión Remove (0), acción antigua Remove (1)
+    player_uuid(&mut list, uuid);
+    [remove_actor(id), GamePacket { id: ids::PLAYER_LIST, body: list }]
+}
+
+/// Java 3 (espectador) es 6 en Bedrock. El resto coincide: 0, 1 y 2.
+pub(super) fn bedrock_game_mode(java_mode: i32) -> i32 {
+    if java_mode == 3 { 6 } else { java_mode }
+}
+
+/// Descriptor de objeto de 2225. Vacío son ocho ceros. El id es el de `items_2225`, nunca el de Java.
+pub(super) fn write_item(body: &mut Vec<u8>, stack: ItemStack, map: &BlockMap) {
+    let network = if stack.is_empty() {
+        None
+    } else {
+        crate::domain::items::network_id(stack.item_id).filter(|id| *id != 0)
+    };
+    let Some(network) = network else {
+        body.extend_from_slice(&[0; 8]);
+        return;
+    };
+    let count = u16::try_from(stack.count).unwrap_or(u16::MAX);
+    body.extend_from_slice(&network.to_le_bytes());
+    body.extend_from_slice(&count.to_le_bytes());
+    put_var_u32(body, 0); // aux
+    body.push(0); // sin id de red opcional
+    let runtime = mc_network::domain::block_items::state_for_item(stack.item_id)
+        .map(|state| map.runtime_id(state))
+        .unwrap_or(0);
+    put_var_u32(body, runtime);
+    put_var_u32(body, 0); // sin datos de usuario
+}
+
+/// `InventoryContent`. Tras las ranuras va el nombre de contenedor (un byte, 0) sin id dinámico
+/// y el objeto de almacenamiento vacío. Un varint ahí desalinea el paquete y el cliente lo rechaza.
+pub(super) fn inventory_content(window: u32, slots: &[ItemStack], map: &BlockMap) -> GamePacket {
     let mut body = Vec::new();
     put_var_u32(&mut body, window);
     put_var_u32(&mut body, slots.len() as u32);
-    for (network_id, count, _aux) in slots {
-        put_var_u32(&mut body, *network_id);
-        put_var_u32(&mut body, 0); // metadata
-        body.push(*count as u8);
-        put_var_u32(&mut body, 0); // sin NBT
+    for stack in slots {
+        write_item(&mut body, *stack, map);
     }
-    GamePacket {
-        id: ids::INVENTORY_CONTENT,
-        body,
-    }
+    body.push(0); // AnvilInput: el nombre que acepta la ventana del propio jugador
+    body.push(0); // sin id dinámico
+    body.extend_from_slice(&[0; 8]);
+    GamePacket { id: ids::INVENTORY_CONTENT, body }
+}
+
+/// `PlayerHotbar`: la ranura seleccionada de la ventana 0.
+pub(super) fn player_hotbar(slot: u32) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u32(&mut body, slot);
+    body.push(0); // contenedor del inventario
+    body.push(1); // seleccionar la ranura
+    GamePacket { id: ids::PLAYER_HOTBAR, body }
+}
+
+/// `MobEquipment` de la mano del jugador.
+pub(super) fn mob_equipment(
+    runtime_id: u64,
+    stack: ItemStack,
+    slot: u8,
+    selected: u8,
+    map: &BlockMap,
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u64(&mut body, runtime_id);
+    write_item(&mut body, stack, map);
+    body.push(slot);
+    body.push(selected);
+    body.push(0);
+    GamePacket { id: ids::MOB_EQUIPMENT, body }
+}
+
+/// `SetHealth`: un zigzag. 20 es la vida llena.
+pub(super) fn set_health(health: i32) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, health);
+    GamePacket { id: ids::SET_HEALTH, body }
+}
+
+/// `SetPlayerGameType`. `mode` ya está en el enumerado de Bedrock.
+pub(super) fn set_player_game_type(mode: i32) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag32(&mut body, mode);
+    GamePacket { id: ids::SET_PLAYER_GAME_TYPE, body }
+}
+
+/// `AddActor`. Los pies, sin el desplazamiento del jugador. Sin atributos ni metadatos.
+pub(super) fn add_actor(
+    id: i64,
+    actor_type: &str,
+    (x, y, z): (f64, f64, f64),
+    (yaw, pitch, head_yaw): (f32, f32, f32),
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag64(&mut body, id);
+    put_var_u64(&mut body, id as u64);
+    put_string(&mut body, &format!("minecraft:{actor_type}"));
+    put_vec3(&mut body, x, y, z);
+    put_vec3(&mut body, 0.0, 0.0, 0.0);
+    put_vec2(&mut body, pitch, yaw);
+    put_f32(&mut body, head_yaw);
+    put_f32(&mut body, yaw);
+    put_var_u32(&mut body, 0); // atributos
+    put_var_u32(&mut body, 0); // metadatos
+    put_var_u32(&mut body, 0); // propiedades enteras
+    put_var_u32(&mut body, 0); // propiedades de coma flotante
+    put_var_u32(&mut body, 0); // enlaces
+    GamePacket { id: ids::ADD_ACTOR, body }
+}
+
+/// `AddItemActor`. El objeto va en el descriptor; sin metadatos.
+pub(super) fn add_item_actor(
+    id: i64,
+    stack: ItemStack,
+    (x, y, z): (f64, f64, f64),
+    map: &BlockMap,
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_zigzag64(&mut body, id);
+    put_var_u64(&mut body, id as u64);
+    write_item(&mut body, stack, map);
+    put_vec3(&mut body, x, y, z);
+    put_vec3(&mut body, 0.0, 0.0, 0.0);
+    put_var_u32(&mut body, 0);
+    body.push(0); // no sale de una caña
+    GamePacket { id: ids::ADD_ITEM_ACTOR, body }
+}
+
+/// `MoveActorAbsolute` para criaturas y objetos. El bit 0x01 es «en el suelo».
+/// La posición es la de los pies: el desplazamiento de 1.62 es solo de `MovePlayer`.
+pub(super) fn move_actor_absolute(
+    id: i64,
+    (x, y, z): (f64, f64, f64),
+    (yaw, pitch, head_yaw): (f32, f32, f32),
+    on_ground: bool,
+) -> GamePacket {
+    let mut body = Vec::new();
+    put_var_u64(&mut body, id as u64);
+    body.push(u8::from(on_ground));
+    put_vec3(&mut body, x, y, z);
+    body.push(angle_byte(pitch));
+    body.push(angle_byte(yaw));
+    body.push(angle_byte(head_yaw));
+    GamePacket { id: ids::MOVE_ACTOR_ABSOLUTE, body }
+}
+
+fn angle_byte(degrees: f32) -> u8 {
+    (degrees.rem_euclid(360.0) * 256.0 / 360.0) as u8
 }
 
 /// Mensaje de chat plano mostrado por Bedrock.

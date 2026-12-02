@@ -15,7 +15,10 @@ use mc_network::application::codec::position;
 use mc_network::application::codec::reader::Reader;
 use mc_network::domain::game_version::GAME_VERSION_NAME;
 use mc_network::domain::flat_world::BIOME_REGISTRY;
-use mc_network::domain::{BlockCoord, ClientboundPacket};
+use mc_network::domain::inventory::{
+    HOTBAR_MENU_START, HOTBAR_SIZE, MENU_SLOTS, OFFHAND_MENU_SLOT,
+};
+use mc_network::domain::{BlockCoord, ClientboundPacket, ItemStack};
 use mc_network::ports::ProfileResolver;
 use mc_protocol_java::application::wire::{skip_network_nbt, Reader as JavaReader};
 
@@ -86,6 +89,13 @@ pub struct PlayState {
     pub notes: Vec<String>,
     pub client_info_sent: bool,
     pub sequence: i32,
+    /// Modo Java: 0 supervivencia, 1 creativo, 2 aventura, 3 espectador.
+    /// El `StartGame` de Bedrock no hereda el creativo que anuncia el login.
+    game_mode: i32,
+    menu: [ItemStack; MENU_SLOTS],
+    inventory_known: bool,
+    held_slot: i32,
+    health: Option<f32>,
     pending_chunks: Vec<((i32, i32), GamePacket)>,
     /// Paquetes Bedrock fuera de la tabla: id -> veces, para contarlos al desconectar.
     pub ignored: BTreeMap<u32, u32>,
@@ -115,6 +125,11 @@ impl PlayState {
             notes: Vec::new(),
             client_info_sent: false,
             sequence: 0,
+            game_mode: 0,
+            menu: [ItemStack::empty(); MENU_SLOTS],
+            inventory_known: false,
+            held_slot: 0,
+            health: None,
             pending_chunks: Vec::new(),
             ignored: BTreeMap::new(),
             map: BlockMap::shared(),
@@ -139,7 +154,7 @@ impl PlayState {
         let spawn = (x.floor() as i32, y.floor() as i32, z.floor() as i32);
         let info = StartInfo {
             entity_id: self.entity_id,
-            game_mode: 1,
+            game_mode: play::bedrock_game_mode(self.game_mode),
             x,
             y,
             z,
@@ -164,6 +179,12 @@ impl PlayState {
             play::item_registry(),
             play::network_chunk_publisher_update(spawn, radius),
         ];
+        // El inventario y la vida solo si ya llegaron: si no, el último paquete de esta
+        // salida sigue siendo el radio de chunks (la prueba del apretón de packs lo exige).
+        out.extend(self.inventory_packets());
+        if let Some(health) = self.health {
+            out.push(play::set_health(health.round() as i32));
+        }
         out.push(play::chunk_radius_updated(self.config.view_distance));
         let center = self.spawn_chunk();
         let queued: Vec<_> = self.pending_chunks.iter().map(|(coord, _)| *coord).collect();
@@ -192,6 +213,89 @@ impl PlayState {
             if self.local_initialized {
                 self.remote_players.start(out);
             }
+        }
+    }
+
+    fn inventory_packets(&self) -> Vec<GamePacket> {
+        if !self.started || !self.inventory_known {
+            return Vec::new();
+        }
+        let mut main = [ItemStack::empty(); HOTBAR_SIZE + (HOTBAR_MENU_START - 9)];
+        for index in 0..HOTBAR_SIZE {
+            main[index] = self.menu[HOTBAR_MENU_START + index];
+        }
+        for index in 9..HOTBAR_MENU_START {
+            main[index] = self.menu[index];
+        }
+        // La armadura de Bedrock es cabeza, pecho, piernas, pies y una ranura vacía.
+        let armor = [
+            self.menu[5],
+            self.menu[6],
+            self.menu[7],
+            self.menu[8],
+            ItemStack::empty(),
+        ];
+        let mut out = vec![
+            play::inventory_content(0, &main, self.map),
+            play::inventory_content(120, &armor, self.map),
+            play::inventory_content(119, &[self.menu[OFFHAND_MENU_SLOT]], self.map),
+        ];
+        out.extend(self.hotbar_packets());
+        out
+    }
+
+    fn hotbar_packets(&self) -> Vec<GamePacket> {
+        let slot = self.held_slot.clamp(0, (HOTBAR_SIZE - 1) as i32);
+        let stack = self.menu[HOTBAR_MENU_START + slot as usize];
+        let slot = slot as u8;
+        vec![
+            play::player_hotbar(u32::from(slot)),
+            play::mob_equipment(self.entity_id as u64, stack, slot, slot, self.map),
+        ]
+    }
+
+    fn store_menu(&mut self, slots: &[ItemStack]) -> Vec<GamePacket> {
+        for (index, stack) in slots.iter().enumerate().take(MENU_SLOTS) {
+            self.menu[index] = *stack;
+        }
+        self.inventory_known = true;
+        self.inventory_packets()
+    }
+
+    fn store_menu_slot(&mut self, slot: i16, stack: ItemStack) -> Vec<GamePacket> {
+        if let Ok(index) = usize::try_from(slot) {
+            if index < MENU_SLOTS {
+                self.menu[index] = stack;
+                self.inventory_known = true;
+            }
+        }
+        self.inventory_packets()
+    }
+
+    fn store_held(&mut self, slot: i32) -> Vec<GamePacket> {
+        self.held_slot = slot.clamp(0, (HOTBAR_SIZE - 1) as i32);
+        if self.started && self.inventory_known {
+            self.hotbar_packets()
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn store_health(&mut self, health: f32) -> Vec<GamePacket> {
+        self.health = Some(health);
+        if self.started {
+            vec![play::set_health(health.round() as i32)]
+        } else {
+            Vec::new()
+        }
+    }
+
+    fn store_game_mode(&mut self, java_mode: i32) -> Vec<GamePacket> {
+        self.game_mode = java_mode;
+        if self.started {
+            vec![play::set_player_game_type(play::bedrock_game_mode(java_mode))]
+        } else {
+            Vec::new()
         }
     }
 }
@@ -326,6 +430,15 @@ pub fn to_bedrock(
                         Ok(Vec::new())
                     }
                 }
+                ClientboundPacket::SetContainerContent { slots, .. } => Ok(state.store_menu(&slots)),
+                ClientboundPacket::SetContainerSlot { slot, item, .. } => {
+                    Ok(state.store_menu_slot(slot, item))
+                }
+                ClientboundPacket::SetHeldSlot { slot } => Ok(state.store_held(slot)),
+                ClientboundPacket::SetHealth { health, .. } => Ok(state.store_health(health)),
+                ClientboundPacket::GameEvent { event, param } if event == 3 => {
+                    Ok(state.store_game_mode(param as i32))
+                }
                 other => Ok(state.remote_players.update(other, state.entity_id)),
             }
         }
@@ -341,6 +454,7 @@ pub fn to_java(
         play::ids::PLAYER_AUTH_INPUT => player_auth_input(&packet.body, state),
         play::ids::PLAYER_ACTION => player_action(&packet.body, state),
         play::ids::INVENTORY_TRANSACTION => inventory_transaction(&packet.body, state),
+        play::ids::MOB_EQUIPMENT => mob_equipment(&packet.body, state),
         play::ids::TEXT => text(&packet.body),
         play::ids::COMMAND_REQUEST => command_request(&packet.body),
         play::ids::REQUEST_CHUNK_RADIUS => request_chunk_radius(&packet.body, state),
@@ -449,9 +563,11 @@ fn inventory_transaction(
             skip_legacy_set_slot(&mut reader)?;
         }
     }
-    // Discriminante: 2 = `ItemUseInventoryTransaction`.
-    if read_var_u64(&mut reader)? != 2 {
-        return Err(unsupported());
+    // 2 = usar sobre un bloque. 3 = usar sobre un actor (el golpe).
+    match read_var_u64(&mut reader)? {
+        2 => {}
+        3 => return use_on_actor(&mut reader),
+        _ => return Err(unsupported()),
     }
     let actions = read_var_u64(&mut reader)? as usize;
     for _ in 0..actions {
@@ -488,6 +604,25 @@ fn inventory_transaction(
     Ok(vec![payload])
 }
 
+/// `ItemUseOnActor` con acción Attack (1) -> `ServerboundAttackPacket`.
+/// El runtime id es el mismo id de entidad que anunció `AddActor`.
+fn use_on_actor(reader: &mut Reader<'_>) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let actions = read_var_u64(reader)? as usize;
+    for _ in 0..actions {
+        skip_inventory_action(reader)?;
+    }
+    let runtime = read_var_u64(reader)?;
+    let action = read_zigzag(reader)?;
+    if action != 1 {
+        return Err(TranslateError::Unsupported { id: play::ids::INVENTORY_TRANSACTION });
+    }
+    let entity_id = i32::try_from(runtime).map_err(|_| TranslateError::Malformed)?;
+    let mut payload = Vec::new();
+    mc_network::application::codec::varint::write(&mut payload, 0x01);
+    mc_network::application::codec::varint::write(&mut payload, entity_id);
+    Ok(vec![payload])
+}
+
 /// `InventorySource` (tipo, contenedor y banderas opcionales) + ranura + dos objetos.
 fn skip_inventory_action(reader: &mut Reader<'_>) -> Result<(), TranslateError> {
     let _source_type = read_var_u64(reader)?;
@@ -501,6 +636,54 @@ fn skip_inventory_action(reader: &mut Reader<'_>) -> Result<(), TranslateError> 
     skip_item(reader)?;
     skip_item(reader)?;
     Ok(())
+}
+
+/// `MobEquipment` de la ventana 0 elige la ranura de la barra. En creativo, además,
+/// deja ese objeto en la mano Java: sin pila, colocar no hace nada.
+fn mob_equipment(body: &[u8], state: &mut PlayState) -> Result<Vec<Vec<u8>>, TranslateError> {
+    let mut reader = Reader::new(body);
+    let _runtime = read_var_u64(&mut reader)?;
+    let (network_id, count) = read_item_id(&mut reader)?;
+    let slot = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    let selected = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    let container = reader.read_u8().map_err(|_| TranslateError::Malformed)?;
+    if container != 0 {
+        return Err(TranslateError::Unsupported { id: play::ids::MOB_EQUIPMENT });
+    }
+    let selected = i16::from(selected.min(8));
+    let mut frames = Vec::new();
+    if state.game_mode == 1 && count > 0 {
+        if let Some(java_id) = crate::domain::items::java_id(network_id) {
+            let stack = ItemStack::new(java_id, i32::from(count));
+            let mut creative = Vec::new();
+            put_var_u32(&mut creative, 0x39);
+            creative.extend_from_slice(&(HOTBAR_MENU_START as i16 + selected).to_be_bytes());
+            mc_network::application::codec::item::write(&mut creative, stack);
+            frames.push(creative);
+        }
+    }
+    let mut carried = Vec::new();
+    put_var_u32(&mut carried, 0x36);
+    carried.extend_from_slice(&selected.to_be_bytes());
+    frames.push(carried);
+    let _slot = slot;
+    Ok(frames)
+}
+
+/// Id y cantidad de un descriptor de objeto; el resto se salta igual que `skip_item`.
+fn read_item_id(reader: &mut Reader<'_>) -> Result<(i16, u16), TranslateError> {
+    let id_bytes = reader.read_bytes(2).map_err(|_| TranslateError::Malformed)?;
+    let count_bytes = reader.read_bytes(2).map_err(|_| TranslateError::Malformed)?;
+    let id = i16::from_le_bytes([id_bytes[0], id_bytes[1]]);
+    let count = u16::from_le_bytes([count_bytes[0], count_bytes[1]]);
+    read_var_u64(reader)?;
+    if reader.read_u8().map_err(|_| TranslateError::Malformed)? != 0 {
+        read_var_u64(reader)?;
+    }
+    read_var_u64(reader)?;
+    let length = read_var_u64(reader)? as usize;
+    reader.skip(length).map_err(|_| TranslateError::Malformed)?;
+    Ok((id, count))
 }
 
 /// `NetworkItemStackDescriptorSerializedData`: id, pila, daño, id de red opcional,
@@ -1261,5 +1444,212 @@ mod tests {
         assert!(state.ignored.is_empty());
         assert!(state.notes[0].contains("paquete 11"));
         assert!(state.notes[0].contains("StartGame"));
+    }
+
+    #[test]
+    fn la_piedra_de_la_barra_java_llega_con_el_id_de_bedrock() {
+        use mc_registry::domain::item_registry;
+
+        let stone = item_registry::item_id("stone").unwrap();
+        let pick = item_registry::item_id("wooden_pickaxe").unwrap();
+        let network = crate::domain::items::network_id(stone).unwrap();
+        let pick_network = crate::domain::items::network_id(pick).unwrap();
+        let mut slots = vec![ItemStack::empty(); 46];
+        slots[36] = ItemStack::one(stone);
+        slots[37] = ItemStack::one(pick);
+        let mut state = state();
+        state.started = true;
+        let packets = translate_clientbound(
+            &mut state,
+            ClientboundPacket::SetContainerContent { state_id: 1, slots },
+        );
+        let inventory = packets
+            .iter()
+            .find(|packet| packet.id == play::ids::INVENTORY_CONTENT && packet.body[0] == 0)
+            .expect("ventana 0");
+        assert_eq!(packets.iter().filter(|packet| packet.id == play::ids::PLAYER_HOTBAR).count(), 1);
+        assert_eq!(packets.iter().filter(|packet| packet.id == play::ids::MOB_EQUIPMENT).count(), 1);
+        let mut body = &inventory.body[..];
+        assert_eq!(take_var(&mut body), 0);
+        assert_eq!(take_var(&mut body), 36);
+        let id = i16::from_le_bytes([body[0], body[1]]);
+        assert_eq!(id, network);
+        skip_descriptor(&mut body);
+        let pick_id = i16::from_le_bytes([body[0], body[1]]);
+        assert_eq!(pick_id, pick_network);
+        assert_ne!(i32::from(pick_id), pick);
+        // La piedra ya se saltó. Quedan el pico y 34 casillas vacías, y luego el nombre.
+        for _ in 0..35 {
+            skip_descriptor(&mut body);
+        }
+        assert_eq!(&body[..2], &[0, 0]);
+    }
+
+    #[test]
+    fn la_vida_java_sale_como_zigzag() {
+        let mut state = state();
+        state.started = true;
+        let packets = translate_clientbound(
+            &mut state,
+            ClientboundPacket::SetHealth { health: 20.0, food: 20, saturation: 5.0 },
+        );
+        assert_eq!(packets.len(), 1);
+        assert_eq!(packets[0].id, play::ids::SET_HEALTH);
+        assert_eq!(packets[0].body, [40]); // zigzag de 20
+    }
+
+    #[test]
+    fn el_modo_de_supervivencia_entra_en_start_game() {
+        let mut state = PlayState::new(PlayConfig {
+            seed: 1,
+            level_name: "Crate".to_owned(),
+            difficulty: 1,
+            view_distance: 8,
+        });
+        state.phase = Phase::Configuration;
+        to_bedrock(0x03, &[], &mut state).unwrap();
+        let mode = translate_clientbound(
+            &mut state,
+            ClientboundPacket::GameEvent { event: 3, param: 0.0 },
+        );
+        assert!(mode.is_empty());
+        let position = ClientboundPacket::PlayerPosition {
+            teleport_id: 1, x: 1.0, y: 64.0, z: 2.0, yaw: 0.0, pitch: 0.0,
+        };
+        assert!(translate_clientbound(&mut state, position).is_empty());
+        let mut finished = Vec::new();
+        put_var(&mut finished, 2);
+        put_string(&mut finished, "");
+        to_java(&game_packet(play::ids::RESOURCE_PACK_CLIENT_RESPONSE, finished), &mut state).unwrap();
+        state.outbound.clear();
+        let mut stack_done = Vec::new();
+        put_var(&mut stack_done, 3);
+        put_string(&mut stack_done, "");
+        to_java(&game_packet(play::ids::RESOURCE_PACK_CLIENT_RESPONSE, stack_done), &mut state).unwrap();
+        let start = state
+            .outbound
+            .iter()
+            .find(|packet| packet.id == play::ids::START_GAME)
+            .expect("start game");
+        // unique id 0, runtime 0, modo supervivencia (zigzag 0). Creativo sería 2.
+        assert_eq!(&start.body[..3], &[0, 0, 0]);
+    }
+
+    #[test]
+    fn un_zombie_en_su_chunk_sale_como_actor_y_no_como_jugador() {
+        let mut state = state();
+        state.entity_id = 1;
+        state.started = true;
+        state.spawn_chunk_queued = true;
+        state.remote_players.chunk_sent((0, 0), &mut Vec::new());
+        state.announce_spawn(&mut Vec::new());
+        to_java(&game_packet(play::ids::SET_LOCAL_PLAYER_AS_INITIALIZED, vec![1]), &mut state).unwrap();
+        state.outbound.clear();
+        let spawned = translate_clientbound(
+            &mut state,
+            ClientboundPacket::AddEntity {
+                entity_id: 9,
+                uuid: Uuid::from_u128(9),
+                entity_type: 154,
+                x: 1.0,
+                y: 64.0,
+                z: 1.0,
+                data: 0,
+            },
+        );
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(spawned[0].id, play::ids::ADD_ACTOR);
+        assert!(spawned[0].body.windows(b"minecraft:zombie".len()).any(|bytes| bytes == b"minecraft:zombie"));
+        let moved = translate_clientbound(
+            &mut state,
+            ClientboundPacket::MoveEntityPos {
+                entity_id: 9, delta: (4096, 0, 0), on_ground: true,
+            },
+        );
+        assert_eq!(moved[0].id, play::ids::MOVE_ACTOR_ABSOLUTE);
+        assert_ne!(moved[0].id, play::ids::MOVE_PLAYER);
+    }
+
+    #[test]
+    fn un_golpe_sobre_un_actor_es_un_ataque_java() {
+        use mc_network::application::codec::packet::{decode_serverbound, Decoded};
+        use mc_network::domain::combat::packets::CombatAction;
+        use mc_network::domain::{ProtocolState, ServerboundPacket};
+
+        let mut body = Vec::new();
+        put_zig(&mut body, 0); // legacy request
+        body.push(0); // sin ranuras viejas
+        put_var(&mut body, 3); // usar sobre un actor
+        put_var(&mut body, 0); // sin acciones de inventario
+        put_var(&mut body, 9); // runtime del zombie
+        put_zig(&mut body, 1); // atacar
+        let frames = to_java(&game_packet(play::ids::INVENTORY_TRANSACTION, body), &mut state()).unwrap();
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        match decode_serverbound(ProtocolState::Play, &payload).unwrap() {
+            Decoded::Packet(ServerboundPacket::Combat(CombatAction::Attack { entity_id: 9 })) => {}
+            other => panic!("se esperaba el golpe al 9, llegó {other:?}"),
+        }
+    }
+
+    #[test]
+    fn elegir_la_ranura_3_cambia_la_mano_java() {
+        use mc_network::application::codec::packet::{decode_serverbound, Decoded};
+        use mc_network::domain::{ProtocolState, ServerboundPacket};
+        use mc_registry::domain::item_registry;
+
+        let stone = item_registry::item_id("stone").unwrap();
+        let network = crate::domain::items::network_id(stone).unwrap();
+        let mut body = Vec::new();
+        put_var(&mut body, 1);
+        body.extend_from_slice(&network.to_le_bytes());
+        body.extend_from_slice(&1u16.to_le_bytes());
+        body.extend_from_slice(&[0, 0, 0, 0]); // aux, sin id de red, runtime, sin datos
+        body.extend_from_slice(&[3, 3, 0]); // ranura, seleccionada, ventana
+        let mut state = state();
+        let frames = to_java(&game_packet(play::ids::MOB_EQUIPMENT, body.clone()), &mut state).unwrap();
+        assert_eq!(frames.len(), 1);
+        let (payload, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        match decode_serverbound(ProtocolState::Play, &payload).unwrap() {
+            Decoded::Packet(ServerboundPacket::SetCarriedItem { slot: 3 }) => {}
+            other => panic!("se esperaba la ranura 3, llegó {other:?}"),
+        }
+
+        state.game_mode = 1;
+        let frames = to_java(&game_packet(play::ids::MOB_EQUIPMENT, body), &mut state).unwrap();
+        assert_eq!(frames.len(), 2);
+        let (creative, _) = frame::decode(&frames[0]).unwrap().unwrap();
+        match decode_serverbound(ProtocolState::Play, &creative).unwrap() {
+            Decoded::Packet(ServerboundPacket::SetCreativeSlot { slot: 39, item }) => {
+                assert_eq!(item.item_id, stone);
+                assert_eq!(item.count, 1);
+            }
+            other => panic!("se esperaba el objeto creativo en la ranura 39, llegó {other:?}"),
+        }
+    }
+
+    fn take_var(body: &mut &[u8]) -> u64 {
+        let mut value = 0u64;
+        for shift in 0..10 {
+            let byte = body[0];
+            *body = &body[1..];
+            value |= u64::from(byte & 0x7f) << (shift * 7);
+            if byte & 0x80 == 0 {
+                return value;
+            }
+        }
+        panic!("varint");
+    }
+
+    fn skip_descriptor(body: &mut &[u8]) {
+        *body = &body[4..]; // id y cantidad
+        take_var(body); // aux
+        let present = body[0];
+        *body = &body[1..];
+        if present != 0 {
+            take_var(body);
+        }
+        take_var(body); // runtime
+        let len = take_var(body) as usize;
+        *body = &body[len..];
     }
 }

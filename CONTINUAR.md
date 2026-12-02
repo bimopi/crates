@@ -11,7 +11,7 @@ Guía para quien retome el proyecto: cómo está montado después de juntar las 
 | Fase 6: progresión | [fase-6.md](docs/rondas/fase-6.md) |
 | Fases 7 y 9: comandos, multijugador, operación | [fases-7-9.md](docs/rondas/fases-7-9.md) |
 | Fases 8 y 10: traductor Java y puerta Bedrock | [fases-8-10.md](docs/rondas/fases-8-10.md) |
-| Traducción Bedrock (el trabajo siguiente) | [traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md) |
+| Traducción Bedrock (entrar, terreno, inventario, criaturas) | [traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md) |
 | Botín de vanilla y auditoría (la ronda anterior) | [botin-y-auditoria.md](docs/rondas/botin-y-auditoria.md) |
 
 ## Primer arranque
@@ -26,7 +26,7 @@ En la consola del servidor: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, 
 
 - `mc-network` sigue teniendo el juego. La sesión (`application/session/`) está partida por tema con `include!`: cada archivo es otro `impl Session` (combate en `combat.rs`, contenedores en `containers.rs`, progreso en `progression.rs`, multijugador en `multiplayer.rs`, viajes en `travel.rs`, decoración en `decoration.rs`, reacciones del mundo en `world_reactions.rs`...). El mundo (`domain/world_state/`) sigue el mismo corte.
 - `mc-server/src/main.rs` monta todo: las tres dimensiones (`Dimensions`, un `WorldState` y un `LocalChat` por dimensión), el `ServerHub` (permisos, órdenes, ganchos), `Gameplay` (recetas, encantamientos, logros, entidades de bloque), el botín, el tic por dimensión, el guardado, la consola, RCON, Query, el traductor Java y la puerta Bedrock. El hub, las dimensiones y `Gameplay` viven lo que el proceso (`Box::leak`): los usan el guardado de `/save-all` y los ganchos desde cualquier hilo.
-- Crates: `mc-commands` (Brigadier), `mc-registry` (objetos y sus propiedades), `mc-progress` (logros, estadísticas, libro de recetas), `mc-loot` (botín), `mc-protocol-java` (traductor Java), `mc-bedrock` (RakNet, NetherNet y, cuando exista, la traducción a la sesión). `mc-world` y `mc-shared` siguen casi vacíos.
+- Crates: `mc-commands` (Brigadier), `mc-registry` (objetos y sus propiedades), `mc-progress` (logros, estadísticas, libro de recetas), `mc-loot` (botín), `mc-protocol-java` (traductor Java), `mc-bedrock` (RakNet, NetherNet y la traducción a la sesión). `mc-world` y `mc-shared` siguen casi vacíos.
 
 ## Decisiones de la integración
 
@@ -65,7 +65,7 @@ Referencias: `worldgen_bench` da el hash total `7c41f7edf83eae47` con cualquier 
 
 ## Siguientes pasos recomendados
 
-1. **Traducción Bedrock.** Un móvil 26.62 ya entra por NetherNet y el servidor lo desconecta al acabar el login. El encargo (puente `Transport`, funciones y oleadas) está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md). No rehagas la puerta.
+1. **Cofres en Bedrock.** El móvil ya entra, camina, rompe, coloca, ve el inventario, la vida y las criaturas, y el golpe llega a la sesión. Falta abrir un cofre. El detalle está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md). No rehagas la puerta. Ningún teléfono se ha probado en esta pasada.
 2. **Traductor Java**: el chat de jugador y el árbol de comandos se descartan para 26.2/26.1; son los primeros que hay que traducir (formato casi igual, cambian ids de registro).
 3. **Nether y End compilados**: pasar `NoiseDimensionGen` al `DensityProgram` del overworld (hoy usa el intérprete por bloque; las islas del End necesitan un nodo propio en el compilador).
 4. **Encantamientos en combate** (Filo, Protección, Irrompibilidad) ahora que la pila los lleva.

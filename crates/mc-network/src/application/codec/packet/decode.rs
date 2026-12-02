@@ -235,13 +235,11 @@ pub fn decode_clientbound_id(
     use super::super::entity::{unpack_degrees, PLAYER_ENTITY_TYPE};
 
     let packet = match id {
-        // `AddEntity`, solo jugadores; los demás actores aún no se traducen.
+        // `AddEntity`. Un jugador sigue siendo `AddPlayerEntity`; el resto conserva el tipo.
         0x01 => {
             let entity_id = reader.read_varint()?;
             let uuid = reader.read_uuid()?;
-            if reader.read_varint()? != PLAYER_ENTITY_TYPE {
-                return Ok(None);
-            }
+            let entity_type = reader.read_varint()?;
             let (x, y, z) = (reader.read_f64()?, reader.read_f64()?, reader.read_f64()?);
             let velocity = reader.read_u8()?; // LpVec3: cero ocupa un solo byte
             if velocity != 0 {
@@ -253,8 +251,12 @@ pub fn decode_clientbound_id(
             let pitch = unpack_degrees(reader.read_u8()?);
             let yaw = unpack_degrees(reader.read_u8()?);
             reader.skip(1)?; // cabeza; el servidor anuncia su rotación por separado
-            reader.read_varint()?; // datos de la entidad
-            ClientboundPacket::AddPlayerEntity { entity_id, uuid, x, y, z, yaw, pitch }
+            let data = reader.read_varint()?;
+            if entity_type == PLAYER_ENTITY_TYPE {
+                ClientboundPacket::AddPlayerEntity { entity_id, uuid, x, y, z, yaw, pitch }
+            } else {
+                ClientboundPacket::AddEntity { entity_id, uuid, entity_type, x, y, z, data }
+            }
         }
         // `BlockUpdate`
         0x08 => {
@@ -365,6 +367,52 @@ pub fn decode_clientbound_id(
         0x60 => ClientboundPacket::SetChunkCacheCenter {
             x: reader.read_varint()?, z: reader.read_varint()?,
         },
+        // `SetContainerContent` de la ventana del jugador (id 0). Otra ventana no es su inventario.
+        0x12 => {
+            if reader.read_varint()? != 0 {
+                return Ok(None);
+            }
+            let state_id = reader.read_varint()?;
+            let count = reader.read_varint()?;
+            if !(0..=128).contains(&count) {
+                return Ok(None);
+            }
+            let mut slots = Vec::with_capacity(count as usize);
+            for _ in 0..count {
+                slots.push(item::read(reader)?);
+            }
+            let _carried = item::read(reader)?;
+            ClientboundPacket::SetContainerContent { state_id, slots }
+        }
+        // `SetContainerSlot` de la misma ventana.
+        0x14 => {
+            if reader.read_varint()? != 0 {
+                return Ok(None);
+            }
+            let state_id = reader.read_varint()?;
+            let slot = reader.read_i16()?;
+            let item = item::read(reader)?;
+            ClientboundPacket::SetContainerSlot { state_id, slot, item }
+        }
+        // `GameEvent`: el modo real llega aquí (el login anuncia creativo y luego lo corrige).
+        0x27 => ClientboundPacket::GameEvent {
+            event: reader.read_u8()?,
+            param: reader.read_f32()?,
+        },
+        // `SetItemEntity`: metadato 8, tipo 7, objeto, fin.
+        0x65 => {
+            let entity_id = reader.read_varint()?;
+            if reader.read_u8()? != 8 || reader.read_varint()? != 7 {
+                return Ok(None);
+            }
+            let item = item::read(reader)?;
+            if reader.read_u8()? != 0xff {
+                return Ok(None);
+            }
+            ClientboundPacket::SetItemEntity { entity_id, item }
+        }
+        // `SetHeldSlot`
+        0x6b => ClientboundPacket::SetHeldSlot { slot: reader.read_varint()? },
         // `SetPlayerInventory`
         0x6e => {
             let slot = reader.read_varint()?;
