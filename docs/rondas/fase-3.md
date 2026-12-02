@@ -102,8 +102,10 @@ ahora los componentes `minecraft:damage` (3) y `minecraft:potion_contents` (53).
 
 - El empuje con la dirección nula elige una dirección fija diminuta en vez de una
   al azar (mismo efecto, determinista).
-- Sin pathfinding: las criaturas van en línea recta y saltan un bloque. Las pasivas
-  no se tiran por precipicios.
+- El camino es una búsqueda corta de cuatro direcciones, no el A* de vanilla.
+  Suben un bloque; las pasivas no bajan más de uno y los monstruos hasta tres.
+  Si el paso recto cabe, van en línea. El daño de caída y el ahogo usan las mismas
+  cifras que el jugador.
 - La IA del esqueleto se acerca a 12 bloques y se aleja a menos de 5 en vez de
   `RangedBowAttackGoal` con su ventaja de visión.
 - El oscurecimiento del cielo usa la curva clásica; 26.3 lo saca de la línea de
@@ -118,7 +120,6 @@ ahora los componentes `minecraft:damage` (3) y `minecraft:potion_contents` (53).
 - Encantamientos en las armas (Saqueo, Filo, Protección): el motor de botín y las
   fórmulas ya los admiten.
 - Ballesta, tridente, pociones arrojadizas y persistentes, y el `Explode` del TNT.
-- Daño de caída de las criaturas, ahogo de criaturas y pathfinding.
 - `damage_source_properties` en `mc-loot` (discos de música del creeper, ranas).
 - Colores de oveja y esquilar.
 

@@ -4,6 +4,7 @@
 
 pub mod ai;
 pub mod body;
+pub mod path;
 pub mod spawning;
 
 use std::sync::OnceLock;
@@ -351,6 +352,13 @@ pub struct Mob {
     pub(super) idle_ticks: u32,
     /// Chocó al andar: salta en el siguiente tic.
     pub(super) jump: bool,
+    /// Distancia de caída acumulada, en bloques (`fallDistance`).
+    pub(super) fall_distance: f32,
+    /// Aire que le queda, en tics. 300 es la reserva llena.
+    pub(super) air: i32,
+    /// Siguiente casilla del rodeo, y tics que se sigue sin recalcular.
+    pub(super) route: Option<(i32, i32)>,
+    pub(super) route_ttl: u8,
 }
 
 impl Mob {
@@ -382,6 +390,10 @@ impl Mob {
             wander_jump_origin: None,
             idle_ticks: 0,
             jump: false,
+            fall_distance: 0.0,
+            air: super::survival::MAX_AIR,
+            route: None,
+            route_ttl: 0,
         }
     }
 

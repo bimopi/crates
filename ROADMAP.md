@@ -65,7 +65,7 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Generación**: los ruidos "legacy" de flores y geodas son un ruido de valor parecido, no `PerlinSimplexNoise`; el Nether y el End siembran sus ruidos con Xoroshiro aunque piden `legacy_random_source` (otra forma para la misma semilla). Faltan bambú, musgo, espeleotemas, corales, icebergs, fósiles, sculk, deltas de basalto y las islas pequeñas del End. Una característica sin portar no coloca nada. Las mazmorras y los cofres de estructura se ponen como bloque, sin botín.
 - **Entidades de bloque solo en el overworld**: su almacén (`block-entities.txt`) no tiene dimensión, así que en el Nether y el End un cofre es un bloque que no se abre (para no mezclar posiciones de dos mundos).
 - **Aparición natural solo en el overworld** (los pesos son los suyos); lo invocado vive en cualquier dimensión.
-- **Criaturas sin pathfinding**: van en línea recta y saltan un bloque.
+- **Criaturas**: si el paso recto cabe van en línea; si hay un muro, un camino corto de cuatro direcciones (suben un bloque; las pasivas no bajan más de uno, los monstruos hasta tres). No es el A* de vanilla. Caen con el mismo daño de caída que el jugador y se ahogan si la cabeza queda bajo el agua.
 - **Pistones** sin `moving_piston` ni slime/miel; **árboles por retoño** simples (los de la generación sí son los de vanilla).
 - **Dispensadores**: sueltan el objeto (sin los comportamientos especiales de flechas, cubos o fuegos artificiales) y el soltador no mete en el contenedor de delante.
 - **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
@@ -73,7 +73,7 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
 - `view-distance` acota lo que pide el cliente (y nunca pasa de 10, el máximo de este protocolo). `online-mode=true` sigue en offline.
 - **Aparición**: `PlayerSpawnFinder` elige la primera columna del radio con suelo sólido (no hojas) y dos huecos. El orden es fijo, la del origen primero; vanilla baraja los candidatos.
-- **Tics de bloques lentos al entrar un jugador**: mientras se genera y decora la entrada, algunos tics de la simulación de bloques tardan 40–90 ms (la decoración tira la luz guardada y el tic aleatorio la recalcula; además la CPU está generando). En reposo, un tic de bloques con un jugador cuesta ~8 ms (`join_bench`).
+- **Luz al entrar**: el tic de bloques y la aparición de criaturas no reconstruyen la luz propagada de un chunk frío. Usan la columna (cielo en vertical y luz de bloque en esa misma columna). La luz completa se calcula al mandar el chunk. En reposo, un tic de bloques con un jugador cuesta ~8 ms (`join_bench`).
 
 ## Rendimiento de la generación
 
@@ -107,7 +107,7 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 
 ### 3. Combate y criaturas
 
-- Pathfinding, daño de caída y ahogo de las criaturas; criaturas del Nether y del End con sus pesos.
+- Criaturas del Nether y del End con sus pesos.
 - Ballesta, tridente, pociones arrojadizas y persistentes, `Explode` del TNT.
 - Saqueo con el arma encantada.
 - Guardar los efectos activos al salir (la experiencia y el desgaste ya se guardan).

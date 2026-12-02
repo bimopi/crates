@@ -92,20 +92,15 @@ pub struct OrbEvents {
 impl WorldState {
     // ---------- Luz para la aparición ----------
 
-    /// Luz del cielo y de bloques en una casilla, de la caché de luz del chunk (que se
-    /// calcula y guarda si no estaba). `None` si el terreno de ese chunk no está cargado.
+    /// Luz del cielo y de bloques en una casilla. Con caché, la propagada; sin ella, la
+    /// columna. `None` si el terreno de ese chunk no está cargado.
     pub fn light_levels_at(&mut self, position: BlockCoord) -> Option<(u8, u8)> {
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
         if !self.terrain.contains_key(&chunk) {
             return None;
         }
-        if !self.light_cache.contains_key(&chunk) {
-            let computed = self.compute_light(chunk.0, chunk.1);
-            self.light_cache.insert(chunk, computed);
-        }
-        let light = self.light_cache.get(&chunk)?;
-        let (x, z) = (position.x.rem_euclid(16) as usize, position.z.rem_euclid(16) as usize);
-        Some((light::sky_at(light, x, position.y, z), light::block_at(light, x, position.y, z)))
+        // La misma regla que el tic de bloques: sin caché no se propaga el chunk entero.
+        Some(self.light_at(position))
     }
 
     /// ¿Ve el cielo esta casilla? (Ningún bloque sólido encima en su columna.)

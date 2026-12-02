@@ -1,8 +1,10 @@
 use super::mobs::ai;
+use super::mobs::path;
 use super::combat::packets;
 use super::ClientboundPacket;
 use super::mobs::body::{self as mob_body, Body};
 use super::mobs::spawning;
+use super::survival;
 
 impl WorldState {
     /// Criaturas vivas, en orden de aparición.
@@ -274,7 +276,8 @@ impl WorldState {
                     return;
                 }
                 if mob.swell == 0 {
-                    intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                    intent = self
+                        .travel_heading(mob, (target.x, target.z))
                         .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
                 }
                 self.face(mob, target.x, target.z);
@@ -282,11 +285,11 @@ impl WorldState {
             (Some(target), MobKind::Skeleton) => {
                 let distance = ai::distance(mob, &target);
                 if distance > 12.0 {
-                    intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                    intent = self
+                        .travel_heading(mob, (target.x, target.z))
                         .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
                 } else if distance < 5.0 {
-                    intent = ai::heading((target.x, target.z), (mob.x, mob.z))
-                        .map(|dir| (dir, mob_body::walk_accel(stats.speed * 0.5)));
+                    intent = self.retreat_heading(mob, (target.x, target.z), stats.speed * 0.5);
                 }
                 self.face(mob, target.x, target.z);
                 if distance <= ai::BOW_RANGE && mob.attack_cooldown == 0 {
@@ -296,7 +299,8 @@ impl WorldState {
                 }
             }
             (Some(target), _) => {
-                intent = ai::heading((mob.x, mob.z), (target.x, target.z))
+                intent = self
+                    .travel_heading(mob, (target.x, target.z))
                     .map(|dir| (dir, mob_body::walk_accel(stats.speed)));
                 self.face(mob, target.x, target.z);
                 if ai::in_melee_reach(mob, &target) && mob.attack_cooldown == 0 && stats.attack_damage > 0.0 {
@@ -331,7 +335,7 @@ impl WorldState {
                 mob.yaw = ai::yaw_towards(dx, dz);
             }
         }
-        self.move_body(mob, intent);
+        self.move_body(mob, intent, events);
     }
 
     /// Mira hacia un punto del plano.
@@ -341,8 +345,77 @@ impl WorldState {
         }
     }
 
+    /// Dirección hacia `to`, en línea recta si el paso cabe y rodeando si hay un muro
+    /// o, para una pasiva, un precipicio.
+    fn travel_heading(&mut self, mob: &mut Mob, to: (f64, f64)) -> Option<(f64, f64)> {
+        let allow_drop = mob.kind.is_monster();
+        if let Some(dir) = ai::heading((mob.x, mob.z), to) {
+            if self.step_fits(mob, dir, allow_drop) {
+                mob.route = None;
+                mob.route_ttl = 0;
+                return Some(dir);
+            }
+        }
+        if mob.route_ttl > 0 {
+            if let Some((x, z)) = mob.route {
+                let (dx, dz) = (f64::from(x) + 0.5 - mob.x, f64::from(z) + 0.5 - mob.z);
+                if dx * dx + dz * dz > 0.2 {
+                    mob.route_ttl -= 1;
+                    return ai::heading((mob.x, mob.z), (f64::from(x) + 0.5, f64::from(z) + 0.5));
+                }
+            }
+        }
+        let feet_y = mob.y.floor() as i32;
+        let origin = (mob.x.floor() as i32, feet_y, mob.z.floor() as i32);
+        let goal = (to.0.floor() as i32, to.1.floor() as i32);
+        let body_blocks = mob.size().1.ceil().max(1.0) as i32;
+        let next = path::next_step(origin, goal, body_blocks, allow_drop, |x, y, z| self.cell_kind(x, y, z));
+        let Some((x, y, z)) = next else {
+            mob.route = None;
+            mob.route_ttl = 0;
+            return None;
+        };
+        mob.route = Some((x, z));
+        mob.route_ttl = 8;
+        if y > feet_y {
+            mob.jump = true;
+        }
+        ai::heading((mob.x, mob.z), (f64::from(x) + 0.5, f64::from(z) + 0.5))
+    }
+
+    /// Se aleja de un punto: el esqueleto cuando el jugador está demasiado cerca.
+    fn retreat_heading(&mut self, mob: &mut Mob, from: (f64, f64), speed: f64) -> Option<((f64, f64), f64)> {
+        let (dx, dz) = ai::heading(from, (mob.x, mob.z))?;
+        let to = (mob.x + dx * 8.0, mob.z + dz * 8.0);
+        self.travel_heading(mob, to).map(|dir| (dir, mob_body::walk_accel(speed)))
+    }
+
+    /// El paso de 0,7 bloques en esa dirección tiene suelo y sitio para el cuerpo.
+    fn step_fits(&self, mob: &Mob, dir: (f64, f64), allow_drop: bool) -> bool {
+        let x = (mob.x + dir.0 * 0.7).floor() as i32;
+        let z = (mob.z + dir.1 * 0.7).floor() as i32;
+        if x == mob.x.floor() as i32 && z == mob.z.floor() as i32 {
+            return true;
+        }
+        let body_blocks = mob.size().1.ceil().max(1.0) as i32;
+        path::stand_y(x, z, mob.y.floor() as i32, body_blocks, allow_drop, &|x, y, z| self.cell_kind(x, y, z)).is_some()
+    }
+
+    /// Aire, sólido o agua, para el camino.
+    fn cell_kind(&self, x: i32, y: i32, z: i32) -> u8 {
+        let position = BlockCoord::new(x, y, z);
+        let state = self.block_state(position);
+        if fluid::is_water(state) {
+            path::WATER
+        } else if self.blocks_movement(position) {
+            path::SOLID
+        } else {
+            path::AIR
+        }
+    }
+
     /// Mueve el cuerpo con gravedad y choques; salta si el paso choca con un bloque.
-    fn move_body(&mut self, mob: &mut Mob, intent: Option<((f64, f64), f64)>) {
+    fn move_body(&mut self, mob: &mut Mob, intent: Option<((f64, f64), f64)>, events: &mut MobEvents) {
         let (width, height) = mob.size();
         let mut body = Body {
             x: mob.x,
@@ -359,6 +432,10 @@ impl WorldState {
         let moved = body.step(intent, mob.jump, |cell| self.blocks_movement(cell));
         // Si el paso chocó con un bloque, salta en el siguiente tic (`JumpControl`).
         mob.jump = moved.blocked && intent.is_some() && body.on_ground;
+        if moved.blocked {
+            mob.route = None;
+            mob.route_ttl = 0;
+        }
         if body.on_ground {
             if let Some((x, z)) = mob.wander_jump_origin.take() {
                 if (body.x - x).hypot(body.z - z) < 0.2 {
@@ -370,24 +447,82 @@ impl WorldState {
                 }
             }
         }
-        let in_water = fluid::is_water(self.block_state(BlockCoord::new(
-            body.x.floor() as i32,
-            body.y.floor() as i32,
-            body.z.floor() as i32,
-        )));
+        let in_water = self.mob_in_water(mob, body.x, body.y, body.z);
         if in_water {
             // Flota: el agua empuja hacia arriba y frena.
             body.velocity.1 = (body.velocity.1 + 0.1).min(0.1);
             body.velocity.0 *= 0.8;
             body.velocity.2 *= 0.8;
         }
+        let descended = (mob.y - body.y).max(0.0) as f32;
+        let (fall_distance, fall_damage) = if in_water {
+            (0.0, 0.0)
+        } else {
+            survival::step_fall(mob.fall_distance, descended, body.on_ground)
+        };
         mob.x = body.x;
         mob.y = body.y;
         mob.z = body.z;
         mob.velocity = body.velocity;
         mob.on_ground = body.on_ground;
+        mob.fall_distance = fall_distance;
         if mob.y < f64::from(MIN_Y - 64) {
             mob.dying = Some(mobs::DEATH_TICKS);
+            return;
+        }
+        self.suffer(mob, fall_damage, DamageKind::Fall, events);
+        self.breathe(mob, events);
+    }
+
+    /// La cabeza bajo el agua gasta aire; al acabarse, dos puntos de vida cada segundo.
+    fn breathe(&mut self, mob: &mut Mob, events: &mut MobEvents) {
+        if !mob.is_alive() {
+            return;
+        }
+        let height = mob.size().1;
+        let eye_y = mob.y + height * 0.85;
+        let eyes = fluid::is_water(self.block_state(BlockCoord::new(
+            mob.x.floor() as i32,
+            eye_y.floor() as i32,
+            mob.z.floor() as i32,
+        )));
+        let mut damage = 0.0;
+        if eyes {
+            mob.air -= 1;
+            if mob.air == -20 {
+                mob.air = 0;
+                damage = survival::DROWN_DAMAGE;
+            }
+        } else if mob.air < survival::MAX_AIR {
+            mob.air = (mob.air + survival::AIR_REGEN).min(survival::MAX_AIR);
+        }
+        self.suffer(mob, damage, DamageKind::Drown, events);
+    }
+
+    fn mob_in_water(&self, mob: &Mob, x: f64, y: f64, z: f64) -> bool {
+        let (width, height) = mob.size();
+        let half = width * 0.5;
+        self.box_hits(
+            (x - half, y + 0.001, z - half),
+            (x + half, y + height - 0.001, z + half),
+            |cell| fluid::is_water(self.block_state(cell)),
+        )
+    }
+
+    fn suffer(&mut self, mob: &mut Mob, amount: f32, kind: DamageKind, events: &mut MobEvents) {
+        if amount <= 0.0 || !mob.is_alive() {
+            return;
+        }
+        let id = mob.entity_id;
+        let Some(index) = self.mobs.iter().position(|other| other.entity_id == id) else {
+            return;
+        };
+        self.mobs[index] = *mob;
+        if let Some(hurt) = self.hurt_mob(id, MobHit::new(amount, kind)) {
+            *mob = hurt.mob;
+            if hurt.full {
+                events.hurt.push((id, kind));
+            }
         }
     }
 
@@ -463,12 +598,14 @@ impl WorldState {
             let dz = (self.random_unit() * 2.0 - 1.0) * 8.0;
             mob.wander = Some((mob.x + dx, mob.z + dz));
         }
-        mob.wander.and_then(|to| ai::heading((mob.x, mob.z), to))
+        let to = mob.wander?;
+        self.travel_heading(mob, to)
     }
 
     /// Va hacia la pareja enamorada más cercana de su especie.
-    fn partner_heading(&self, mob: &Mob) -> Option<(f64, f64)> {
-        self.mobs
+    fn partner_heading(&mut self, mob: &mut Mob) -> Option<(f64, f64)> {
+        let to = self
+            .mobs
             .iter()
             .filter(|other| {
                 other.entity_id != mob.entity_id
@@ -482,7 +619,8 @@ impl WorldState {
                 let db = (b.x - mob.x).powi(2) + (b.z - mob.z).powi(2);
                 da.total_cmp(&db)
             })
-            .and_then(|other| ai::heading((mob.x, mob.z), (other.x, other.z)))
+            .map(|other| (other.x, other.z))?;
+        self.travel_heading(mob, to)
     }
 
     /// Paseo tranquilo: quieta un rato, luego hacia un punto cercano.
@@ -506,20 +644,14 @@ impl WorldState {
             mob.idle_ticks = mobs::IDLE_MIN_TICKS + (self.random_unit() * f64::from(span)) as u32;
             return None;
         }
-        // Los animales no se tiran por un precipicio: si el siguiente paso cae más de un
-        // bloque, se paran y piensan otra cosa.
-        let ahead = (
-            (mob.x + dx.signum() * 0.8).floor() as i32,
-            (mob.z + dz.signum() * 0.8).floor() as i32,
-        );
-        let feet = mob.y.floor() as i32;
-        let drop = (1..=3).all(|down| !self.blocks_movement(BlockCoord::new(ahead.0, feet - down, ahead.1)));
-        if drop && !mob.kind.is_monster() {
+        // El mismo camino que la persecución: recto si cabe, rodeo si hay muro y,
+        // si no hay forma de llegar, se para y piensa otro punto.
+        let heading = self.travel_heading(mob, to);
+        if heading.is_none() {
             mob.wander = None;
             mob.idle_ticks = mobs::BLOCKED_PAUSE_TICKS;
-            return None;
         }
-        ai::heading((mob.x, mob.z), to)
+        heading
     }
 
     /// Dispara una flecha del esqueleto hacia su objetivo.
@@ -949,5 +1081,88 @@ mod creature_tests {
                 .count();
         }
         assert_eq!(spawned, 0, "a pleno sol en la superficie no");
+    }
+
+    #[test]
+    fn a_zombie_walks_around_a_wall() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        let zombie = world.summon_mob(MobKind::Zombie, BlockCoord::new(0, surface, 0), 510);
+        for z in -2..=2 {
+            world.set_block_state(BlockCoord::new(2, surface, z), BLOCK_STATE_STONE);
+            world.set_block_state(BlockCoord::new(2, surface + 1, z), BLOCK_STATE_STONE);
+        }
+        let player = survivor(1, 6.5, f64::from(surface), 0.5);
+        let mut next = 4000;
+        for _ in 0..200 {
+            world.step_creatures(&[player], || {
+                next += 1;
+                next
+            });
+        }
+        let moved = world.mob(zombie.entity_id).unwrap();
+        assert!(
+            moved.x > 3.0 || moved.z.abs() > 2.0,
+            "se quedó contra el muro en ({:.2}, {:.2})",
+            moved.x,
+            moved.z
+        );
+    }
+
+    #[test]
+    fn a_zombie_takes_fall_damage_from_a_pit() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        let zombie = world.summon_mob(MobKind::Zombie, BlockCoord::new(0, surface, 0), 520);
+        world
+            .mobs
+            .iter_mut()
+            .find(|mob| mob.entity_id == zombie.entity_id)
+            .unwrap()
+            .idle_ticks = 10_000;
+        for x in -4..=4 {
+            for z in -4..=4 {
+                for y in (surface - 9)..surface {
+                    world.set_block_state(BlockCoord::new(x, y, z), BLOCK_STATE_AIR);
+                }
+            }
+        }
+        for _ in 0..80 {
+            world.step_creatures(&[], || 1);
+        }
+        let fallen = world.mob(zombie.entity_id).unwrap();
+        assert!(fallen.y < f64::from(surface) - 4.0, "no cayó: y={}", fallen.y);
+        assert!(fallen.health < 20.0, "salud {}", fallen.health);
+    }
+
+    #[test]
+    fn a_zombie_drowns_when_its_head_stays_underwater() {
+        let mut world = WorldState::grass_flat();
+        world.set_time(18_000);
+        let surface = world.column_at(0, 0).height + 1;
+        let zombie = world.summon_mob(MobKind::Zombie, BlockCoord::new(0, surface, 0), 530);
+        world
+            .mobs
+            .iter_mut()
+            .find(|mob| mob.entity_id == zombie.entity_id)
+            .unwrap()
+            .idle_ticks = 10_000;
+        world.set_block_state(BlockCoord::new(0, surface, 0), fluid::WATER);
+        world.set_block_state(BlockCoord::new(0, surface + 1, 0), fluid::WATER);
+        world.set_block_state(BlockCoord::new(0, surface + 2, 0), BLOCK_STATE_STONE);
+        let mut drowned = 0;
+        for _ in 0..320 {
+            drowned += world
+                .step_creatures(&[], || 1)
+                .hurt
+                .iter()
+                .filter(|(_, kind)| *kind == DamageKind::Drown)
+                .count();
+        }
+        let mob = world.mob(zombie.entity_id).unwrap();
+        assert_eq!(drowned, 1);
+        assert_eq!(mob.health, 18.0);
     }
 }

@@ -150,25 +150,61 @@ impl WorldState {
         super::redstone::refresh_view(origin, self)
     }
 
-    /// Luz de cielo y de bloque de una celda, de la caché (se calcula si falta).
-    pub fn light_at(&mut self, position: BlockCoord) -> (u8, u8) {
+    /// Luz de cielo y de bloque de una celda para el tic. Si el chunk ya tiene luz
+    /// propagada, esa. Si no (acaba de generarse o la decoración la tiró), la columna:
+    /// el cielo baja en vertical y la luz de bloque solo viaja por esa columna. No
+    /// construye la luz de los vecinos: eso es lo que alargaba el tic a 40–90 ms al
+    /// entrar. El paquete del chunk sigue calculando la luz completa en `prefill_light`.
+    pub fn light_at(&self, position: BlockCoord) -> (u8, u8) {
         let chunk = (position.x.div_euclid(16), position.z.div_euclid(16));
         if !self.terrain.contains_key(&chunk) {
             return (15, 0);
         }
-        if !self.light_cache.contains_key(&chunk) {
-            let computed = self.compute_light(chunk.0, chunk.1);
-            self.light_cache.insert(chunk, computed);
+        if let Some(light) = self.light_cache.get(&chunk) {
+            let x = position.x.rem_euclid(16) as usize;
+            let z = position.z.rem_euclid(16) as usize;
+            return (
+                light::sky_at(light, x, position.y, z),
+                light::block_at(light, x, position.y, z),
+            );
         }
-        let Some(light) = self.light_cache.get(&chunk) else {
-            return (15, 0);
-        };
-        let x = position.x.rem_euclid(16) as usize;
-        let z = position.z.rem_euclid(16) as usize;
-        (
-            light::sky_at(light, x, position.y, z),
-            light::block_at(light, x, position.y, z),
-        )
+        self.column_light(position)
+    }
+
+    /// Luz sin propagar a los lados. El cielo resta la opacidad desde el techo hasta
+    /// la celda. Una fuente en la misma columna llega restando opacidad, como el aire
+    /// que resta 1 por bloque.
+    fn column_light(&self, position: BlockCoord) -> (u8, u8) {
+        let top = self.column_at(position.x, position.z).sky_top.max(position.y);
+        let mut sky = 15u8;
+        for y in (position.y..=top).rev() {
+            let state = self.block_state(BlockCoord::new(position.x, y, position.z));
+            sky = sky.saturating_sub(light::state_light(state).1);
+        }
+        let mut block = 0u8;
+        for dy in -15i32..=15 {
+            let y = position.y + dy;
+            if !is_in_world(y) {
+                continue;
+            }
+            let emitter = BlockCoord::new(position.x, y, position.z);
+            let (emit, _) = light::state_light(self.block_state(emitter));
+            if emit == 0 {
+                continue;
+            }
+            let mut level = emit;
+            let step = -dy.signum();
+            let mut at = y;
+            while at != position.y && level > 0 {
+                at += step;
+                let damp = light::state_light(self.block_state(BlockCoord::new(position.x, at, position.z)))
+                    .1
+                    .max(1);
+                level = level.saturating_sub(damp);
+            }
+            block = block.max(level);
+        }
+        (sky, block)
     }
 
     /// ¿Le cae la lluvia a la casilla? Cielo abierto y bioma con lluvia, sin mirar si
@@ -351,5 +387,18 @@ mod block_tick_tests {
             idle.step_blocks(&[], &[]);
         }
         assert_eq!(idle.block_state(BlockCoord::new(0, 64, 0)), wheat);
+    }
+
+    #[test]
+    fn a_cold_chunk_answers_light_from_its_column_without_filling_the_cache() {
+        let world = WorldState::flat();
+        let (sky, block) = world.light_at(BlockCoord::new(0, 80, 0));
+        assert_eq!((sky, block), (15, 0));
+        let (underground, _) = world.light_at(BlockCoord::new(0, 40, 0));
+        assert_eq!(underground, 0);
+        assert!(
+            !world.light_cache.contains_key(&(0, 0)),
+            "el tic no debe construir la luz propagada"
+        );
     }
 }
