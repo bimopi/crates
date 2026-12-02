@@ -7,7 +7,11 @@ use super::wire::{skip_network_nbt, write_varint, write_varlong, Reader, WireErr
 /// Objeto de 26.3 -> objeto del cliente. Solo se traducen objetos sin componentes:
 /// los ids de componente y su formato cambian en cada versión. Hoy el servidor no
 /// escribe componentes; si llegan, el paquete se descarta en vez de mandar basura.
-pub fn item_to_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &VersionTables) -> WireResult<()> {
+pub fn item_to_client(
+    reader: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    tables: &VersionTables,
+) -> WireResult<()> {
     let count = reader.varint()?;
     if count <= 0 {
         write_varint(out, 0);
@@ -28,7 +32,11 @@ pub fn item_to_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &Versi
 
 /// Objeto que manda el cliente (creativo): con componentes con prefijo de longitud.
 /// Los componentes se quitan: sus ids no coinciden entre versiones.
-pub fn item_from_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &VersionTables) -> WireResult<()> {
+pub fn item_from_client(
+    reader: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    tables: &VersionTables,
+) -> WireResult<()> {
     let count = reader.varint()?;
     if count <= 0 {
         write_varint(out, 0);
@@ -53,7 +61,11 @@ pub fn item_from_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &Ver
 }
 
 /// `HashedStack` de `CONTAINER_CLICK` (desde 1.21.5): solo cambia el id del objeto.
-pub fn hashed_stack_from_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &VersionTables) -> WireResult<()> {
+pub fn hashed_stack_from_client(
+    reader: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    tables: &VersionTables,
+) -> WireResult<()> {
     let present = reader.bool()?;
     out.push(u8::from(present));
     if !present {
@@ -82,7 +94,11 @@ const FIRST_TYPE_ONLY_IN_26_3: i32 = 43;
 
 /// Datos de entidad (`SET_ENTITY_DATA`): se copian, traduciendo objetos y estados de
 /// bloque. Las entradas de un tipo que el cliente no tiene se quitan.
-pub fn entity_data_to_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables: &VersionTables) -> WireResult<()> {
+pub fn entity_data_to_client(
+    reader: &mut Reader<'_>,
+    out: &mut Vec<u8>,
+    tables: &VersionTables,
+) -> WireResult<()> {
     loop {
         let index = reader.u8()?;
         if index == 0xff {
@@ -138,7 +154,11 @@ pub fn entity_data_to_client(reader: &mut Reader<'_>, out: &mut Vec<u8>, tables:
             }
             15 => {
                 let state = reader.varint()?;
-                let mapped = if state == 0 { 0 } else { tables.block_states.map(state).unwrap_or(0) };
+                let mapped = if state == 0 {
+                    0
+                } else {
+                    tables.block_states.map(state).unwrap_or(0)
+                };
                 write_varint(&mut value, mapped);
             }
             39 => value.extend_from_slice(reader.take(12)?),
@@ -180,6 +200,9 @@ mod tests {
         let bytes = [8, 7, 1, 1, 0, 0, 0xff];
         let mut out = Vec::new();
         entity_data_to_client(&mut Reader::new(&bytes), &mut out, tables).unwrap();
-        assert_eq!(out, vec![8, 7, 1, tables.items.map(1).unwrap() as u8, 0, 0, 0xff]);
+        assert_eq!(
+            out,
+            vec![8, 7, 1, tables.items.map(1).unwrap() as u8, 0, 0, 0xff]
+        );
     }
 }

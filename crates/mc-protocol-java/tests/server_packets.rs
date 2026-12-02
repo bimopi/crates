@@ -4,15 +4,19 @@
 //! traductor y comprueba campo a campo el formato de 26.2 / 26.1 descrito en
 //! ViaVersion (`Protocol26_2To26_3`, `EntityPacketRewriter26_3`, `Protocol26_1To26_2`).
 
+use mc_commands::domain::text::Text;
 use mc_network::application::codec::packet::encode_clientbound;
 use mc_network::domain::flat_world::SECTION_COUNT;
 use mc_network::domain::light::{ChunkLight, LIGHT_SECTIONS};
+use mc_network::domain::server_packets::ServerPacket;
 use mc_network::domain::{BlockCoord, ClientboundPacket, ItemStack, ServerStatus, Uuid};
 use mc_network::ports::JsonEncoder;
 use mc_protocol_java::application::chunk::{read_container, ContainerFormat};
-use mc_protocol_java::application::wire::{write_string, write_varint, Reader};
+use mc_protocol_java::application::wire::{skip_network_nbt, write_string, write_varint, Reader};
 use mc_protocol_java::application::{Phase, Translator};
-use mc_protocol_java::domain::packet_names::{id_of, PLAY_CLIENTBOUND_26_1};
+use mc_protocol_java::domain::packet_names::{
+    id_of, CONFIGURATION_CLIENTBOUND_26_3, PLAY_CLIENTBOUND_26_1,
+};
 use mc_protocol_java::domain::version::{global_bits, JavaTarget};
 
 struct PlainText;
@@ -66,7 +70,20 @@ fn entity_movement_goes_back_to_the_26_2_layout() {
     // 26.3: id, entidad, banderas (VarInt), deltas. 26.2: id, entidad, deltas, bool.
     assert_eq!(moved, vec![0x36, 5, 1, 0x10, 0x00, 0x00, 0x00, 0xff, 0xf0]);
     let out = only(translator.clientbound(&moved).unwrap());
-    assert_eq!(out, vec![client_id("MOVE_ENTITY_POS"), 5, 0x10, 0x00, 0x00, 0x00, 0xff, 0xf0, 1]);
+    assert_eq!(
+        out,
+        vec![
+            client_id("MOVE_ENTITY_POS"),
+            5,
+            0x10,
+            0x00,
+            0x00,
+            0x00,
+            0xff,
+            0xf0,
+            1
+        ]
+    );
 
     let turned = encode(&ClientboundPacket::MoveEntityRot {
         entity_id: 5,
@@ -163,7 +180,14 @@ fn block_updates_and_items_use_the_client_ids() {
     let out = only(translator.clientbound(&slot).unwrap());
     assert_eq!(
         out,
-        vec![client_id("SET_PLAYER_INVENTORY"), 40, 1, tables.items.map(2).unwrap() as u8, 0, 0]
+        vec![
+            client_id("SET_PLAYER_INVENTORY"),
+            40,
+            1,
+            tables.items.map(2).unwrap() as u8,
+            0,
+            0
+        ]
     );
 }
 
@@ -189,7 +213,10 @@ fn a_chunk_keeps_its_blocks_and_its_light() {
     });
     let out = only(translator.clientbound(&chunk).unwrap());
     let mut reader = Reader::new(&out);
-    assert_eq!(reader.varint().unwrap(), client_id("LEVEL_CHUNK_WITH_LIGHT") as i32);
+    assert_eq!(
+        reader.varint().unwrap(),
+        client_id("LEVEL_CHUNK_WITH_LIGHT") as i32
+    );
     assert_eq!(reader.i32().unwrap(), 3);
     assert_eq!(reader.i32().unwrap(), -4);
     // Los mapas de altura (fases 4 y 5) pasan tal cual: tipo y longs.
@@ -266,10 +293,16 @@ fn new_entities_and_their_item_data_are_translated() {
     reader.take(16).unwrap();
     assert_eq!(
         reader.varint().unwrap(),
-        tables.entities.map(mc_network::domain::FALLING_ENTITY_TYPE).unwrap()
+        tables
+            .entities
+            .map(mc_network::domain::FALLING_ENTITY_TYPE)
+            .unwrap()
     );
     reader.take(24 + 1 + 3).unwrap();
-    assert_eq!(reader.varint().unwrap(), tables.block_states.map(89).unwrap());
+    assert_eq!(
+        reader.varint().unwrap(),
+        tables.block_states.map(89).unwrap()
+    );
     assert!(reader.is_empty());
 
     let item = encode(&ClientboundPacket::SetItemEntity {
@@ -279,7 +312,17 @@ fn new_entities_and_their_item_data_are_translated() {
     let out = only(translator.clientbound(&item).unwrap());
     assert_eq!(
         out,
-        vec![client_id("SET_ENTITY_DATA"), 11, 8, 7, 1, tables.items.map(2).unwrap() as u8, 0, 0, 0xff]
+        vec![
+            client_id("SET_ENTITY_DATA"),
+            11,
+            8,
+            7,
+            1,
+            tables.items.map(2).unwrap() as u8,
+            0,
+            0,
+            0xff
+        ]
     );
 }
 
@@ -289,7 +332,9 @@ fn unchanged_packets_only_change_their_id() {
     for packet in [
         ClientboundPacket::SetHeldSlot { slot: 3 },
         ClientboundPacket::KeepAlive { id: 42 },
-        ClientboundPacket::SystemChat { text: "hola".to_owned() },
+        ClientboundPacket::SystemChat {
+            text: "hola".to_owned(),
+        },
         ClientboundPacket::SetHealth {
             health: 20.0,
             food: 20,
@@ -303,4 +348,128 @@ fn unchanged_packets_only_change_their_id() {
         assert_eq!(&out[1..], &encoded[1..], "{packet:?}");
         assert_ne!(out[0], encoded[0], "{packet:?}: el id cambia en 26.2");
     }
+}
+
+/// Chat de jugador como lo escribe la sesión (`DisguisedChat`). El id coincide en
+/// 26.1 y 26.3 (los paquetes nuevos van después); lo que cambia es el índice del
+/// registro `minecraft:chat_type`.
+#[test]
+fn disguised_chat_keeps_the_text_and_remaps_the_chat_type() {
+    for target in [JavaTarget::V26_2, JavaTarget::V26_1] {
+        let chat_id = id_of(target.play_clientbound(), "DISGUISED_CHAT").unwrap();
+        let (_, client_types) = target
+            .tables()
+            .registries
+            .iter()
+            .find(|(key, _)| *key == "minecraft:chat_type")
+            .unwrap();
+        let chat = client_types
+            .iter()
+            .position(|entry| *entry == "minecraft:chat")
+            .unwrap() as i32;
+        let say = client_types
+            .iter()
+            .position(|entry| *entry == "minecraft:say_command")
+            .unwrap() as i32;
+
+        // Sin el registro todavía el índice pasa tal cual: en vanilla el orden coincide.
+        let mut translator = playing(target);
+        let plain = chat_packet(0, None);
+        let out = only(translator.clientbound(&plain).unwrap());
+        assert_eq!(packet_id(&out), chat_id);
+        assert_eq!(chat_holder(&out), 1);
+        assert_eq!(chat_parts(&out), chat_parts(&plain));
+
+        // Otro orden en el servidor, y un tipo que el cliente no tiene.
+        let mut translator = with_chat_types(
+            target,
+            &[
+                "minecraft:say_command",
+                "minecraft:chat",
+                "minecraft:custom",
+            ],
+        );
+        let whispered = chat_packet(1, Some("Steve"));
+        let out = only(translator.clientbound(&whispered).unwrap());
+        assert_eq!(packet_id(&out), chat_id);
+        assert_eq!(chat_holder(&out), chat + 1);
+        assert_eq!(chat_parts(&out), chat_parts(&whispered));
+
+        let said = chat_packet(0, None);
+        let out = only(translator.clientbound(&said).unwrap());
+        assert_eq!(chat_holder(&out), say + 1);
+        assert_eq!(chat_parts(&out), chat_parts(&said));
+
+        assert!(translator
+            .clientbound(&chat_packet(2, None))
+            .unwrap()
+            .is_empty());
+        assert_eq!(translator.dropped.get("DISGUISED_CHAT").copied(), Some(1));
+    }
+}
+
+/// Configuración con el registro de tipos de chat del servidor, y luego juego.
+fn with_chat_types(target: JavaTarget, server_entries: &[&str]) -> Translator {
+    let mut translator = Translator::new(target);
+    let mut handshake = vec![0x00];
+    write_varint(&mut handshake, target.protocol());
+    write_string(&mut handshake, "localhost");
+    handshake.extend_from_slice(&25565u16.to_be_bytes());
+    write_varint(&mut handshake, 2);
+    translator.serverbound(&handshake).unwrap();
+    translator.serverbound(&[0x03]).unwrap();
+    let mut registry = Vec::new();
+    write_varint(
+        &mut registry,
+        id_of(CONFIGURATION_CLIENTBOUND_26_3, "REGISTRY_DATA").unwrap(),
+    );
+    write_string(&mut registry, "minecraft:chat_type");
+    write_varint(&mut registry, server_entries.len() as i32);
+    for entry in server_entries {
+        write_string(&mut registry, entry);
+        registry.push(0);
+    }
+    assert_eq!(translator.clientbound(&registry).unwrap().len(), 1);
+    translator.serverbound(&[0x03]).unwrap();
+    assert_eq!(translator.phase(), Phase::Play);
+    translator
+}
+
+fn chat_packet(chat_type: i32, target: Option<&str>) -> Vec<u8> {
+    let mut sender = Text::literal("Alex");
+    sender.style.insertion = Some("Alex".to_owned());
+    encode(&ClientboundPacket::Server(ServerPacket::DisguisedChat {
+        message: Text::literal("hola"),
+        chat_type,
+        sender,
+        target: target.map(Text::literal),
+    }))
+}
+
+fn packet_id(packet: &[u8]) -> i32 {
+    Reader::new(packet).varint().unwrap()
+}
+
+fn chat_holder(packet: &[u8]) -> i32 {
+    let mut reader = Reader::new(packet);
+    reader.varint().unwrap();
+    skip_network_nbt(&mut reader).unwrap();
+    reader.varint().unwrap()
+}
+
+/// Mensaje, nombre y destinatario, sin el id de paquete ni el tipo de chat.
+fn chat_parts(packet: &[u8]) -> (Vec<u8>, Vec<u8>, Vec<u8>) {
+    let mut reader = Reader::new(packet);
+    reader.varint().unwrap();
+    let message = nbt_bytes(&mut reader);
+    reader.varint().unwrap();
+    let sender = nbt_bytes(&mut reader);
+    let target = reader.rest().to_vec();
+    (message, sender, target)
+}
+
+fn nbt_bytes(reader: &mut Reader<'_>) -> Vec<u8> {
+    let start = reader.position();
+    skip_network_nbt(reader).unwrap();
+    reader.since(start).to_vec()
 }

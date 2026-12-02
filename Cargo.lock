@@ -1023,6 +1023,7 @@ name = "mc-protocol-java"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "mc-commands",
  "mc-network",
 ]
 

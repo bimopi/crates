@@ -39,26 +39,27 @@ Ids remapeados por versión, con tablas generadas:
 - entidades;
 - sonidos;
 - menús;
-- atributos.
+- atributos;
+- chat de jugador (`DISGUISED_CHAT`): el mensaje, el nombre y el destinatario pasan tal cual. El tipo es un índice de `minecraft:chat_type` (el del paquete es ese índice más uno). Se traduce con el mapa del registro; si el cliente no tiene esa entrada, el paquete no se manda. Un tipo escrito dentro del paquete tampoco. El id del paquete coincide en 26.1, 26.2 y 26.3.
 
 Registros sincronizados:
 
 - Se le manda al cliente su lista exacta de entradas.
 - Los registros que no conoce no se mandan: `block_transformer`, `worldgen/block_state_provider` y `decorated_pot_pattern` (este solo se sincroniza desde 26.3), y `sulfur_cube_archetype` para 26.1.
-- Se guarda cómo cae cada índice del servidor en la lista del cliente. Eso traduce los biomas de los chunks (un bioma que el cliente no tiene se ve como `plains`), el tipo de dimensión y los tags.
+- Se guarda cómo cae cada índice del servidor en la lista del cliente. Eso traduce los biomas de los chunks (un bioma que el cliente no tiene se ve como `plains`), el tipo de dimensión, el tipo de chat y los tags.
 - `SELECT_KNOWN_PACKS` ofrece `minecraft:core` en cada versión de parche del cliente (26.1, 26.1.1, 26.1.2). La respuesta del cliente se convierte en la de 26.3, que es lo que exige la sesión.
 - La respuesta de estado pone el protocolo del cliente, para que la lista de servidores no marque el servidor como incompatible.
 
 Lo que se descarta a propósito porque lleva ids o formatos que no se traducen todavía:
 
-- comandos, recetas, partículas y explosiones;
+- el árbol de comandos, recetas, partículas y explosiones;
 - entidades de bloque, que se quitan del chunk;
 - mapas y comercios;
 - objetos con componentes (el paquete entero);
 - datos de entidad de tipos complejos;
 - los paquetes nuevos de 26.3.
 
-Hoy el servidor no manda nada de eso, salvo lo que añadan otras ramas.
+El chat de jugador sí se manda, y ya se traduce. El resto de esa lista sigue sin traducción.
 
 Tablas: las genera `tools/gen_java_protocol_tables.py` en `crates/mc-protocol-java/src/domain/generated/v77x.rs`. Están comprimidas en tramos.
 
@@ -70,7 +71,7 @@ Fuentes, todas datos de hechos y nada de código copiado:
 
 Pruebas:
 
-- `mc-protocol-java`: 28 unitarias y 7 de integración (`tests/server_packets.rs`). Las de integración codifican paquetes con el códec real del servidor (`encode_clientbound`) y comprueban campo a campo el formato de 26.2 y 26.1: movimiento, `LOGIN`, chunk completo con luz, bloques, objetos, entidades y teletransporte.
+- `mc-protocol-java`: 28 unitarias y 8 de integración (`tests/server_packets.rs`). Las de integración codifican paquetes con el códec real del servidor (`encode_clientbound`) y comprueban campo a campo el formato de 26.2 y 26.1: movimiento, `LOGIN`, chunk completo con luz, bloques, objetos, entidades, teletransporte y el chat de jugador (`DisguisedChat`, con el tipo de chat remapeado).
 - El transporte se prueba con uno de memoria: paso directo, traducción, rechazo y compresión.
 
 ### Puerta Bedrock (`crates/mc-bedrock`)

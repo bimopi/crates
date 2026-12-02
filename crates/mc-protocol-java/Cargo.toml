@@ -9,3 +9,6 @@ license.workspace = true
 [dependencies]
 mc-network = { path = "../mc-network" }
 flate2 = "1"
+
+[dev-dependencies]
+mc-commands = { path = "../mc-commands" }

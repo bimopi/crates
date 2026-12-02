@@ -19,7 +19,9 @@ use mc_network::ports::{Received, Transport};
 use crate::application::framing::{frame, next_packet};
 use crate::application::wire::{write_string, Reader, WireError};
 use crate::application::{Phase, Translator};
-use crate::domain::version::{JavaTarget, SERVER_PROTOCOL, SERVER_VERSION_NAME, TRANSLATED_PROTOCOLS};
+use crate::domain::version::{
+    JavaTarget, SERVER_PROTOCOL, SERVER_VERSION_NAME, TRANSLATED_PROTOCOLS,
+};
 
 /// Interruptor `enable-java-compatibility` de `server.properties`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -131,7 +133,9 @@ impl<T: Transport> TranslatingTransport<T> {
         };
         loop {
             let compressed = self.compression.is_some();
-            let Some((packet, used)) = next_packet(&self.from_client, compressed).map_err(invalid)? else {
+            let Some((packet, used)) =
+                next_packet(&self.from_client, compressed).map_err(invalid)?
+            else {
                 return Ok(());
             };
             self.from_client.drain(..used);
@@ -149,7 +153,9 @@ impl<T: Transport> TranslatingTransport<T> {
         let mut out = Vec::new();
         loop {
             let compressed = self.compression.is_some();
-            let Some((packet, used)) = next_packet(&self.from_session, compressed).map_err(invalid)? else {
+            let Some((packet, used)) =
+                next_packet(&self.from_session, compressed).map_err(invalid)?
+            else {
                 break;
             };
             self.from_session.drain(..used);
@@ -324,7 +330,8 @@ mod tests {
     fn a_native_client_passes_through_untouched() {
         let memory = Memory::default();
         memory.incoming.borrow_mut().push_back(handshake(777, 2));
-        let mut transport = TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
+        let mut transport =
+            TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
         assert_eq!(read_all(&mut transport), handshake(777, 2));
         transport.write_all(&[1, 2, 3]).unwrap();
         assert_eq!(*memory.written.borrow(), vec![1, 2, 3]);
@@ -352,9 +359,13 @@ mod tests {
     fn an_untranslated_client_is_rejected_with_a_clear_message() {
         let memory = Memory::default();
         memory.incoming.borrow_mut().push_back(handshake(769, 2));
-        let mut transport = TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
+        let mut transport =
+            TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
         let mut buf = [0u8; 64];
-        assert!(matches!(transport.read(&mut buf).unwrap(), Received::Closed));
+        assert!(matches!(
+            transport.read(&mut buf).unwrap(),
+            Received::Closed
+        ));
         let written = memory.written.borrow().clone();
         let (packet, _) = next_packet(&written, false).unwrap().unwrap();
         let mut reader = Reader::new(&packet);
@@ -368,10 +379,13 @@ mod tests {
     fn compression_starts_with_the_server_packet_for_both_sides() {
         let memory = Memory::default();
         memory.incoming.borrow_mut().push_back(handshake(775, 2));
-        let mut transport = TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
+        let mut transport =
+            TranslatingTransport::new(memory.clone(), JavaCompatibility { enabled: true });
         read_all(&mut transport);
         // La sesión activa la compresión (umbral 256) y manda un paquete pequeño.
-        transport.write_all(&frame(&[0x03, 0x80, 0x02], None)).unwrap();
+        transport
+            .write_all(&frame(&[0x03, 0x80, 0x02], None))
+            .unwrap();
         assert_eq!(*memory.written.borrow(), frame(&[0x03, 0x80, 0x02], None));
         assert_eq!(transport.compression, Some(256));
         // Desde ahí el cliente manda marcos comprimidos y la sesión los recibe igual.

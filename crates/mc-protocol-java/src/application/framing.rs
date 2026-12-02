@@ -53,7 +53,9 @@ pub fn next_packet(input: &[u8], compressed: bool) -> WireResult<Option<(Vec<u8>
         return Ok(Some((data.to_vec(), end)));
     }
     if data_length > MAX_UNCOMPRESSED {
-        return Err(WireError::Untranslatable("paquete descomprimido demasiado grande"));
+        return Err(WireError::Untranslatable(
+            "paquete descomprimido demasiado grande",
+        ));
     }
     let mut decoder = ZlibDecoder::new(data).take(data_length as u64 + 1);
     let mut out = Vec::with_capacity(data_length);
@@ -111,6 +113,9 @@ mod tests {
         let big: Vec<u8> = (0..5000u32).map(|i| (i % 13) as u8).collect();
         let framed = frame(&big, Some(256));
         assert!(framed.len() < big.len());
-        assert_eq!(next_packet(&framed, true).unwrap().unwrap(), (big, framed.len()));
+        assert_eq!(
+            next_packet(&framed, true).unwrap().unwrap(),
+            (big, framed.len())
+        );
     }
 }

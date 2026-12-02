@@ -108,7 +108,12 @@ pub fn write_container(out: &mut Vec<u8>, cells: &[i32], format: ContainerFormat
     if bits > format.max_bits {
         let bits = format.global_bits;
         out.push(bits as u8);
-        write_packed(out, cells.iter().map(|value| *value as u64), cells.len(), bits);
+        write_packed(
+            out,
+            cells.iter().map(|value| *value as u64),
+            cells.len(),
+            bits,
+        );
         return;
     }
     out.push(bits as u8);
@@ -150,7 +155,7 @@ pub struct ChunkRewrite<'a> {
 impl ChunkRewrite<'_> {
     pub fn chunk(&self, reader: &mut Reader<'_>, out: &mut Vec<u8>) -> WireResult<()> {
         out.extend_from_slice(reader.take(8)?); // x y z
-        // Mapas de altura: tipo, longs. No cambian entre 26.1 y 26.3.
+                                                // Mapas de altura: tipo, longs. No cambian entre 26.1 y 26.3.
         let heightmaps = reader.length()?;
         write_varint(out, heightmaps as i32);
         for _ in 0..heightmaps {
@@ -166,10 +171,16 @@ impl ChunkRewrite<'_> {
         while !sections.is_empty() {
             rewritten.extend_from_slice(sections.take(4)?);
             let blocks = read_container(&mut sections, self.server_blocks)?;
-            let blocks: Vec<i32> = blocks.into_iter().map(|state| (self.block_state)(state)).collect();
+            let blocks: Vec<i32> = blocks
+                .into_iter()
+                .map(|state| (self.block_state)(state))
+                .collect();
             write_container(&mut rewritten, &blocks, self.client_blocks);
             let biomes = read_container(&mut sections, self.server_biomes)?;
-            let biomes: Vec<i32> = biomes.into_iter().map(|biome| (self.biome)(biome)).collect();
+            let biomes: Vec<i32> = biomes
+                .into_iter()
+                .map(|biome| (self.biome)(biome))
+                .collect();
             write_container(&mut rewritten, &biomes, self.client_biomes);
         }
         write_varint(out, rewritten.len() as i32);
@@ -227,7 +238,10 @@ mod tests {
         let mut out = Vec::new();
         write_container(&mut out, &[5; 64], BIOMES);
         assert_eq!(out, vec![0, 5]);
-        assert_eq!(read_container(&mut Reader::new(&out), BIOMES).unwrap(), vec![5; 64]);
+        assert_eq!(
+            read_container(&mut Reader::new(&out), BIOMES).unwrap(),
+            vec![5; 64]
+        );
     }
 
     #[test]
@@ -239,12 +253,18 @@ mod tests {
         let mut out = Vec::new();
         write_container(&mut out, &cells, BLOCKS_26_3);
         assert_eq!(out[0], 4, "tres valores: paleta de 4 bits");
-        assert_eq!(read_container(&mut Reader::new(&out), BLOCKS_26_3).unwrap(), cells);
+        assert_eq!(
+            read_container(&mut Reader::new(&out), BLOCKS_26_3).unwrap(),
+            cells
+        );
 
         let many: Vec<i32> = (0..SECTION_CELLS as i32).map(|i| i % 300).collect();
         let mut out = Vec::new();
         write_container(&mut out, &many, ContainerFormat::blocks(15));
-        assert_eq!(out[0], 15, "más de 256 valores: ids directos con los bits del cliente");
+        assert_eq!(
+            out[0], 15,
+            "más de 256 valores: ids directos con los bits del cliente"
+        );
         assert_eq!(
             read_container(&mut Reader::new(&out), ContainerFormat::blocks(15)).unwrap(),
             many

@@ -65,7 +65,7 @@ Referencias: `worldgen_bench` da el hash total `7c41f7edf83eae47` con cualquier 
 
 ## Siguientes pasos recomendados
 
-1. **Traductor Java**: el chat de jugador y el árbol de comandos se descartan para 26.2/26.1; son los primeros que hay que traducir (formato casi igual, cambian ids de registro).
+1. **Traductor Java**: el chat de jugador (`DisguisedChat`) ya llega a 26.2 y 26.1, con el tipo de chat remapeado. Sigue faltando el árbol de comandos (formato casi igual, cambian ids de registro).
 2. **Nether y End compilados**: pasar `NoiseDimensionGen` al `DensityProgram` del overworld (hoy usa el intérprete por bloque; las islas del End necesitan un nodo propio en el compilador).
 3. **Encantamientos en combate** (Filo, Protección, Irrompibilidad) ahora que la pila los lleva.
 4. **Fase 8**: mudar mundo y ticks a `mc-world`, pruebas de sesión con un transporte de memoria.

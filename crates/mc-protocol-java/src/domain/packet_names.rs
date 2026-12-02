@@ -517,7 +517,9 @@ pub fn id_of(table: &[&str], name: &str) -> Option<i32> {
 
 /// Nombre de un id en una tabla.
 pub fn name_of(table: &'static [&'static str], id: i32) -> Option<&'static str> {
-    usize::try_from(id).ok().and_then(|id| table.get(id).copied())
+    usize::try_from(id)
+        .ok()
+        .and_then(|id| table.get(id).copied())
 }
 
 #[cfg(test)]
@@ -527,15 +529,27 @@ mod tests {
     #[test]
     fn the_26_3_ids_match_the_ones_the_codec_writes() {
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "SET_HELD_SLOT"), Some(0x6b));
-        assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "LEVEL_CHUNK_WITH_LIGHT"), Some(0x2e));
+        assert_eq!(
+            id_of(PLAY_CLIENTBOUND_26_3, "LEVEL_CHUNK_WITH_LIGHT"),
+            Some(0x2e)
+        );
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "LOGIN"), Some(0x32));
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "SYSTEM_CHAT"), Some(0x7c));
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "TELEPORT_ENTITY"), Some(0x80));
-        assert_eq!(id_of(PLAY_CLIENTBOUND_26_3, "ENTITY_POSITION_SYNC"), Some(0x23));
+        assert_eq!(
+            id_of(PLAY_CLIENTBOUND_26_3, "ENTITY_POSITION_SYNC"),
+            Some(0x23)
+        );
         assert_eq!(id_of(PLAY_SERVERBOUND_26_3, "USE_ITEM"), Some(0x43));
         assert_eq!(id_of(PLAY_SERVERBOUND_26_3, "KEEP_ALIVE"), Some(0x1c));
-        assert_eq!(id_of(CONFIGURATION_CLIENTBOUND_26_3, "SELECT_KNOWN_PACKS"), Some(0x0f));
-        assert_eq!(id_of(CONFIGURATION_SERVERBOUND_1_21_9, "SELECT_KNOWN_PACKS"), Some(0x07));
+        assert_eq!(
+            id_of(CONFIGURATION_CLIENTBOUND_26_3, "SELECT_KNOWN_PACKS"),
+            Some(0x0f)
+        );
+        assert_eq!(
+            id_of(CONFIGURATION_SERVERBOUND_1_21_9, "SELECT_KNOWN_PACKS"),
+            Some(0x07)
+        );
     }
 
     #[test]
@@ -543,7 +557,10 @@ mod tests {
         assert_eq!(PLAY_CLIENTBOUND_26_3.len(), PLAY_CLIENTBOUND_26_1.len() + 3);
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_1, "SWING_ANIMATION"), None);
         assert_eq!(id_of(PLAY_CLIENTBOUND_26_1, "SET_HELD_SLOT"), Some(0x69));
-        assert_eq!(id_of(CONFIGURATION_CLIENTBOUND_1_21_9, "SELECT_KNOWN_PACKS"), Some(0x0e));
+        assert_eq!(
+            id_of(CONFIGURATION_CLIENTBOUND_1_21_9, "SELECT_KNOWN_PACKS"),
+            Some(0x0e)
+        );
         assert_eq!(id_of(PLAY_SERVERBOUND_26_1, "SWING"), Some(63));
         assert_eq!(name_of(PLAY_SERVERBOUND_26_1, 66), Some("USE_ITEM_ON"));
     }

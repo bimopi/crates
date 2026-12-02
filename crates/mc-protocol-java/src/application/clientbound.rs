@@ -148,7 +148,11 @@ impl Translator {
         vec![out]
     }
 
-    pub(crate) fn play_clientbound(&mut self, name: &'static str, reader: &mut Reader<'_>) -> WireResult<Vec<Vec<u8>>> {
+    pub(crate) fn play_clientbound(
+        &mut self,
+        name: &'static str,
+        reader: &mut Reader<'_>,
+    ) -> WireResult<Vec<Vec<u8>>> {
         let result = self.play_body(name, reader);
         let (name, body) = match result {
             Ok(translated) => translated,
@@ -159,7 +163,11 @@ impl Translator {
         Ok(self.emit(self.target.play_clientbound(), name, body))
     }
 
-    fn play_body(&mut self, name: &'static str, reader: &mut Reader<'_>) -> WireResult<(&'static str, Option<Vec<u8>>)> {
+    fn play_body(
+        &mut self,
+        name: &'static str,
+        reader: &mut Reader<'_>,
+    ) -> WireResult<(&'static str, Option<Vec<u8>>)> {
         let tables = self.target.tables();
         let mut out = Vec::new();
         match name {
@@ -210,7 +218,10 @@ impl Translator {
             }
             "BLOCK_UPDATE" => {
                 out.extend_from_slice(reader.take(8)?);
-                write_varint(&mut out, tables.block_states.map(reader.varint()?).unwrap_or(0));
+                write_varint(
+                    &mut out,
+                    tables.block_states.map(reader.varint()?).unwrap_or(0),
+                );
             }
             "SECTION_BLOCKS_UPDATE" => {
                 out.extend_from_slice(reader.take(8)?);
@@ -219,7 +230,10 @@ impl Translator {
                 for _ in 0..count {
                     let entry = reader.varlong()?;
                     let state = tables.block_states.map((entry >> 12) as i32).unwrap_or(0);
-                    super::wire::write_varlong(&mut out, (i64::from(state) << 12) | (entry & 0xfff));
+                    super::wire::write_varlong(
+                        &mut out,
+                        (i64::from(state) << 12) | (entry & 0xfff),
+                    );
                 }
             }
             "BLOCK_EVENT" => {
@@ -283,7 +297,8 @@ impl Translator {
             "ANIMATE" => {
                 write_varint(&mut out, reader.varint()?);
                 let action = reader.u8()?;
-                let Some((_, old)) = ANIMATE_26_3_TO_26_2.iter().find(|(new, _)| *new == action) else {
+                let Some((_, old)) = ANIMATE_26_3_TO_26_2.iter().find(|(new, _)| *new == action)
+                else {
                     return Ok((name, None));
                 };
                 out.push(*old);
@@ -291,7 +306,11 @@ impl Translator {
             "SWING_ANIMATION" => {
                 write_varint(&mut out, reader.varint()?);
                 let hand = reader.varint()?;
-                out.push(if hand == 0 { ANIMATE_SWING_MAIN_HAND } else { ANIMATE_SWING_OFF_HAND });
+                out.push(if hand == 0 {
+                    ANIMATE_SWING_MAIN_HAND
+                } else {
+                    ANIMATE_SWING_OFF_HAND
+                });
                 return Ok(("ANIMATE", Some(out)));
             }
             "SOUND" | "SOUND_ENTITY" => {
@@ -306,6 +325,15 @@ impl Translator {
                     write_varint(&mut out, sound + 1);
                 }
                 out.extend_from_slice(reader.rest());
+            }
+            // Chat de jugador (`ClientboundDisguisedChatPacket`). El mensaje, el
+            // nombre y el destinatario son NBT y no cambian de versión. El tipo es
+            // un `Holder`: 0 sería la definición en línea, que no se traduce; si no,
+            // el índice de `minecraft:chat_type` más uno.
+            "DISGUISED_CHAT" => {
+                if !self.disguised_chat(reader, &mut out)? {
+                    return Ok((name, None));
+                }
             }
             "OPEN_SCREEN" => {
                 write_varint(&mut out, reader.varint()?);
@@ -374,12 +402,42 @@ impl Translator {
                 entity_data_to_client(reader, &mut out, tables)?;
             }
             "UPDATE_TAGS" => out = update_tags(reader, tables, &self.registry_maps)?,
-            // Lo demás (comandos, recetas, partículas, explosiones, entidades de bloque,
-            // mapas, comercios, los tres paquetes nuevos de 26.3...) lleva ids o formatos
-            // que no se traducen todavía.
+            // Lo demás (árbol de comandos, recetas, partículas, explosiones, entidades
+            // de bloque, mapas, comercios, los tres paquetes nuevos de 26.3...) lleva
+            // ids o formatos que no se traducen todavía.
             _ => return Ok((name, None)),
         }
         Ok((name, Some(out)))
+    }
+
+    /// Reescribe el `Holder` del tipo de chat. Devuelve `false` si no hay traducción
+    /// segura: el tipo va escrito en el paquete, o el cliente no tiene esa entrada.
+    /// Sin el registro todavía, el índice pasa tal cual: en vanilla el orden coincide.
+    fn disguised_chat(&self, reader: &mut Reader<'_>, out: &mut Vec<u8>) -> WireResult<bool> {
+        copy_network_nbt(reader, out)?;
+        let holder = reader.varint()?;
+        if holder <= 0 {
+            return Ok(false);
+        }
+        let index = holder - 1;
+        let mapped = match self.registry_maps.get("minecraft:chat_type") {
+            Some(map) => match usize::try_from(index)
+                .ok()
+                .and_then(|i| map.exact.get(i).copied().flatten())
+            {
+                Some(id) => id,
+                None => return Ok(false),
+            },
+            None => index,
+        };
+        write_varint(out, mapped + 1);
+        copy_network_nbt(reader, out)?;
+        let has_target = reader.bool()?;
+        out.push(u8::from(has_target));
+        if has_target {
+            copy_network_nbt(reader, out)?;
+        }
+        Ok(true)
     }
 
     /// `LOGIN`: el modo de juego de 26.3 es VarInt y el anterior un VarInt opcional;
@@ -422,7 +480,11 @@ impl Translator {
         let game_mode = reader.varint()?;
         out.push(game_mode as u8);
         let previous = reader.varint()?; // 0 = ninguno, si no modo + 1
-        out.push(if previous == 0 { 0xff } else { (previous - 1) as u8 });
+        out.push(if previous == 0 {
+            0xff
+        } else {
+            (previous - 1) as u8
+        });
         out.extend_from_slice(reader.take(2)?); // depuración y plano
         let has_death = reader.bool()?;
         out.push(u8::from(has_death));
@@ -463,6 +525,14 @@ impl Translator {
             rewrite.light(reader, out)
         }
     }
+}
+
+/// Copia un NBT de red (sin nombre de raíz) tal cual.
+fn copy_network_nbt(reader: &mut Reader<'_>, out: &mut Vec<u8>) -> WireResult<()> {
+    let start = reader.position();
+    super::wire::skip_network_nbt(reader)?;
+    out.extend_from_slice(reader.since(start));
+    Ok(())
 }
 
 /// `LpVec3` (velocidad comprimida desde 1.21.9): un 0 es el vector nulo; si no, 6 bytes

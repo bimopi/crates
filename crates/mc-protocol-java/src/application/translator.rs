@@ -92,7 +92,11 @@ impl Translator {
         let host = reader.string()?;
         let port = reader.take(2)?;
         let intent = reader.varint()?;
-        self.phase = if intent == 1 { Phase::Status } else { Phase::Login };
+        self.phase = if intent == 1 {
+            Phase::Status
+        } else {
+            Phase::Login
+        };
         let mut out = vec![0x00];
         write_varint(&mut out, SERVER_PROTOCOL);
         write_string(&mut out, &host);
@@ -124,7 +128,10 @@ impl Translator {
                     let version = reader.string()?;
                     if namespace == "minecraft"
                         && pack == "core"
-                        && self.target.known_pack_versions().contains(&version.as_str())
+                        && self
+                            .target
+                            .known_pack_versions()
+                            .contains(&version.as_str())
                     {
                         has_core = true;
                     }
@@ -166,7 +173,11 @@ impl Translator {
             }
             "PLAYER_ACTION" => {
                 let action = reader.varint()?;
-                let action = if action >= ACTION_CHANGE_DESTROY_DIRECTION { action + 1 } else { action };
+                let action = if action >= ACTION_CHANGE_DESTROY_DIRECTION {
+                    action + 1
+                } else {
+                    action
+                };
                 write_varint(&mut body, action);
                 body.extend_from_slice(reader.rest());
                 "PLAYER_ACTION"
@@ -255,7 +266,12 @@ impl Translator {
         out
     }
 
-    fn login_clientbound(&mut self, id: i32, reader: &mut Reader<'_>, packet: &[u8]) -> WireResult<Vec<Vec<u8>>> {
+    fn login_clientbound(
+        &mut self,
+        id: i32,
+        reader: &mut Reader<'_>,
+        packet: &[u8],
+    ) -> WireResult<Vec<Vec<u8>>> {
         // `LOGIN_FINISHED`: uuid, nombre, propiedades y, desde 26.2, el id de sesión.
         if id == 0x02 && !self.target.login_finished_has_session_id() {
             let uuid = reader.take(16)?;
@@ -306,10 +322,16 @@ mod tests {
         let mut translator = Translator::new(JavaTarget::V26_1);
         translator.serverbound(&handshake(775, 1)).unwrap();
         let mut status = vec![0x00];
-        write_string(&mut status, "{\"version\":{\"name\":\"26.3\",\"protocol\":777}}");
+        write_string(
+            &mut status,
+            "{\"version\":{\"name\":\"26.3\",\"protocol\":777}}",
+        );
         let out = translator.clientbound(&status).unwrap();
         let mut expected = vec![0x00];
-        write_string(&mut expected, "{\"version\":{\"name\":\"26.3\",\"protocol\":775}}");
+        write_string(
+            &mut expected,
+            "{\"version\":{\"name\":\"26.3\",\"protocol\":775}}",
+        );
         assert_eq!(out, vec![expected]);
     }
 
@@ -343,7 +365,9 @@ mod tests {
         // SWING (63, con la mano) pasa a PUNCH (46, sin campos).
         assert_eq!(translator.serverbound(&[63, 0]).unwrap(), vec![vec![46]]);
         // Acción 2 de 26.2 (parar de romper) es la 3 en 26.3.
-        let out = translator.serverbound(&[41, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        let out = translator
+            .serverbound(&[41, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0])
+            .unwrap();
         assert_eq!(out[0][..2], [0x29, 3]);
     }
 }

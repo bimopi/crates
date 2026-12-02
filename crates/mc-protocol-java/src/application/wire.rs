@@ -54,7 +54,10 @@ impl<'a> Reader<'a> {
 
     pub fn take(&mut self, count: usize) -> WireResult<&'a [u8]> {
         let end = self.at.checked_add(count).ok_or(WireError::UnexpectedEnd)?;
-        let slice = self.bytes.get(self.at..end).ok_or(WireError::UnexpectedEnd)?;
+        let slice = self
+            .bytes
+            .get(self.at..end)
+            .ok_or(WireError::UnexpectedEnd)?;
         self.at = end;
         Ok(slice)
     }
@@ -252,7 +255,18 @@ mod tests {
 
     #[test]
     fn varints_roundtrip_including_negatives() {
-        for value in [0, 1, 127, 128, 255, 25565, 2_097_151, i32::MAX, -1, i32::MIN] {
+        for value in [
+            0,
+            1,
+            127,
+            128,
+            255,
+            25565,
+            2_097_151,
+            i32::MAX,
+            -1,
+            i32::MIN,
+        ] {
             let mut out = Vec::new();
             write_varint(&mut out, value);
             assert_eq!(Reader::new(&out).varint(), Ok(value));
@@ -278,7 +292,9 @@ mod tests {
     #[test]
     fn network_nbt_is_skipped_whole() {
         // {"text": "hola"} como compuesto de red, y un byte más detrás.
-        let bytes = [10, 8, 0, 4, b't', b'e', b'x', b't', 0, 4, b'h', b'o', b'l', b'a', 0, 99];
+        let bytes = [
+            10, 8, 0, 4, b't', b'e', b'x', b't', 0, 4, b'h', b'o', b'l', b'a', 0, 99,
+        ];
         let mut reader = Reader::new(&bytes);
         skip_network_nbt(&mut reader).unwrap();
         assert_eq!(reader.u8(), Ok(99));

@@ -65,7 +65,11 @@ pub fn registry_data(
     let Some((_, client_entries)) = tables.registries.iter().find(|(name, _)| *name == key) else {
         return Ok(None);
     };
-    let position = |entry: &str| client_entries.iter().position(|candidate| *candidate == entry);
+    let position = |entry: &str| {
+        client_entries
+            .iter()
+            .position(|candidate| *candidate == entry)
+    };
     let fallback = position(fallback_entry(&key)).unwrap_or(0) as i32;
     let exact = server_entries
         .iter()
@@ -108,7 +112,11 @@ pub fn update_tags(
             other => maps
                 .get(other)
                 .map(|map| -> Box<dyn Fn(i32) -> Option<i32>> {
-                    Box::new(move |id| usize::try_from(id).ok().and_then(|i| map.exact.get(i).copied().flatten()))
+                    Box::new(move |id| {
+                        usize::try_from(id)
+                            .ok()
+                            .and_then(|i| map.exact.get(i).copied().flatten())
+                    })
                 }),
         };
         let tags = reader.length()?;
@@ -168,11 +176,24 @@ mod tests {
         let mut maps = HashMap::new();
         let packet = registry_packet(
             "minecraft:worldgen/biome",
-            &["minecraft:badlands", "minecraft:no_existe", "minecraft:plains"],
+            &[
+                "minecraft:badlands",
+                "minecraft:no_existe",
+                "minecraft:plains",
+            ],
         );
-        let out = registry_data(&mut Reader::new(&packet), tables, &mut maps).unwrap().unwrap();
-        let (_, biomes) = tables.registries.iter().find(|(k, _)| *k == "minecraft:worldgen/biome").unwrap();
-        let plains = biomes.iter().position(|b| *b == "minecraft:plains").unwrap() as i32;
+        let out = registry_data(&mut Reader::new(&packet), tables, &mut maps)
+            .unwrap()
+            .unwrap();
+        let (_, biomes) = tables
+            .registries
+            .iter()
+            .find(|(k, _)| *k == "minecraft:worldgen/biome")
+            .unwrap();
+        let plains = biomes
+            .iter()
+            .position(|b| *b == "minecraft:plains")
+            .unwrap() as i32;
         let map = &maps["minecraft:worldgen/biome"];
         assert_eq!(map.map(0), 0);
         assert_eq!(map.map(1), plains);
@@ -185,9 +206,15 @@ mod tests {
         let tables = JavaTarget::V26_2.tables();
         let mut maps = HashMap::new();
         let packet = registry_packet("minecraft:block_transformer", &["minecraft:a"]);
-        assert_eq!(registry_data(&mut Reader::new(&packet), tables, &mut maps).unwrap(), None);
+        assert_eq!(
+            registry_data(&mut Reader::new(&packet), tables, &mut maps).unwrap(),
+            None
+        );
         let packet = registry_packet("minecraft:decorated_pot_pattern", &["minecraft:a"]);
-        assert_eq!(registry_data(&mut Reader::new(&packet), tables, &mut maps).unwrap(), None);
+        assert_eq!(
+            registry_data(&mut Reader::new(&packet), tables, &mut maps).unwrap(),
+            None
+        );
     }
 
     #[test]

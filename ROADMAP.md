@@ -69,7 +69,7 @@ Lo más visible; cada ronda tiene su lista en `docs/rondas/`.
 - **Pistones**: empujan con `moving_piston` (el bloque real llega al tercer tic) y el slime y la miel arrastran a sus vecinos, menos entre sí. No empujan entidades. **Árboles por retoño** simples (los de la generación sí son los de vanilla).
 - **Dispensadores**: sueltan el objeto (sin los comportamientos especiales de flechas, cubos o fuegos artificiales) y el soltador no mete en el contenedor de delante.
 - **`/enchant`**: el gancho valida el nombre y el nivel máximo; si el objeto de la mano no lo admite, el comando ya contestó con éxito y la sesión se lo dice solo al jugador afectado. Irrompibilidad aún no reduce el desgaste.
-- **Traductor Java**: se descartan los paquetes sin traducción segura. Para un cliente 26.2/26.1 eso incluye hoy el chat de jugador (`DisguisedChat`), el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 entra por NetherNet a la sesión: inventario, modo, vida, criaturas, golpe y cofres están traducidos en pruebas. Ningún teléfono se ha probado en esta pasada.
+- **Traductor Java**: se descartan los paquetes sin traducción segura. El chat de jugador (`DisguisedChat`) ya se traduce a 26.2 y 26.1 (el tipo de chat se remapea; un tipo que el cliente no tiene no se manda). Siguen fuera el árbol de comandos, las recetas, los logros, los paquetes de combate nuevos (daño, partículas, explosiones, enfriamiento) y cualquier objeto con componentes. Ningún cliente 26.2 o 26.1 se ha conectado de verdad. Bedrock 26.62 entra por NetherNet a la sesión: inventario, modo, vida, criaturas, golpe y cofres están traducidos en pruebas. Ningún teléfono se ha probado en esta pasada.
 - Los ticks programados, la salida de los comparadores, las barras de jefe, los marcadores y los equipos viven en memoria: se pierden al reiniciar.
 - `view-distance` acota lo que pide el cliente (y nunca pasa de 10, el máximo de este protocolo). `online-mode=true` sigue en offline.
 - **Aparición**: `PlayerSpawnFinder` elige la primera columna del radio con suelo sólido (no hojas) y dos huecos. El orden es fijo, la del origen primero; vanilla baraja los candidatos.
@@ -143,7 +143,7 @@ cargo run -p mc-network --example decoration_report   # qué características fa
 ### 10. Compatibilidad
 
 - Java 1.21–1.21.11 (767–774): un paso `26.1 → 1.21.11` con sus tablas.
-- Traducir los paquetes Java que hoy se descartan (chat de jugador, comandos, combate, recetas, objetos con componentes).
+- Traducir los paquetes Java que hoy se descartan (comandos, combate, recetas, objetos con componentes). El chat de jugador (`DisguisedChat`) ya se traduce.
 - **Traducción Bedrock.** El puente ya deja jugar: `StartGame` con el modo real, chunks, movimiento, romper y colocar, inventario, vida, criaturas de tierra, objetos tirados, el golpe y los cofres. Siguen fuera el resto del combate (animaciones, hambre). El detalle está en [docs/rondas/traduccion-bedrock.md](docs/rondas/traduccion-bedrock.md).
 - Probar con clientes reales 26.2 y 26.1. Bedrock 26.62 no se ha vuelto a probar con un teléfono en esta pasada.
 
