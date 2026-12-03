@@ -51,7 +51,7 @@ La paridad total con el servidor de Mojang son miles de bloques, entidades, rece
 - Comandos de vanilla con sus permisos y mensajes traducibles: chat (`/msg`, `/tellraw`, `/title`...), jugador (`/gamemode`, `/tp`, `/give`, `/clear`, `/kill`), mundo (`/time`, `/weather`, `/difficulty`, `/gamerule`, `/setblock`, `/fill`, `/clone`, `/seed`), administración (`/op`, `/ban`, `/whitelist`, `/kick`, `/save-all`, `/stop`...), `/scoreboard`, `/team`, `/bossbar`, y **`/effect`, `/xp`, `/enchant` y `/summon`** enchufados a los sistemas de las fases 3 y 6 (`application/game_hooks.rs`).
 - Lista de jugadores con modo y latencia, motd e icono, chat de jugador separado del de sistema, freno de spam, aventura y espectador, anti-trampas (velocidad, alcance de rotura, colocación y golpe).
 - Red: difusión con `Arc` comprimida una vez; bloques y luz solo a quien tiene el chunk; ritmo de chunks como `PlayerChunkSender`; búfer de escritura TCP.
-- `server.properties` completo, registro en `logs/`, consola, RCON, Query y cierre ordenado que espera a que las sesiones guarden.
+- `server.properties` completo, registro en `logs/`, consola con panel de arranque (cara del creeper, el mismo texto sin color en `logs/latest.log`), RCON, Query y cierre ordenado que espera a que las sesiones guarden.
 
 ### Compatibilidad (fase 10)
 

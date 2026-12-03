@@ -276,6 +276,7 @@ struct Boot {
     players: &'static InMemoryPlayers,
     positions: &'static PlayerPositions,
     hub: ServerHub,
+    card: server_log::Card,
 }
 
 fn main() -> std::io::Result<()> {

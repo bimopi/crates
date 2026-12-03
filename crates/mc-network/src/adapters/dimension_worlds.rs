@@ -53,42 +53,51 @@ pub fn load_all(overworld_file: &Path) -> io::Result<[WorldState; 3]> {
     ])
 }
 
+/// Lo que había guardado en una dimensión al abrirla. La consola lo resume junta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadedWorld {
+    pub dimension: Dimension,
+    /// Ediciones ya escritas en las regiones.
+    pub edits: usize,
+    /// Ediciones que aún estaban en el texto y se pasaron a chunks.
+    pub from_text: usize,
+    /// Chunks completos traídos de un `.mca` de vanilla.
+    pub imported: usize,
+}
+
 /// Carga los tres mundos y les cuelga su almacén de regiones. Las ediciones que aún traiga el texto
 /// de una dimensión se migran a sus regiones y el texto queda con la cabecera.
-pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<[WorldState; 3]> {
+pub fn load_all_with_regions(overworld_file: &Path) -> io::Result<([WorldState; 3], [LoadedWorld; 3])> {
     let root = overworld_file
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
         .map_or_else(PathBuf::new, Path::to_path_buf);
     let mut worlds = load_all(overworld_file)?;
-    for (world, dimension) in worlds.iter_mut().zip(Dimension::ALL) {
+    let mut reports = [LoadedWorld {
+        dimension: Dimension::Overworld,
+        edits: 0,
+        from_text: 0,
+        imported: 0,
+    }; 3];
+    for (index, (world, dimension)) in worlds.iter_mut().zip(Dimension::ALL).enumerate() {
         let dir = region_dir(&root, dimension);
         let legacy = world.override_count();
         let store = RegionStore::open(&dir)?;
         let imported = super::anvil::import_missing(&store, dimension, &dir)?;
-        if imported > 0 {
-            println!(
-                "{}: {imported} chunks importados de Anvil (.mca)",
-                dimension.key()
-            );
-        }
         world.set_chunk_store(std::sync::Arc::new(store));
         let stored = world.load_stored_edits()?;
-        println!(
-            "{}: chunks en {} ({stored} ediciones guardadas, {legacy} del texto)",
-            dimension.key(),
-            dir.display()
-        );
         if legacy > 0 {
-            let migrated = world.save_unsaved_chunks()?;
+            world.save_unsaved_chunks()?;
             write_rendered(overworld_file, dimension, &world_file::render(world))?;
-            println!(
-                "{}: migradas {legacy} ediciones a {migrated} chunks",
-                dimension.key()
-            );
         }
+        reports[index] = LoadedWorld {
+            dimension,
+            edits: stored,
+            from_text: legacy,
+            imported,
+        };
     }
-    Ok(worlds)
+    Ok((worlds, reports))
 }
 
 /// Escribe el texto de una dimensión, creando su carpeta si hace falta.

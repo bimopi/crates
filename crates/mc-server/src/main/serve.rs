@@ -21,6 +21,7 @@ fn serve(boot: Boot) -> std::io::Result<()> {
         players,
         positions,
         hub,
+        mut card,
     } = boot;
     let listener = TcpListener::bind((address.0.as_str(), address.1))?;
     // Clientes Java 26.2 y 26.1 traducidos en el transporte (fase 10).
@@ -46,15 +47,9 @@ fn serve(boot: Boot) -> std::io::Result<()> {
     })));
     let encoder: &'static StdJsonEncoder = Box::leak(Box::new(StdJsonEncoder));
     let profiles: &'static OfflineProfiles = Box::leak(Box::new(OfflineProfiles));
-    server_log::info(&format!(
-        "escuchando en {}:{} (Minecraft {}, {} registros sincronizados, {} grupos de tags)",
-        address.0,
-        address.1,
-        game_version.name,
-        catalog.registries.len(),
-        catalog.tags.len()
-    ));
-    server_log::info(&format!("cambios del mundo en {}", world_path.display()));
+    card.address = format!("{}:{}", address.0, address.1);
+    card.brand = mode_line(&properties, &hub.config.brand);
+    server_log::announce(&card);
     if !shutdown::install() {
         server_log::warn("aviso: no se pudo registrar el cierre con Ctrl+C");
     }
@@ -107,10 +102,7 @@ fn serve(boot: Boot) -> std::io::Result<()> {
     hub.set_hooks(std::sync::Arc::new(GameHooks::new(hub, &gameplay.enchantments)));
     // Sin jars en plugins/ o mods/ el bus no tiene oyentes y el tic no cruza a Java.
     let plugins: &'static PluginBus = Box::leak(Box::new(PluginBus::new()));
-    server_log::info(&format!(
-        "modos: vanilla={} paper={} fabric={} (marca \"{}\")",
-        properties.vanilla, properties.paper, properties.fabric, hub.config.brand
-    ));
+
     if !properties.vanilla && !properties.paper && !properties.fabric {
         server_log::info("vanilla, paper y fabric están en false: el mundo sigue y la marca no dice vanilla");
     }
@@ -433,4 +425,22 @@ fn serve(boot: Boot) -> std::io::Result<()> {
     save_world(dimensions, &world_path, &rules_path, level_base, gameplay, false);
     server_log::info("guardado; saliendo");
     Ok(())
+}
+
+fn mode_line(properties: &server_properties::ServerProperties, brand: &str) -> String {
+    let mut on = Vec::new();
+    if properties.vanilla {
+        on.push("vanilla");
+    }
+    if properties.paper {
+        on.push("paper");
+    }
+    if properties.fabric {
+        on.push("fabric");
+    }
+    if on.is_empty() {
+        format!("sin modo de jar · marca \"{brand}\"")
+    } else {
+        format!("{} · marca \"{brand}\"", on.join(" · "))
+    }
 }

@@ -16,11 +16,17 @@ Guía para quien retome el proyecto: cómo está montado después de juntar las 
 
 ## Primer arranque
 
+Desde la carpeta del crate (`Crate`):
+
 ```powershell
-cargo run --release -p mc-server
+cargo +1.97.0 run --release -p mc-server
 ```
 
-En la consola del servidor: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, `/tp`, `/give`... (nivel 2). Pon `server-ip=127.0.0.1` en `server.properties` para no escuchar en todas las interfaces mientras pruebas.
+El primer `--release` tarda: el perfil lleva `lto = "fat"`. Para un mundo aparte, entra en esa carpeta y pasa `--manifest-path` al `Cargo.toml` del crate. Las rutas (`server.properties`, `logs/`, `world/`) salen del directorio de trabajo.
+
+Al abrir el puerto la consola pinta un solo panel. A la izquierda va la cara del creeper (8×8); a la derecha, el título, `Minecraft 26.3`, `escuchando en host:puerto`, la marca, y los campos mundo, datos, registro, botín, juego y red. Debajo de la cara, una línea por dimensión (`overworld`, `nether`, `end`) con sus ediciones. `NO_COLOR` apaga el color. El mismo texto, sin códigos, se copia a `logs/latest.log`. Las líneas de después llevan hora y etiqueta de cinco letras: `HH:mm:ss  info`, `aviso` o `error`.
+
+En esa consola: `op <tu nombre>`. Sin eso no funcionan `/gamemode`, `/tp`, `/give`... (nivel 2). Pon `server-ip=127.0.0.1` en `server.properties` para no escuchar en todas las interfaces mientras pruebas.
 
 ## Cómo está montado
 
@@ -85,7 +91,7 @@ El chat de jugador (`DisguisedChat`) y el árbol de comandos ya llegan a 26.2 y 
 
 ## Entorno de este PC
 
-- Toolchain `stable` (GNU) en `~/.cargo/bin` (`export PATH="$HOME/.cargo/bin:$PATH"` en Git Bash).
+- Toolchain `+1.97.0`. En este PC `stable` no trae `rustc`, así que `cargo` a secas no compila.
 - Los datos del juego se buscan en `MC_DATA_DIR` y, si no, desde el directorio de trabajo y la carpeta del ejecutable hacia arriba: `server/minecraft-<versión>/data/minecraft` y `data/minecraft`. El árbol de referencia no entra en esa búsqueda.
 - Otros procesos de este equipo cambian los tiempos de los benchmarks hasta 3×: mide varias veces y quédate con el mínimo.
 - Pendiente de decidir desde `c599bdc1`: `work/*` son submódulos sin `.gitmodules` y `telemetri.tl.txt` es un registro de una partida con la ruta del usuario.

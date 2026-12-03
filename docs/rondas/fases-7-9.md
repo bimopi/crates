@@ -73,8 +73,8 @@ Hechos, con sus mensajes y niveles de vanilla:
 ## Operación (`mc-server`)
 
 - `server.properties` con las claves de vanilla: `motd`, `level-seed` (número o `hashCode` de Java), `gamemode`, `difficulty` (se impone al arrancar, como `forceDifficulty`), `white-list`, `enforce-whitelist`, `op-permission-level`, `spawn-protection`, `hide-online-players`, `server-ip`, `enable-rcon`, `rcon.port`, `rcon.password`, `broadcast-*-to-ops`, `enable-query`, `query.port`, `player-movement-check`... Las que falten se añaden al final sin tocar el resto.
-- `logs/latest.log`, rotado a `logs/<fecha>-<n>.log`; los pánicos quedan escritos.
-- Consola por la entrada estándar (nivel 4) y RCON (`adapters/rcon.rs`, protocolo de Source, respuestas en trozos de 4 KiB).
+- `logs/latest.log`, rotado a `logs/<fecha>-<n>.log`; los pánicos quedan escritos. El panel de arranque se copia ahí sin color.
+- Consola por la entrada estándar (nivel 4). Al abrir el puerto pinta un panel con la cara del creeper, `escuchando en host:puerto` y una línea por dimensión; después, cada línea lleva hora y etiqueta (`info`, `aviso`, `error`). `NO_COLOR` deja el texto plano. El detalle vivo está en `CONTINUAR.md`. RCON (`adapters/rcon.rs`, protocolo de Source, respuestas en trozos de 4 KiB).
 - Query GameSpy4 por UDP (`adapters/query.rs`) con fichas que caducan a los 30 s.
 - `/save-all` guarda al momento; `/save-off` para el guardado automático. `/stop` o Ctrl+C echan a todos con `multiplayer.disconnect.server_shutdown`, esperan hasta 10 s a que cada sesión guarde a su jugador y escriben el mundo y las reglas.
 

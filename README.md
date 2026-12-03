@@ -34,8 +34,10 @@ Pendiente de asignar: `gametest` y `gizmos` (se decidirán cuando lleguemos a el
 ```powershell
 cargo +1.97.0 check          # compilar todo
 cargo +1.97.0 test           # tests unitarios
-cargo +1.97.0 run -p mc-server
+cargo +1.97.0 run --release -p mc-server
 ```
+
+Al abrir el puerto sale un panel: cara del creeper, `escuchando en host:puerto` y una línea por dimensión. `NO_COLOR` apaga el color. Lo mismo, sin códigos, queda en `logs/latest.log`. Cómo retomarlo está en [CONTINUAR.md](CONTINUAR.md).
 
 El primer arranque crea `server.properties` si no existe. `server-version` elige la versión base compilada; ahora solo está disponible `26.3`. `server-port` y `max-players` configuran el puerto y el límite anunciado. Para jugar, hoy solo se admite Java 26.3 (protocolo 777): aunque el catálogo reconoce los protocolos Java estables 767–776 (1.21 a 26.2), todavía no hay traducción para ellos y el login los rechaza con un mensaje explícito. `enable-java-compatibility` y `enable-bedrock-compatibility` deben quedarse en `false`; activarlas informa que los adaptadores todavía no están disponibles.
 

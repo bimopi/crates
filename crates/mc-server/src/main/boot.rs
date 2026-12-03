@@ -1,8 +1,8 @@
 
 fn boot() -> std::io::Result<Boot> {
-    if let Some(path) = server_log::init(Path::new("logs")) {
-        println!("registro en {}", path.display());
-    }
+    let log_file = server_log::init(Path::new("logs"))
+        .map(|path| path.display().to_string())
+        .unwrap_or_else(|| "solo consola".to_owned());
     let properties =
         server_properties::ServerProperties::load(&PathBuf::from("server.properties"))?;
     properties.validate_compatibility_options()?;
@@ -41,7 +41,7 @@ fn boot() -> std::io::Result<Boot> {
             std::process::exit(1);
         }
     };
-    server_log::info(&format!("datos del juego en {}", data_root.display()));
+    let data_root_text = data_root.display().to_string();
     let seed = properties.seed(WORLD_SEED);
     let explicit_world = std::env::var_os("MC_WORLD_FILE").map(PathBuf::from);
     let world_root = if let Some(path) = &explicit_world {
@@ -68,12 +68,10 @@ fn boot() -> std::io::Result<Boot> {
     // Vive lo que el proceso: lo comparten las sesiones Java y la puerta Bedrock.
     let catalog: &'static RegistryCatalog = Box::leak(Box::new(load_catalog(&data_root)?));
     // Botín de bloques de vanilla. Si el data pack no lo trae, cada bloque suelta su objeto.
+    let mut loot = None;
     let block_drops = match loot_drops::LootBlockDrops::load(&data_root) {
         Ok((drops, summary)) => {
-            server_log::info(&format!(
-                "tablas de botín: {} ({} estados de bloque)",
-                summary.tables, summary.block_states
-            ));
+            loot = Some((summary.tables, summary.block_states));
             for error in &summary.errors {
                 server_log::warn(&format!("tabla de botín ignorada: {error}"));
             }
@@ -95,17 +93,17 @@ fn boot() -> std::io::Result<Boot> {
     if let Some(drops) = &block_drops {
         gameplay = gameplay.with_chest_loot(Box::new(loot_drops::ChestLoot(drops.clone())));
     }
-    server_log::info(&format!(
-        "recetas: {}, encantamientos: {}, logros: {}, entidades de bloque: {}",
+    let block_entity_count = gameplay
+        .block_entities
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .len();
+    let content = format!(
+        "{} recetas · {} encantamientos · {} logros · {block_entity_count} entidades de bloque",
         gameplay.recipes.len(),
         gameplay.enchantments.defs.len(),
         gameplay.advancements.len(),
-        gameplay
-            .block_entities
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .len()
-    ));
+    );
     for error in &gameplay.errors {
         server_log::warn(&format!("dato ignorado: {error}"));
     }
@@ -127,7 +125,7 @@ fn boot() -> std::io::Result<Boot> {
         }
     };
     // Un mundo y un difusor por dimensión: overworld, Nether y End.
-    let mut loaded = dimension_worlds::load_all_with_regions(&world_path)?;
+    let (mut loaded, world_reports) = dimension_worlds::load_all_with_regions(&world_path)?;
     // `level.dat` manda sobre la hora: lo guarda también el servidor oficial al cerrar.
     if let Some(info) = level_dat::load(&world_root)? {
         let (difficulty, weather) = (loaded[0].difficulty(), loaded[0].weather());
@@ -256,7 +254,7 @@ fn boot() -> std::io::Result<Boot> {
         address,
         seed,
         data_root,
-        world_path,
+        world_path: world_path.clone(),
         rules_path,
         catalog,
         gameplay,
@@ -270,5 +268,36 @@ fn boot() -> std::io::Result<Boot> {
         players,
         positions,
         hub,
+        card: server_log::Card {
+            log_file,
+            data_root: data_root_text,
+            world_file: world_path.display().to_string(),
+            loot: match loot {
+                Some((tables, states)) => format!("{tables} tablas · {states} estados de bloque"),
+                None => "sin tablas · cada bloque suelta su objeto".to_owned(),
+            },
+            content,
+            address: String::new(),
+            version: game_version.name.to_owned(),
+            protocol: format!(
+                "{} registros · {} grupos de tags",
+                catalog.registries.len(),
+                catalog.tags.len()
+            ),
+            brand: String::new(),
+            worlds: world_reports
+                .into_iter()
+                .map(|world| server_log::WorldLine {
+                    name: match world.dimension {
+                        Dimension::Overworld => "overworld",
+                        Dimension::Nether => "nether",
+                        Dimension::End => "end",
+                    },
+                    edits: world.edits,
+                    from_text: world.from_text,
+                    imported: world.imported,
+                })
+                .collect(),
+        },
     })
 }
