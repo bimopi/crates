@@ -177,8 +177,20 @@ mod tests {
             ],
         });
         let text = lines.join("\n");
-        assert!(text.contains("████████"));
+        assert!(text.contains("▀██▀"));
         assert!(text.contains("escuchando en 0.0.0.0:25565"));
+        let column = |needle: &str| {
+            lines.iter().find_map(|line| {
+                let byte = line.find(needle)?;
+                Some(line[..byte].chars().count())
+            })
+            .unwrap_or(usize::MAX)
+        };
+        assert_eq!(column("Crate"), column("Minecraft"));
+        assert!(column("Crate") > column("escuchando"));
+        assert_eq!(column("escuchando"), column("mundo"));
+        assert_eq!(column("mundo"), column("datos"));
+        assert_eq!(column("datos"), column("overworld"));
         assert!(text.contains("overworld") && text.contains("1231 ediciones"));
         assert!(text.contains("end") && text.contains("336 ediciones"));
         assert!(!text.contains('\u{1b}'));

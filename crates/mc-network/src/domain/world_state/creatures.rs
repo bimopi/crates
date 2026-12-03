@@ -382,10 +382,17 @@ impl WorldState {
                 }
             }
         }
-        let feet_y = mob.y.floor() as i32;
+        let body_blocks = mob.size().1.ceil().max(1.0) as i32;
+        let feet_y = path::grounded_feet(
+            mob.x.floor() as i32,
+            mob.z.floor() as i32,
+            mob.y.floor() as i32,
+            body_blocks,
+            allow_drop,
+            &|x, y, z| self.cell_kind(x, y, z),
+        );
         let origin = (mob.x.floor() as i32, feet_y, mob.z.floor() as i32);
         let goal = (to.0.floor() as i32, to.1.floor() as i32);
-        let body_blocks = mob.size().1.ceil().max(1.0) as i32;
         let next = path::next_step(origin, goal, body_blocks, allow_drop, |x, y, z| self.cell_kind(x, y, z));
         let Some((x, y, z)) = next else {
             mob.route = None;
@@ -415,7 +422,15 @@ impl WorldState {
             return true;
         }
         let body_blocks = mob.size().1.ceil().max(1.0) as i32;
-        path::stand_y(x, z, mob.y.floor() as i32, body_blocks, allow_drop, &|x, y, z| self.cell_kind(x, y, z)).is_some()
+        let feet = path::grounded_feet(
+            mob.x.floor() as i32,
+            mob.z.floor() as i32,
+            mob.y.floor() as i32,
+            body_blocks,
+            allow_drop,
+            &|x, y, z| self.cell_kind(x, y, z),
+        );
+        path::stand_y(x, z, feet, body_blocks, allow_drop, &|x, y, z| self.cell_kind(x, y, z)).is_some()
     }
 }
 

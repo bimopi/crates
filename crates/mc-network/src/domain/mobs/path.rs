@@ -21,6 +21,14 @@ pub fn next_step(
     allow_drop: bool,
     kind: impl Fn(i32, i32, i32) -> u8,
 ) -> Option<(i32, i32, i32)> {
+    // El centro puede estar ya sobre el escalón de abajo mientras la cola del cuerpo
+    // sigue apoyada arriba. Desde esa altura el siguiente bloque parece un precipicio
+    // de dos y el camino devuelve al animal al bloque del que quería bajar.
+    let origin = (
+        origin.0,
+        grounded_feet(origin.0, origin.2, origin.1, body_blocks, allow_drop, &kind),
+        origin.2,
+    );
     if origin.0 == goal.0 && origin.2 == goal.1 {
         return None;
     }
@@ -57,6 +65,22 @@ pub fn next_step(
         }
     }
     None
+}
+
+/// Altura de los pies en la columna del centro si ya puede apoyarse más abajo.
+/// Si sigue de pie en su bloque, devuelve `feet_y`.
+pub fn grounded_feet(
+    x: i32,
+    z: i32,
+    feet_y: i32,
+    body_blocks: i32,
+    allow_drop: bool,
+    kind: &impl Fn(i32, i32, i32) -> u8,
+) -> i32 {
+    match stand_y(x, z, feet_y, body_blocks, allow_drop, kind) {
+        Some(stand) if stand < feet_y => stand,
+        _ => feet_y,
+    }
 }
 
 /// Altura de los pies en `(x, z)` viniendo de `feet_y`. Prefiere el mismo nivel,
@@ -153,5 +177,17 @@ mod tests {
         let down = next_step((0, 64, 0), (2, 0), 2, true, cliff).unwrap();
         assert_eq!(down.0, 1);
         assert!(down.1 < 64);
+    }
+
+    #[test]
+    fn hovering_over_the_next_step_keeps_going_down() {
+        let stair = |x: i32, y: i32, _z: i32| {
+            let floor = 70 - x.max(0).min(6);
+            if y < floor { SOLID } else { AIR }
+        };
+        // El centro ya pisa la columna de altura 69, pero los pies siguen en 70.
+        let step = next_step((1, 70, 0), (4, 0), 2, false, stair).unwrap();
+        assert!(step.0 > 1, "volvió arriba: {step:?}");
+        assert!(step.1 < 70, "no baja: {step:?}");
     }
 }

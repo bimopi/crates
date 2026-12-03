@@ -218,4 +218,47 @@ mod tests {
         }
         assert!(zombie.x > 2.0, "salta el muro de un bloque: {}", zombie.x);
     }
+
+    #[test]
+    fn a_cow_walks_down_a_staircase_instead_of_turning_back() {
+        use super::super::path::{self, AIR, SOLID};
+
+        // Cada columna +x está un bloque más baja. La vaca mide 0,9 de ancho.
+        let kind = |x: i32, y: i32, _z: i32| -> u8 {
+            let floor = 70 - x.max(0).min(6);
+            if y < floor { SOLID } else { AIR }
+        };
+        let solid = |cell: BlockCoord| kind(cell.x, cell.y, cell.z) == SOLID;
+        let mut cow = Body {
+            x: 0.5,
+            y: 70.0,
+            z: 0.5,
+            velocity: (0.0, 0.0, 0.0),
+            on_ground: true,
+            width: 0.9,
+            height: 1.4,
+        };
+        let mut jump = false;
+        let mut turned_up = 0;
+        for _ in 0..120 {
+            let feet = cow.y.floor() as i32;
+            let origin = (cow.x.floor() as i32, feet, cow.z.floor() as i32);
+            let Some((x, y, z)) = path::next_step(origin, (5, 0), 2, false, kind) else {
+                break;
+            };
+            if x < origin.0 {
+                turned_up += 1;
+            }
+            if y > feet {
+                jump = true;
+            }
+            let (dx, dz) = (f64::from(x) + 0.5 - cow.x, f64::from(z) + 0.5 - cow.z);
+            let len = dx.hypot(dz).max(1e-6);
+            let moved = cow.step(Some(((dx / len, dz / len), walk_accel(0.2))), jump, solid);
+            jump = moved.blocked && cow.on_ground;
+        }
+        assert_eq!(turned_up, 0, "volvió al bloque de arriba en x={}", cow.x);
+        assert!(cow.y < 67.0, "no bajó la escalera: y={} x={}", cow.y, cow.x);
+        assert!(cow.x > 3.0, "se quedó en el borde: x={}", cow.x);
+    }
 }

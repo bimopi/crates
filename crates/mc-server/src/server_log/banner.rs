@@ -2,15 +2,12 @@
 // El archivo de registro guarda el mismo texto, sin códigos de color.
 
 /// Cara 8×8 del creeper. Los huecos son los ojos y la boca.
-const FACE: [&str; 8] = [
-    "████████",
-    "██ ██ ██",
-    "██ ██ ██",
-    "████████",
-    "███  ███",
-    "██ ██ ██",
-    "██    ██",
-    "████████",
+const FACE: [&str; 5] = [
+"                                             ▄▄",
+"         ▀▀                                 ██   ██",
+"███▄███▄ ██  ████▄ ▄█▀█▄ ▄████ ████▄  ▀▀█▄ ▀██▀ ▀██▀▀", 
+"██ ██ ██ ██  ██ ██ ██▄█▀ ██    ██ ▀▀ ▄█▀██  ██   ██",  
+"██ ██ ██ ██▄ ██ ██ ▀█▄▄▄ ▀████ ██    ▀█▄██  ██   ██"
 ];
 
 /// Una dimensión tal como se resume en el panel.
@@ -41,11 +38,16 @@ pub struct Card {
 pub fn announce(card: &Card) {
     println!();
     for (face, text) in layout(card) {
-        let shown = face
-            .map(|row| paint(row, "92"))
-            .unwrap_or_else(|| "        ".to_owned());
-        println!("  {shown}   {}", paint_row(&text));
-        write("INFO", &plain_row(face, &text));
+        let shown = shown_row(face, &text);
+        if shown.is_empty() {
+            println!();
+        } else {
+            println!("{shown}");
+        }
+        let plain = plain_row(face, &text);
+        if !plain.is_empty() {
+            write("INFO", &plain);
+        }
     }
     println!();
 }
@@ -59,6 +61,7 @@ fn plain_lines(card: &Card) -> Vec<String> {
         .collect()
 }
 
+#[derive(Clone)]
 enum Row {
     Title(String),
     Plain(String),
@@ -66,27 +69,44 @@ enum Row {
     Gap,
 }
 
+/// Dos bandas: el dibujo con el nombre arriba, y los datos debajo, sin la columna vacía.
 fn layout(card: &Card) -> Vec<(Option<&'static str>, Row)> {
-    let mut rows = vec![
+    let titles = [
         Row::Title("Crate".to_owned()),
         Row::Plain(format!("Minecraft {}", card.version)),
-        Row::Plain(format!("escuchando en {}", card.address)),
-        Row::Plain(card.brand.clone()),
-        Row::Field("mundo", card.world_file.clone()),
-        Row::Field("datos", card.data_root.clone()),
-        Row::Field("registro", card.log_file.clone()),
-        Row::Field("botín", card.loot.clone()),
-        Row::Field("juego", card.content.clone()),
-        Row::Field("red", card.protocol.clone()),
-        Row::Gap,
     ];
-    for world in &card.worlds {
-        rows.push(Row::Field(world.name, world_detail(world)));
-    }
-    rows.into_iter()
+    let mut rows: Vec<_> = FACE
+        .iter()
+        .copied()
         .enumerate()
-        .map(|(index, row)| (FACE.get(index).copied(), row))
-        .collect()
+        .map(|(index, face)| (Some(face), titles.get(index).cloned().unwrap_or(Row::Gap)))
+        .collect();
+    rows.push((None, Row::Gap));
+    rows.push((None, Row::Plain(format!("escuchando en {}", card.address))));
+    rows.push((None, Row::Plain(card.brand.clone())));
+    rows.push((None, Row::Field("mundo", card.world_file.clone())));
+    rows.push((None, Row::Field("datos", card.data_root.clone())));
+    rows.push((None, Row::Field("registro", card.log_file.clone())));
+    rows.push((None, Row::Field("botín", card.loot.clone())));
+    rows.push((None, Row::Field("juego", card.content.clone())));
+    rows.push((None, Row::Field("red", card.protocol.clone())));
+    rows.push((None, Row::Gap));
+    for world in &card.worlds {
+        rows.push((None, Row::Field(world.name, world_detail(world))));
+    }
+    rows
+}
+
+/// Ancho de la columna del dibujo: la fila más larga, para que el texto caiga alineado.
+fn art_width() -> usize {
+    FACE.iter().map(|row| row.chars().count()).max().unwrap_or(0)
+}
+
+/// Una fila del dibujo, rellena a la derecha. Sin dibujo, el mismo hueco en blanco.
+fn art_cell(row: Option<&str>) -> String {
+    let text = row.unwrap_or("");
+    let pad = art_width().saturating_sub(text.chars().count());
+    format!("{text}{}", " ".repeat(pad))
 }
 
 fn world_detail(world: &WorldLine) -> String {
@@ -100,8 +120,29 @@ fn world_detail(world: &WorldLine) -> String {
     text
 }
 
+fn shown_row(face: Option<&str>, row: &Row) -> String {
+    compose(face, &paint_row(row), true)
+}
+
 fn plain_row(face: Option<&str>, row: &Row) -> String {
-    format!("  {}   {}", face.unwrap_or("        "), row_text(row))
+    compose(face, &row_text(row), false)
+}
+
+/// El dibujo solo acompaña al nombre. Los datos salen debajo, en el margen.
+fn compose(face: Option<&str>, text: &str, color: bool) -> String {
+    match face {
+        Some(art) => {
+            let cell = art_cell(Some(art));
+            let cell = if color { paint(&cell, "92") } else { cell };
+            if text.is_empty() {
+                format!("  {cell}")
+            } else {
+                format!("  {cell}   {text}")
+            }
+        }
+        None if text.is_empty() => String::new(),
+        None => format!("  {text}"),
+    }
 }
 
 fn row_text(row: &Row) -> String {
