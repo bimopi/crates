@@ -249,14 +249,18 @@ where
             return Ok(());
         }
         match action {
-            0 => {
-                if survival::break_time_of(self.block_state(position), self.dig()).is_some() {
-                    self.breaking = Some((position, Instant::now()));
-                } else {
+            0 => match survival::break_time_of(self.block_state(position), self.dig()) {
+                // Dureza cero: el cliente lo quita en el mismo paquete de inicio.
+                Some(time) if time.is_zero() => {
+                    self.breaking = None;
+                    self.break_block(position)?;
+                }
+                Some(_) => self.breaking = Some((position, Instant::now())),
+                None => {
                     self.breaking = None;
                     self.resend_block(position)?;
                 }
-            }
+            },
             2 => {
                 if self
                     .breaking
@@ -268,10 +272,11 @@ where
             }
             BLOCK_ACTION_STOP_DESTROY => {
                 let state = self.block_state(position);
+                let dig = self.dig();
                 let ready = self.breaking.is_some_and(|(started, at)| {
                     started == position
-                        && survival::break_time_of(state, self.dig())
-                            .is_some_and(|time| at.elapsed() >= time)
+                        && survival::break_time_of(state, dig)
+                            .is_some_and(|time| survival::dig_complete(at.elapsed(), time))
                 });
                 self.breaking = None;
                 if ready {

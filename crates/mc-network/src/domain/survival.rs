@@ -126,6 +126,17 @@ pub fn break_time_of(state: i32, dig: Dig) -> Option<Duration> {
     Some(Duration::from_millis((ticks as u64) * 50))
 }
 
+/// El cliente manda parar cuando su animación llega a 1. El reloj de aquí
+/// arrancó al recibir el inicio, un poco después, así que vanilla acepta el
+/// golpe desde el 70% y suma un tick (`destroyProgress * (ticks + 1) >= 0.7`).
+pub fn dig_complete(elapsed: Duration, needed: Duration) -> bool {
+    if needed.is_zero() {
+        return true;
+    }
+    let credited = elapsed.saturating_add(Duration::from_millis(50));
+    credited.as_secs_f64() >= needed.as_secs_f64() * 0.7
+}
+
 /// Objeto que suelta el bloque al romperse. Los bloques irrompibles no sueltan
 /// nada y el resto solo si la herramienta permite cosecharlos.
 pub fn dropped_item(state: i32, held_item: Option<i32>) -> Option<i32> {

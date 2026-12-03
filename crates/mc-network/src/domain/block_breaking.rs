@@ -256,12 +256,25 @@ pub const TOOLS: &[Tool] = &[
 ];
 
 /// Dureza y herramienta de un estado de bloque, si está en la tabla.
+/// La tabla guarda un estado por bloque (el de defecto). El pasto nevado, un
+/// tronco girado o una hojarasca con otro segmento usan ese mismo registro.
 pub fn block_breaking(state: i32) -> Option<&'static BlockBreaking> {
-    let canonical = super::neighbor_updates::door_default_state(state).unwrap_or(state);
-    BLOCKS
-        .binary_search_by_key(&canonical, |entry| entry.state)
-        .ok()
-        .map(|index| &BLOCKS[index])
+    let door = super::neighbor_updates::door_default_state(state);
+    let block = super::block_state::block(state);
+    for candidate in [
+        door,
+        block.map(|entry| entry.default),
+        block.map(|entry| entry.first),
+        Some(state),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let Ok(index) = BLOCKS.binary_search_by_key(&candidate, |entry| entry.state) {
+            return Some(&BLOCKS[index]);
+        }
+    }
+    None
 }
 
 /// Herramienta que representa un objeto, si la hay.
@@ -270,4 +283,19 @@ pub fn tool_for_item(item_id: i32) -> Option<&'static Tool> {
         .binary_search_by_key(&item_id, |entry| entry.item_id)
         .ok()
         .map(|index| &TOOLS[index])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_variant_breaks_like_the_default_state() {
+        let snowy = block_breaking(8).expect("pasto con nieve");
+        assert!((snowy.hardness - block_breaking(9).unwrap().hardness).abs() < f32::EPSILON);
+        let upright = block_breaking(141).expect("tronco vertical");
+        assert!((upright.hardness - 2.0).abs() < 0.001);
+        let litter = block_breaking(33697).expect("hojarasca");
+        assert_eq!(litter.hardness, 0.0);
+    }
 }

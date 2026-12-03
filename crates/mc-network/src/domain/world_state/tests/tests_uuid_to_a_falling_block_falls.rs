@@ -162,6 +162,36 @@
     }
 
     #[test]
+    fn ground_plants_break_when_the_block_under_them_is_removed() {
+        use crate::domain::block_state::{self, default_state};
+        let mut world = WorldState::flat();
+        let ground = BlockCoord::new(6, 70, 6);
+        world.set_block_state(ground, 10);
+        let above = ground.offset((0, 1, 0));
+        let litter = block_state::with(default_state("leaf_litter"), "segment_amount", "3");
+        assert_ne!(litter, default_state("leaf_litter"));
+        let plants = [
+            default_state("short_grass"),
+            default_state("dead_bush"),
+            default_state("short_dry_grass"),
+            default_state("tall_dry_grass"),
+            default_state("bush"),
+            litter,
+        ];
+        for plant in plants {
+            world.set_block_state(above, plant);
+            assert!(
+                world.step_neighbor_updates().is_empty(),
+                "con tierra debajo no cae {plant}"
+            );
+            world.set_block_state(ground, BLOCK_STATE_AIR);
+            assert_eq!(world.step_neighbor_updates().len(), 1, "{plant}");
+            assert_eq!(world.block_state(above), BLOCK_STATE_AIR, "{plant}");
+            world.set_block_state(ground, 10);
+        }
+    }
+
+    #[test]
     fn breaking_a_door_support_removes_both_halves_and_drops_one_door() {
         let mut world = WorldState::flat();
         let lower = BlockCoord::new(2, 64, 2);

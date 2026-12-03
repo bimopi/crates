@@ -66,12 +66,6 @@ const SUNFLOWER: i32 = 14763;
 const LILAC: i32 = 14765;
 const ROSE_BUSH: i32 = 14767;
 const PEONY: i32 = 14769;
-const TALL_GRASS_TOP: i32 = TALL_GRASS - 1;
-const LARGE_FERN_TOP: i32 = LARGE_FERN - 1;
-const SUNFLOWER_TOP: i32 = SUNFLOWER - 1;
-const LILAC_TOP: i32 = LILAC - 1;
-const ROSE_BUSH_TOP: i32 = ROSE_BUSH - 1;
-const PEONY_TOP: i32 = PEONY - 1;
 
 const CACTUS: i32 = 8599;
 const CACTUS_FLOWER: i32 = 8615;
@@ -113,16 +107,36 @@ pub fn passes_through(state: i32) -> bool {
     is_leaves(state) || is_plant(state) || state == SNOW_LAYER
 }
 
-/// Bloques vegetales que deben desaparecer al perder su apoyo inferior.
+/// Bloques que deben desaparecer al perder su apoyo inferior.
 /// Las hojas usan su distancia a los troncos y se revisan por separado.
 pub fn needs_neighbor_support(state: i32) -> bool {
-    is_plant(state) || state == SNOW_LAYER || block_state::is(state, "cactus")
+    is_plant(state)
+        || block_state::is(state, "snow")
+        || block_state::is(state, "cactus")
+        || sits_on_top(block_state::name(state))
+}
+
+/// Alfombras, placas y el polvo de redstone se apoyan en la cara de abajo.
+fn sits_on_top(name: &str) -> bool {
+    name.ends_with("_carpet")
+        || name.ends_with("_pressure_plate")
+        || matches!(
+            name,
+            "redstone_wire"
+                | "repeater"
+                | "comparator"
+                | "rail"
+                | "powered_rail"
+                | "detector_rail"
+                | "activator_rail"
+        )
 }
 
 /// Comprueba el bloque inmediatamente inferior para plantas que dependen del suelo.
 pub fn has_support(state: i32, below: i32) -> bool {
     if is_double_upper(state) {
-        return below == state + 1;
+        return block_state::same_block(below, state)
+            && block_state::get(below, "half") == Some("lower");
     }
 
     let name = block_state::name(state);
@@ -140,24 +154,45 @@ pub fn has_support(state: i32, below: i32) -> bool {
                 || block_state::in_tag(below, block_state::tag::SUPPORTS_CACTUS)
         }
         "cactus_flower" => block_state::is(below, "cactus"),
-        "moss_carpet" | "leaf_litter" | "pink_petals" | "wildflowers" | "brown_mushroom"
-        | "red_mushroom" | "snow" => {
+        "moss_carpet" | "pale_moss_carpet" | "leaf_litter" | "pink_petals" | "wildflowers"
+        | "brown_mushroom" | "red_mushroom" | "snow" | "seagrass" => {
             below != BLOCK_STATE_AIR && !fluid::is_fluid(below) && !passes_through(below)
         }
-        "dead_bush" => {
+        "dead_bush" | "short_dry_grass" | "tall_dry_grass" => {
+            let ground = block_state::name(below);
             block_state::in_tag(below, block_state::tag::SUPPORTS_VEGETATION)
-                || matches!(block_state::name(below), "sand" | "red_sand" | "terracotta")
-                || block_state::name(below).ends_with("_terracotta")
+                || matches!(
+                    ground,
+                    "sand" | "red_sand" | "terracotta" | "mud" | "coarse_dirt" | "rooted_dirt"
+                )
+                || ground.ends_with("_terracotta")
+        }
+        name if sits_on_top(name) => {
+            below != BLOCK_STATE_AIR && !fluid::is_fluid(below) && !passes_through(below)
         }
         _ => block_state::in_tag(below, block_state::tag::SUPPORTS_VEGETATION),
     }
 }
 
-pub fn is_double_upper(state: i32) -> bool {
+fn is_double(state: i32) -> bool {
     matches!(
-        state,
-        TALL_GRASS_TOP | LARGE_FERN_TOP | SUNFLOWER_TOP | LILAC_TOP | ROSE_BUSH_TOP | PEONY_TOP
+        block_state::name(state),
+        "tall_grass" | "large_fern" | "sunflower" | "lilac" | "rose_bush" | "peony"
     )
+}
+
+pub fn is_double_upper(state: i32) -> bool {
+    block_state::get(state, "half") == Some("upper")
+        && matches!(
+            block_state::name(state),
+            "tall_grass"
+                | "large_fern"
+                | "sunflower"
+                | "lilac"
+                | "rose_bush"
+                | "peony"
+                | "tall_seagrass"
+        )
 }
 
 /// Cuánto frena la luz del cielo. Las hojas restan uno; el pasto no resta.
@@ -206,54 +241,58 @@ fn is_leaves(state: i32) -> bool {
 }
 
 pub fn is_plant(state: i32) -> bool {
-    matches!(
-        state,
-        SHORT_GRASS
-            | FERN
-            | DEAD_BUSH
-            | MOSS_CARPET
-            | PINK_PETALS
-            | DANDELION
-            | POPPY
-            | BLUE_ORCHID
-            | ALLIUM
-            | AZURE_BLUET
-            | RED_TULIP
-            | ORANGE_TULIP
-            | WHITE_TULIP
-            | PINK_TULIP
-            | OXEYE_DAISY
-            | CORNFLOWER
-            | LILY_OF_THE_VALLEY
-            | TORCHFLOWER
-            | BROWN_MUSHROOM
-            | RED_MUSHROOM
-            | AZALEA
-            | FLOWERING_AZALEA
-            | FIREFLY_BUSH
-            | LEAF_LITTER
-            | WILDFLOWERS
-            | SUGAR_CANE
-            | BAMBOO
-            | CACTUS_FLOWER
-    ) || is_double(state)
+    block_state::in_tag(state, block_state::tag::SAPLINGS) || grounded_plant(block_state::name(state))
 }
 
-fn is_double(state: i32) -> bool {
+/// Cualquier estado del bloque, no solo el id por defecto.
+fn grounded_plant(name: &str) -> bool {
     matches!(
-        state,
-        TALL_GRASS
-            | TALL_GRASS_TOP
-            | LARGE_FERN
-            | LARGE_FERN_TOP
-            | SUNFLOWER
-            | SUNFLOWER_TOP
-            | LILAC
-            | LILAC_TOP
-            | ROSE_BUSH
-            | ROSE_BUSH_TOP
-            | PEONY
-            | PEONY_TOP
+        name,
+        "short_grass"
+            | "fern"
+            | "dead_bush"
+            | "bush"
+            | "red_shrub"
+            | "short_dry_grass"
+            | "tall_dry_grass"
+            | "seagrass"
+            | "tall_seagrass"
+            | "moss_carpet"
+            | "pale_moss_carpet"
+            | "pink_petals"
+            | "wildflowers"
+            | "leaf_litter"
+            | "firefly_bush"
+            | "sugar_cane"
+            | "bamboo"
+            | "bamboo_sapling"
+            | "cactus_flower"
+            | "sweet_berry_bush"
+            | "tall_grass"
+            | "large_fern"
+            | "sunflower"
+            | "lilac"
+            | "rose_bush"
+            | "peony"
+            | "azalea"
+            | "flowering_azalea"
+            | "brown_mushroom"
+            | "red_mushroom"
+            | "dandelion"
+            | "poppy"
+            | "blue_orchid"
+            | "allium"
+            | "azure_bluet"
+            | "red_tulip"
+            | "orange_tulip"
+            | "white_tulip"
+            | "pink_tulip"
+            | "oxeye_daisy"
+            | "cornflower"
+            | "lily_of_the_valley"
+            | "torchflower"
+            | "wither_rose"
+            | "mangrove_propagule"
     )
 }
 

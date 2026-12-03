@@ -156,6 +156,16 @@ mod tests {
     }
 
     #[test]
+    fn a_finished_swing_counts_a_tick_early() {
+        let dirt = break_time(10, None).expect("tierra");
+        assert!(dirt > Duration::from_millis(200));
+        assert!(!dig_complete(Duration::ZERO, dirt));
+        assert!(!dig_complete(dirt / 5, dirt));
+        assert!(dig_complete(dirt.saturating_sub(Duration::from_millis(50)), dirt));
+        assert!(dig_complete(Duration::ZERO, Duration::ZERO));
+    }
+
+    #[test]
     fn eating_at_full_food_only_fills_saturation_up_to_the_cap() {
         let mut vitals = Vitals::FULL;
         vitals.saturation = 19.0;
