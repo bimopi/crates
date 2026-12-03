@@ -22,6 +22,14 @@ impl WorldState {
         self.end.bodies()
     }
 
+    pub fn end_boss_bar(&self) -> Option<(i32, f32)> {
+        self.end.boss_bar()
+    }
+
+    pub fn end_living_data(&self) -> Vec<super::dimensions::end_fight::EndData> {
+        self.end.living_data()
+    }
+
     /// Líneas `@` de la pelea. Vacío fuera del End, para no tocar los otros archivos.
     pub fn end_settings_text(&self) -> String {
         if self.dimension != Dimension::End {
@@ -153,36 +161,46 @@ impl WorldState {
         if here.is_empty() {
             return;
         }
+        // `the_end` solo pone endermen, en grupos de 4, hasta llenar el tope de monstruos.
         let natural = self
             .mobs
             .iter()
             .filter(|mob| mob.kind == MobKind::Enderman && !mob.persistent)
             .count();
-        if natural >= 15 || self.random_unit() >= 0.25 {
+        if natural >= 40 || self.random_unit() >= 0.45 {
             return;
         }
         let player = here[self.random_index(here.len())];
-        let (x, z) = self.ring_point(player.x, player.z);
-        if !self.is_simulated(BlockCoord::new(x, 0, z)) {
-            return;
+        let (origin_x, origin_z) = self.ring_point(player.x, player.z);
+        let mut placed = 0;
+        for member in 0..4 {
+            if natural + placed >= 40 {
+                break;
+            }
+            let x = origin_x + member - 1;
+            let z = origin_z + self.random_index(3) as i32 - 1;
+            if !self.is_simulated(BlockCoord::new(x, 0, z)) {
+                continue;
+            }
+            let feet = self.motion_blocking_height(x, z);
+            let floor = BlockCoord::new(x, feet - 1, z);
+            if !super::block_state::is(self.block_state(floor), "end_stone") {
+                continue;
+            }
+            if (0..3).any(|up| self.block_state(floor.offset((0, 1 + up, 0))) != 0) {
+                continue;
+            }
+            let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
+            let crowded = self.mobs.iter().any(|mob| {
+                mob.kind == MobKind::Enderman && (mob.x - fx) * (mob.x - fx) + (mob.z - fz) * (mob.z - fz) < 16.0
+            });
+            if crowded {
+                continue;
+            }
+            let mob = Mob::new(allocate(), MobKind::Enderman, fx, f64::from(feet), fz);
+            self.mobs.push(mob);
+            events.added.push(mob);
+            placed += 1;
         }
-        let feet = self.motion_blocking_height(x, z);
-        let floor = BlockCoord::new(x, feet - 1, z);
-        if !super::block_state::is(self.block_state(floor), "end_stone") {
-            return;
-        }
-        if (0..3).any(|up| self.block_state(floor.offset((0, 1 + up, 0))) != 0) {
-            return;
-        }
-        let (fx, fz) = (f64::from(x) + 0.5, f64::from(z) + 0.5);
-        let crowded = self.mobs.iter().any(|mob| {
-            mob.kind == MobKind::Enderman && (mob.x - fx) * (mob.x - fx) + (mob.z - fz) * (mob.z - fz) < 16.0
-        });
-        if crowded {
-            return;
-        }
-        let mob = Mob::new(allocate(), MobKind::Enderman, fx, f64::from(feet), fz);
-        self.mobs.push(mob);
-        events.added.push(mob);
     }
 }

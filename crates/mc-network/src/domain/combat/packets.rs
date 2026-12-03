@@ -33,6 +33,9 @@ pub enum DataValue {
     Int(i32),
     Float(f32),
     Bool(bool),
+    /// `ParticleTypes.DRAGON_BREATH` con potencia 1 (`PowerParticleOption`).
+    /// El id de serializador es 16 y el de la partícula es 15 en 26.3.
+    DragonBreath,
 }
 
 /// Fuente de un sonido (`SoundSource`).

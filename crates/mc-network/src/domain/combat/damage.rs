@@ -21,6 +21,7 @@ pub enum DamageKind {
     OutOfWorld,
     Magic,
     IndirectMagic,
+    DragonBreath,
     Wither,
     Generic,
 }
@@ -44,6 +45,7 @@ impl DamageKind {
             Self::OutOfWorld => "minecraft:out_of_world",
             Self::Magic => "minecraft:magic",
             Self::IndirectMagic => "minecraft:indirect_magic",
+            Self::DragonBreath => "minecraft:dragon_breath",
             Self::Wither => "minecraft:wither",
             Self::Generic => "minecraft:generic",
         }
@@ -62,6 +64,7 @@ impl DamageKind {
                 | Self::EnderPearl
                 | Self::Magic
                 | Self::IndirectMagic
+                | Self::DragonBreath
                 | Self::OutOfWorld
         )
     }
@@ -146,6 +149,7 @@ mod tests {
             DamageKind::OutOfWorld,
             DamageKind::Magic,
             DamageKind::IndirectMagic,
+            DamageKind::DragonBreath,
             DamageKind::Wither,
             DamageKind::Generic,
         ] {

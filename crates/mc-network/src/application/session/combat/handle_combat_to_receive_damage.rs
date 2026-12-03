@@ -75,9 +75,9 @@ where
         let ticks = self.combat.attack_reset.elapsed().as_secs_f32() * 20.0;
         let strength = combat_rules::attack_strength(ticks, &weapon);
         self.combat.attack_reset = Instant::now();
-        let (mob, player) = {
+        let (mob, end_target, player) = {
             let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-            (world.mob(target_id), None::<PlayerSnapshot>)
+            (world.mob(target_id), world.end_contains(target_id), None::<PlayerSnapshot>)
         };
         let player = match mob {
             Some(_) => player,
@@ -90,7 +90,8 @@ where
                 let (dx, dy, dz) = (other.x - feet.0, other.y - feet.1, other.z - feet.2);
                 dx * dx + dy * dy + dz * dz <= ATTACK_REACH * ATTACK_REACH
             }
-            (None, None) => false,
+            // El dragón y los cristales no son `Mob`. El alcance fino lo mide la pelea.
+            (None, None) => end_target,
         };
         if !in_reach {
             return Ok(());

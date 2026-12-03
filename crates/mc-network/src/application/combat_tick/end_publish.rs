@@ -12,6 +12,12 @@ fn publish_end<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     for body in &events.spawn {
         send(broadcaster, encoder, &end_fight::spawn_packet(body));
     }
+    for item in &events.data {
+        send(broadcaster, encoder, &end_fight::datum_packet(item));
+    }
+    for note in &events.boss {
+        send(broadcaster, encoder, &end_fight::boss_packet(*note));
+    }
     for body in &events.sync {
         send(
             broadcaster,

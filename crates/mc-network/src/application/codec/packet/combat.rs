@@ -217,6 +217,11 @@ pub fn encode(packet: &CombatPacket, out: &mut Vec<u8>) -> Result<(), CodecError
                         varint::write(out, 8);
                         out.push(u8::from(*flag));
                     }
+                    DataValue::DragonBreath => {
+                        varint::write(out, 16);
+                        varint::write(out, 15);
+                        entity::write_f32(out, 1.0);
+                    }
                 }
             }
             out.push(0xff);

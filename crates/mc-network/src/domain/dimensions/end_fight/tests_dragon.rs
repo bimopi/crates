@@ -1,3 +1,26 @@
+#[test]
+fn el_dragon_no_se_teletransporta_ni_rompe_sus_cristales() {
+    let mut fight = EndFight::default();
+    fight.set_seed(1);
+    let mut allocate = ids();
+    let spawned = fight.tick(&[player()], |_| 0, &mut allocate);
+    assert!(matches!(
+        spawned.boss.first(),
+        Some(EndBoss::Add { progress: 1.0, .. })
+    ));
+    let mut previous = fight.dragon_anchor().unwrap();
+    for _ in 0..80 {
+        fight.tick(&[player()], |_| 0, &mut allocate);
+        let now = fight.dragon_anchor().unwrap();
+        let (dx, dy, dz) = (now.0 - previous.0, now.1 - previous.1, now.2 - previous.2);
+        let step = (dx * dx + dy * dy + dz * dz).sqrt();
+        assert!(step < 1.35, "el dragón avanzó {step} bloques en un tic");
+        previous = now;
+    }
+    assert_eq!(fight.crystals_alive(), 10);
+    assert!(!fight.dragon_dead());
+}
+
 fn ids() -> impl FnMut() -> i32 {
     let mut next = 1;
     move || {
@@ -9,6 +32,37 @@ fn ids() -> impl FnMut() -> i32 {
 
 fn player() -> EndPlayer {
     EndPlayer { id: 7, x: 0.5, y: 70.0, z: 0.5 }
+}
+
+#[test]
+fn el_golpe_a_la_cabeza_baja_la_vida() {
+    let mut fight = EndFight::default();
+    fight.set_seed(1);
+    let mut allocate = ids();
+    fight.tick(&[player()], |_| 0, &mut allocate);
+    let dragon = fight.dragon_id().unwrap();
+    let eye = fight.dragon_anchor().unwrap();
+    assert!(fight.contains(dragon + 1));
+    assert!(fight.hit(dragon + 1, eye, 10.0, |_| 0));
+    assert_eq!(fight.dragon_health(), Some(190.0));
+    assert_eq!(fight.crystals_alive(), 10);
+}
+
+#[test]
+fn el_dragon_avanza_hacia_donde_mira() {
+    let mut fight = EndFight::default();
+    fight.set_seed(1);
+    let mut allocate = ids();
+    let far = EndPlayer { id: 7, x: 80.0, y: 90.0, z: 0.5 };
+    fight.tick(&[far], |_| 0, &mut allocate);
+    let start = fight.dragon_anchor().unwrap();
+    for _ in 0..80 {
+        fight.tick(&[far], |_| 0, &mut allocate);
+    }
+    let dragon = fight.dragon.unwrap();
+    let yaw = f64::from(dragon.yaw).to_radians();
+    let along = (dragon.x - start.0) * yaw.sin() + (dragon.z - start.2) * -yaw.cos();
+    assert!(along > 0.5, "avanzó {along} en la dirección de la cabeza");
 }
 
 #[test]

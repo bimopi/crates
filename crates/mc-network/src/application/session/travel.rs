@@ -90,14 +90,18 @@ where
         world.lock().unwrap_or_else(PoisonError::into_inner).time()
     }
 
-    /// Cambia el mundo, el difusor y los generadores de esta conexión a otra dimensión,
-    /// sin mandar nada al cliente. Los chunks del nivel anterior se olvidan.
+    /// Cambia el mundo, el difusor y los generadores de esta conexión a otra dimensión.
+    /// Al salir del End quita la barra del dragón: el cliente no la borra solo.
+    /// Los chunks del nivel anterior se olvidan.
     fn switch_world(&mut self, to: Dimension) {
         let Some(dimensions) = self.dimensions else {
             return;
         };
         if to == self.dimension {
             return;
+        }
+        if self.dimension == Dimension::End {
+            self.drop_end_boss_bar();
         }
         if let Some(id) = self.subscription.take() {
             self.broadcaster.unregister(id);
@@ -117,6 +121,20 @@ where
         self.loaded_chunks.clear();
         self.pending_chunks.clear();
         self.chunk_center = None;
+    }
+
+    /// `ClientboundBossEventPacket` de quitar, solo para esta conexión.
+    fn drop_end_boss_bar(&mut self) {
+        let bar = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end_boss_bar();
+        if let Some((entity_id, _)) = bar {
+            let _ = self.send(&crate::domain::dimensions::end_fight::boss_packet(
+                crate::domain::dimensions::end_fight::EndBoss::Remove { entity_id },
+            ));
+        }
     }
 
     /// Genera los chunks alrededor de un bloque en el mundo actual.

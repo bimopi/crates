@@ -79,6 +79,50 @@ pub fn spawn_packet(body: &EndBody) -> ClientboundPacket {
     })
 }
 
+fn dragon_uuid(entity_id: i32) -> Uuid {
+    Uuid::from_u128(0xE000_0000_0000_0000 | u128::from(entity_id as u32))
+}
+
+/// Barra rosa, con la música y el oscurecido de la pelea.
+pub fn boss_packet(note: EndBoss) -> ClientboundPacket {
+    let (entity_id, operation) = match note {
+        EndBoss::Add { entity_id, progress } => (
+            entity_id,
+            BossEventOperation::Add {
+                name: Text::key("entity.minecraft.ender_dragon"),
+                progress,
+                color: 0,
+                overlay: 0,
+                flags: 0x1 | 0x2,
+            },
+        ),
+        EndBoss::Progress { entity_id, progress } => (entity_id, BossEventOperation::UpdateProgress(progress)),
+        EndBoss::Remove { entity_id } => (entity_id, BossEventOperation::Remove),
+    };
+    ClientboundPacket::Server(ServerPacket::BossEvent {
+        uuid: dragon_uuid(entity_id),
+        operation,
+    })
+}
+
+/// Fase del dragón o radio de la nube. La partícula de aliento solo va al crear la nube.
+pub fn datum_packet(item: &EndData) -> ClientboundPacket {
+    let values = match item.datum {
+        EndDatum::Phase(phase) => vec![(16, DataValue::Int(phase))],
+        EndDatum::Cloud { radius, breath } => {
+            let mut values = vec![(8, DataValue::Float(radius))];
+            if breath {
+                values.push((10, DataValue::DragonBreath));
+            }
+            values
+        }
+    };
+    ClientboundPacket::Combat(CombatPacket::EntityData {
+        entity_id: item.entity_id,
+        values,
+    })
+}
+
 fn rim_center(index: u8) -> BlockCoord {
     let angle = std::f64::consts::TAU * f64::from(index) / 20.0;
     BlockCoord::new((angle.cos() * 96.0).floor() as i32, 75, (angle.sin() * 96.0).floor() as i32)

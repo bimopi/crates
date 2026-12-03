@@ -59,9 +59,20 @@ where
                 self.send(&data)?;
             }
         }
-        let bodies = self.world.lock().unwrap_or_else(PoisonError::into_inner).end_bodies();
+        let (bodies, bar, data) = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            (world.end_bodies(), world.end_boss_bar(), world.end_living_data())
+        };
         for body in bodies {
             self.send(&crate::domain::dimensions::end_fight::spawn_packet(&body))?;
+        }
+        for item in &data {
+            self.send(&crate::domain::dimensions::end_fight::datum_packet(item))?;
+        }
+        if let Some((entity_id, progress)) = bar {
+            self.send(&crate::domain::dimensions::end_fight::boss_packet(
+                crate::domain::dimensions::end_fight::EndBoss::Add { entity_id, progress },
+            ))?;
         }
         self.send_combat_world()
     }
