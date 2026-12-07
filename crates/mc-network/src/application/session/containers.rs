@@ -335,6 +335,7 @@ where
             None => self.phase6.player_menu.click(&env, &mut self.inventory, slot, button, input),
         };
         self.using_item = None;
+        self.stop_using()?;
         if state_id != self.inventory_state {
             self.send_full_menu()?;
         } else {

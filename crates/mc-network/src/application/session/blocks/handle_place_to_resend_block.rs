@@ -34,8 +34,8 @@ where
             self.resend_block(beside)?;
             return self.resync_held();
         }
-        // Cama, ancla, mechero y ojo de ender: lo propio de las dimensiones va primero.
-        if self.use_dimension_block(position, offset)? {
+        // Cama, ancla y ojo de ender: lo propio de las dimensiones va primero.
+        if self.use_dimension_block(position)? {
             return Ok(());
         }
         let clicked_state = self.block_state(position);

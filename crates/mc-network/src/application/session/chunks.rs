@@ -113,7 +113,13 @@ where
     /// chunks del radio y elige la primera columna con suelo sólido y dos huecos.
     fn player_spawn(&mut self) -> Result<(f64, f64, f64), SessionError> {
         let origin = self.rules.spawn;
-        let radius = crate::domain::spawn::DEFAULT_RESPAWN_RADIUS;
+        let radius = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .game_rules()
+            .int("respawn_radius")
+            .clamp(0, 64);
         let mut chunks = Vec::new();
         let min_x = (origin.0 - radius).div_euclid(16);
         let max_x = (origin.0 + radius).div_euclid(16);

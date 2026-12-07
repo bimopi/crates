@@ -209,6 +209,7 @@ where
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
                         self.using_item = None;
+                        self.stop_using()?;
                         self.breaking = None;
                         self.combat.attack_reset = Instant::now();
                         self.sync_equipment()?;

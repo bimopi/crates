@@ -83,6 +83,14 @@ pub trait CommandHost: CommandSource {
     fn source(&self) -> &SourceInfo;
     fn hub(&self) -> &ServerHub;
     fn world(&self) -> &Mutex<WorldState>;
+    /// Todas las dimensiones cargadas (para `/gamerule` y `/difficulty`, que son globales).
+    fn all_worlds(&self) -> Vec<&Mutex<WorldState>> {
+        vec![self.world()]
+    }
+    /// El overworld (donde corren el reloj y el clima para `/time` y `/weather`).
+    fn overworld(&self) -> &Mutex<WorldState> {
+        self.world()
+    }
     /// Jugadores dentro del mundo, con su posición.
     fn online(&self) -> Vec<PlayerSnapshot>;
     /// Manda un texto a quien ejecuta (su chat, la consola o la respuesta de RCON).

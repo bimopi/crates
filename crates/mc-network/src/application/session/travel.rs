@@ -1,8 +1,3 @@
-/// Tiempo que hay que estar en el portal del Nether, por modo (`getPortalTransitionTime`).
-const PORTAL_TIME_SURVIVAL: Duration =
-    Duration::from_millis(50 * nether_portal::SURVIVAL_TRANSITION_TICKS as u64);
-const PORTAL_TIME_CREATIVE: Duration =
-    Duration::from_millis(50 * nether_portal::CREATIVE_TRANSITION_TICKS as u64);
 /// Tras cruzar no se vuelve a cruzar hasta pasado esto y haber salido del portal.
 const PORTAL_COOLDOWN: Duration = Duration::from_millis(50 * nether_portal::PORTAL_COOLDOWN_TICKS as u64);
 /// `GameEvent.LEVEL_CHUNKS_LOAD_START`: el cliente espera a los chunks del nivel nuevo.
@@ -189,7 +184,7 @@ where
         self.send(&ClientboundPacket::Respawn {
             dimension_type_id,
             dimension: self.dimension,
-            game_mode: if self.creative { 1 } else { 0 },
+            game_mode: i32::from(self.server.game_mode),
             data_to_keep,
         })?;
         self.send_abilities()?;
@@ -221,9 +216,26 @@ where
         self.remember_motion(Some((x, y, z)), Some((yaw, pitch)), true);
         self.send_inventory()?;
         self.send_health()?;
+        self.send_experience()?;
+        if data_to_keep == RESPAWN_KEEP_ALL {
+            if self.combat.absorption > 0.0 {
+                self.send_absorption()?;
+            }
+            let effects: Vec<_> = self.combat.effects.iter().copied().collect();
+            for instance in effects {
+                self.send(&ClientboundPacket::Combat(CombatPacket::UpdateEffect {
+                    entity_id: self.entity_id,
+                    effect: instance.effect.0,
+                    amplifier: instance.amplifier,
+                    duration: instance.duration,
+                    flags: instance.flags(),
+                }))?;
+            }
+        }
         if changed_level {
             self.send_existing_drops()?;
             self.send_existing_mobs()?;
+            self.send_combat_world()?;
         }
         self.sync_equipment()?;
         self.tracking_epoch = self.tracking_epoch.wrapping_add(1);
@@ -280,8 +292,21 @@ where
             let cell = if gateway_at_feet { feet } else { feet.offset((0, 1, 0)) };
             return self.cross_end_gateway(cell);
         }
+        let (allow_nether, delay_ticks) = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            let rules = world.game_rules();
+            let delay = if self.creative {
+                rules.int("players_nether_portal_creative_delay")
+            } else {
+                rules.int("players_nether_portal_default_delay")
+            };
+            (rules.bool("allow_entering_nether_using_portals"), delay.max(0) as u64)
+        };
+        if !allow_nether {
+            return Ok(());
+        }
         let entered = *self.portal_entered.get_or_insert_with(Instant::now);
-        let needed = if self.creative { PORTAL_TIME_CREATIVE } else { PORTAL_TIME_SURVIVAL };
+        let needed = Duration::from_millis(50 * delay_ticks);
         if entered.elapsed() < needed {
             return Ok(());
         }

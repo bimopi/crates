@@ -4,7 +4,6 @@
 //! `useWithoutItem` y `ServerPlayer.findRespawnAndUseSpawnBlock`. Lo que depende del
 //! mundo se pasa como cierre para que sea puro.
 
-use super::super::flat_world::BLOCK_STATE_AIR;
 use super::super::{fluid, heightmap, BlockCoord};
 use super::Dimension;
 
@@ -172,7 +171,7 @@ pub fn stand_up_position(
     cells.push(point.position.offset((0, 1, 0)));
     cells
         .into_iter()
-        .find(|&feet| get(feet) == BLOCK_STATE_AIR && can_stand(get, feet))
+        .find(|&feet| can_stand(get, feet))
         .map(|feet| {
             (
                 f64::from(feet.x) + 0.5,
@@ -185,6 +184,7 @@ pub fn stand_up_position(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::flat_world::BLOCK_STATE_AIR;
 
     /// `red_bed[facing=north,occupied=false,part=head]` y su pie.
     const RED_HEAD_NORTH: i32 = 2_254 + 2;
@@ -271,5 +271,18 @@ mod tests {
         // Sin cama, no vale.
         let gone = |p: BlockCoord| if p.y <= 63 { 1 } else { BLOCK_STATE_AIR };
         assert_eq!(stand_up_position(&gone, point), None);
+        // En una cueva (`cave_air` = 18650), la cama sigue sirviendo.
+        let cave = |p: BlockCoord| {
+            if p == head {
+                RED_HEAD_NORTH
+            } else if p == BlockCoord::new(0, 64, 1) {
+                RED_FOOT_NORTH
+            } else if p.y <= 63 {
+                1
+            } else {
+                18_650
+            }
+        };
+        assert!(stand_up_position(&cave, point).is_some());
     }
 }

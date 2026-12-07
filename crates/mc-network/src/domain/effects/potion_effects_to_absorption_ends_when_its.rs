@@ -212,4 +212,16 @@ mod tests {
         );
         assert_eq!(ActiveEffects::absorption_on_start(1), 8.0);
     }
+
+    #[test]
+    fn infinite_regeneration_ticks_at_its_interval_not_every_tick() {
+        let mut effects = ActiveEffects::default();
+        effects.add(EffectInstance::new(Effect::REGENERATION, INFINITE, 0));
+        let mut healed = 0.0;
+        for _ in 0..100 {
+            healed += effects.tick(10.0, 20.0, 0.0).heal;
+        }
+        // Regeneración I cura 1 cada 50 tics → exactamente 2 en 100 tics (antes 100).
+        assert_eq!(healed, 2.0);
+    }
 }

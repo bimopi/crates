@@ -289,7 +289,11 @@ fn serve(boot: Boot) -> std::io::Result<()> {
                 }
                 server_log::write("INFO", &format!("> {line}"));
                 let mut console = ConsoleHost::new(SourceKind::Console, hub, world, players, chat, encoder, catalog)
-                    .with_world_broadcaster(dimensions.broadcaster(Dimension::Overworld));
+                    .with_world_broadcaster(dimensions.broadcaster(Dimension::Overworld))
+                    .with_extra_worlds([
+                        dimensions.world(Dimension::Nether),
+                        dimensions.world(Dimension::End),
+                    ]);
                 for output in console.run(&line) {
                     server_log::info(&output);
                 }
@@ -308,7 +312,11 @@ fn serve(boot: Boot) -> std::io::Result<()> {
                                 server_log::write("INFO", &format!("[rcon] > {line}"));
                                 let mut console =
                                     ConsoleHost::new(SourceKind::Rcon, hub, world, players, chat, encoder, catalog)
-                                        .with_world_broadcaster(dimensions.broadcaster(Dimension::Overworld));
+                                        .with_world_broadcaster(dimensions.broadcaster(Dimension::Overworld))
+                                        .with_extra_worlds([
+                                            dimensions.world(Dimension::Nether),
+                                            dimensions.world(Dimension::End),
+                                        ]);
                                 console.run(line).join("\n")
                             };
                             if let Err(error) = rcon::serve(listener, &password, &execute, stopping) {

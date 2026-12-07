@@ -88,6 +88,8 @@ impl CommandHooks for GameHooks {
         let effect = Self::effect(effect)?;
         let ticks = match seconds {
             Some(INFINITE) => INFINITE,
+            // `EffectCommands.computeDurationInTicks`: los efectos instantáneos reciben tics directos.
+            Some(seconds) if effect.is_instant() => seconds,
             Some(seconds) => seconds.saturating_mul(20),
             None if effect.is_instant() => 1,
             None => DEFAULT_SECONDS * 20,

@@ -148,7 +148,7 @@ fn second_word(context: &CommandContext) -> &str {
 }
 
 fn apply_time(host: &mut Host<'_>, ticks: i64) {
-    host.world()
+    host.overworld()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .set_time(ticks);
@@ -187,7 +187,7 @@ fn time_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 fn time_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let add = i64::from(context.int("time")?);
     let current = host
-        .world()
+        .overworld()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .time();
@@ -206,7 +206,7 @@ fn time_add(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
 
 fn time_query(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
     let time = host
-        .world()
+        .overworld()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .time();
@@ -237,7 +237,7 @@ fn weather(host: &mut Host<'_>, context: &CommandContext) -> CommandResult {
         _ => 0,
     };
     {
-        let mut world = host.world().lock().unwrap_or_else(PoisonError::into_inner);
+        let mut world = host.overworld().lock().unwrap_or_else(PoisonError::into_inner);
         match context.int("duration") {
             Ok(ticks) => world.set_weather_for(weather, ticks),
             Err(_) => world.set_weather(weather),
@@ -293,10 +293,12 @@ fn difficulty_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResul
             vec![Text::key(format!("options.difficulty.{name}"))],
         ));
     }
-    host.world()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .set_difficulty(level);
+    for world in host.all_worlds() {
+        world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_difficulty(level);
+    }
     // Vanilla lo anuncia a todos (antes solo lo veía quien ejecutaba el comando).
     host.broadcast(&ClientboundPacket::ChangeDifficulty {
         level,
@@ -354,10 +356,35 @@ fn gamerule_set(host: &mut Host<'_>, context: &CommandContext) -> CommandResult 
             vec![Text::literal(id.clone()), Text::literal(value.serialize())],
         ));
     }
-    host.world()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .set_game_rule(&id, value);
+    for world in host.all_worlds() {
+        world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_game_rule(&id, value);
+    }
+    if id == "immediate_respawn" {
+        if let RuleValue::Bool(enabled) = value {
+            host.broadcast(&ClientboundPacket::GameEvent {
+                event: 11,
+                param: if enabled { 1.0 } else { 0.0 },
+            });
+        }
+    } else if id == "reduced_debug_info" {
+        if let RuleValue::Bool(enabled) = value {
+            let event = if enabled { 22 } else { 23 };
+            for player in host.online() {
+                host.send_to(
+                    player.entity_id,
+                    &ClientboundPacket::Server(
+                        crate::domain::server_packets::ServerPacket::EntityEvent {
+                            entity_id: player.entity_id,
+                            event,
+                        },
+                    ),
+                );
+            }
+        }
+    }
     success(
         host,
         Text::translatable(

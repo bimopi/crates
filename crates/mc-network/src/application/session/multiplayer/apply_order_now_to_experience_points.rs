@@ -422,6 +422,20 @@ where
         self.world
     }
 
+    fn all_worlds(&self) -> Vec<&Mutex<WorldState>> {
+        match self.dimensions {
+            Some(dimensions) => dimensions.each().map(|(_, world, _)| world).collect(),
+            None => vec![self.world],
+        }
+    }
+
+    fn overworld(&self) -> &Mutex<WorldState> {
+        match self.dimensions {
+            Some(dimensions) => dimensions.world(Dimension::Overworld),
+            None => self.world,
+        }
+    }
+
     fn online(&self) -> Vec<PlayerSnapshot> {
         self.entities.snapshot()
     }

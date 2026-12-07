@@ -111,10 +111,9 @@ where
         Ok(())
     }
 
-    /// Usar un bloque o un objeto propio de las dimensiones sobre `position`: cama,
-    /// ancla, mechero o carga ígnea (encender el portal) y ojo de ender en un marco.
-    /// Devuelve `true` si lo gestionó (y no hay que colocar nada más).
-    fn use_dimension_block(&mut self, position: BlockCoord, offset: (i32, i32, i32)) -> Result<bool, SessionError> {
+    /// Usar un bloque propio de las dimensiones sobre `position`: cama, ancla y ojo de
+    /// ender en un marco. Devuelve `true` si lo gestionó (y no hay que colocar nada más).
+    fn use_dimension_block(&mut self, position: BlockCoord) -> Result<bool, SessionError> {
         let clicked = self.block_state(position);
         let held = self.inventory.held();
         let held_item = (!held.is_empty()).then_some(held.item_id);
@@ -175,7 +174,16 @@ where
                     self.message_local("Punto de reaparición establecido")?;
                 }
                 let day_time = self.overworld_time().rem_euclid(24_000);
+                let thundering = {
+                    let world = match self.dimensions {
+                        Some(dimensions) => dimensions.world(Dimension::Overworld),
+                        None => self.world,
+                    };
+                    world.lock().unwrap_or_else(PoisonError::into_inner).weather()
+                        == crate::domain::weather::THUNDER
+                };
                 if respawn::is_bed(self.block_state(point.position))
+                    && !thundering
                     && !(NIGHT_START..NIGHT_END).contains(&day_time)
                 {
                     // `block.minecraft.bed.no_sleep`.

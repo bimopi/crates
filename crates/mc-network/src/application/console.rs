@@ -17,6 +17,7 @@ pub struct ConsoleHost<'a, B, D, E> {
     source: SourceInfo,
     hub: &'a ServerHub,
     world: &'a Mutex<WorldState>,
+    extra_worlds: Vec<&'a Mutex<WorldState>>,
     players: &'a D,
     broadcaster: &'a B,
     /// Difusor de la dimensión de `world`: lo que describe ese mundo (bloques,
@@ -47,6 +48,7 @@ where
             source: SourceInfo::console(kind),
             hub,
             world,
+            extra_worlds: Vec::new(),
             players,
             broadcaster,
             world_broadcaster: None,
@@ -59,6 +61,12 @@ where
     /// Lo que describe el mundo de la consola va solo a este difusor.
     pub fn with_world_broadcaster(mut self, world_broadcaster: &'a dyn Broadcaster) -> Self {
         self.world_broadcaster = Some(world_broadcaster);
+        self
+    }
+
+    /// Otras dimensiones donde replicar reglas globales (`/gamerule`, `/difficulty`).
+    pub fn with_extra_worlds(mut self, worlds: impl IntoIterator<Item = &'a Mutex<WorldState>>) -> Self {
+        self.extra_worlds.extend(worlds);
         self
     }
 
@@ -111,6 +119,13 @@ where
 
     fn world(&self) -> &Mutex<WorldState> {
         self.world
+    }
+
+    fn all_worlds(&self) -> Vec<&Mutex<WorldState>> {
+        let mut worlds = Vec::with_capacity(1 + self.extra_worlds.len());
+        worlds.push(self.world);
+        worlds.extend(self.extra_worlds.iter().copied());
+        worlds
     }
 
     fn online(&self) -> Vec<PlayerSnapshot> {
