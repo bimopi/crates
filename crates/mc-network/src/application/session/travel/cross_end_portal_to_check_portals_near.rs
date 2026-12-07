@@ -140,6 +140,10 @@ where
             return Ok(true);
         }
         if held_item == Some(item_ids::ENDER_EYE) && end_portal::is_frame(clicked) {
+            if !self.may_edit(position) {
+                self.resend_block(position)?;
+                return Ok(true);
+            }
             let Some(with_eye) = end_portal::with_eye(clicked) else {
                 return Ok(true);
             };
@@ -154,38 +158,6 @@ where
             if let Some(cells) = cells {
                 let changes: Vec<_> = cells.into_iter().map(|cell| (cell, end_portal::END_PORTAL)).collect();
                 self.set_blocks_plain(&changes)?;
-            }
-            return Ok(true);
-        }
-        if matches!(held_item, Some(item_ids::FLINT_AND_STEEL | item_ids::FIRE_CHARGE)) {
-            let target = position.offset(offset);
-            if self.block_state(target) != BLOCK_STATE_AIR {
-                return Ok(true);
-            }
-            // `BaseFireBlock.onPlace`: en el overworld y el Nether, el fuego dentro de un
-            // marco vacío enciende el portal; si no, queda fuego.
-            let shape = if self.dimension == Dimension::End {
-                None
-            } else {
-                let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-                nether_portal::find_empty_shape(
-                    &|cell| world.block_state(cell),
-                    target,
-                    nether_portal::Axis::X,
-                    self.dimension.min_y(),
-                )
-            };
-            match shape {
-                Some(shape) => self.set_blocks_plain(&shape.portal_blocks())?,
-                None => {
-                    let below = self.block_state(target.offset((0, -1, 0)));
-                    if heightmap::blocks_motion(below) {
-                        self.change_block(target, FIRE)?;
-                    }
-                }
-            }
-            if !self.creative && held_item == Some(item_ids::FIRE_CHARGE) {
-                self.consume_held()?;
             }
             return Ok(true);
         }

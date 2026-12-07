@@ -57,7 +57,7 @@ impl EndFight {
     }
 
     fn heal(&mut self, events: &mut EndEvents) {
-        // `EnderDragon.checkCrystals`: +1 cada 10 tics si queda un cristal cerca.
+        // `EnderDragon.checkCrystals`: +1 cada 10 tics solo si hay un cristal vivo a ≤32 bloques.
         if self.clock % 10 != 0 || self.mask == 0 {
             return;
         }
@@ -67,20 +67,47 @@ impl EndFight {
         if dragon.health >= DRAGON_HEALTH {
             return;
         }
+        let near_crystal = self.crystals.iter().flatten().any(|crystal| {
+            distance(dragon.x, dragon.y, dragon.z, crystal.x, crystal.y, crystal.z) <= 32.0
+        });
+        if !near_crystal {
+            return;
+        }
         dragon.health = (dragon.health + 1.0).min(DRAGON_HEALTH);
         let entity_id = dragon.id;
         let progress = dragon.health / DRAGON_HEALTH;
         events.boss.push(EndBoss::Progress { entity_id, progress });
     }
 
-    fn hurt_dragon(&mut self, id: i32, eye: (f64, f64, f64), damage: f32, get: &impl Fn(BlockCoord) -> i32) -> bool {
+    fn hurt_dragon(
+        &mut self,
+        id: i32,
+        part: i32,
+        eye: (f64, f64, f64),
+        damage: f32,
+        is_arrow: bool,
+        get: &impl Fn(BlockCoord) -> i32,
+    ) -> bool {
         let Some(dragon) = self.dragon else {
             return false;
         };
         if dragon.id != id || !hits_box(eye, (dragon.x, dragon.y, dragon.z), 8.0, 8.0, DRAGON_REACH) {
             return false;
         }
-        let health = dragon.health - damage.max(0.0);
+        // `AbstractDragonSittingPhase.onHurt`: sentado en la fuente, las flechas rebotan sin dañar.
+        let sitting = matches!(self.phase, PHASE_SCANNING | PHASE_ROAR | PHASE_FLAMING);
+        if sitting && is_arrow {
+            return false;
+        }
+        // `EnderDragon.hurt`: cabeza (1) y cuello (2) reciben daño completo; el resto 1/4 + min(d, 1).
+        let mut dealt = damage.max(0.0);
+        if part != 0 && part != 1 && part != 2 {
+            dealt = dealt / 4.0 + dealt.min(1.0);
+        }
+        if dealt < 0.01 {
+            return false;
+        }
+        let health = dragon.health - dealt;
         if let Some(dragon) = self.dragon.as_mut() {
             dragon.health = health;
         }
@@ -121,6 +148,13 @@ impl EndFight {
             kind: DamageKind::Explosion,
             message: "fue reventado por un cristal del End",
         });
+        // `EnderDragon.onCrystalDestroyed`: destruir un cristal que cura al dragón (≤32 bloques)
+        // le inflige 10 puntos de daño de explosión.
+        if let Some(dragon) = self.dragon {
+            if distance(dragon.x, dragon.y, dragon.z, crystal.x, crystal.y, crystal.z) <= 32.0 {
+                self.hurt_dragon(dragon.id, 1, (dragon.x, dragon.y, dragon.z), 10.0, false, get);
+            }
+        }
         let origin = BlockCoord::new(
             crystal.x.floor() as i32,
             crystal.y.floor() as i32,
@@ -139,18 +173,10 @@ impl EndFight {
     }
 
     fn clamp_dragon(&mut self, get: &impl Fn(BlockCoord) -> i32) {
-        let alive = self.mask != 0;
+        // `EnderDragon.java`: el dragón muere al llegar a 0 de vida aunque queden cristales vivos.
         let Some(dragon) = self.dragon else {
             return;
         };
-        if alive {
-            if dragon.health < 1.0 {
-                if let Some(dragon) = self.dragon.as_mut() {
-                    dragon.health = 1.0;
-                }
-            }
-            return;
-        }
         if dragon.health <= 0.0 {
             self.die(get);
         }

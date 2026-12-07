@@ -1,3 +1,12 @@
+/// `FallingBlock.isFree`: un bloque que cae atraviesa aire, fuego, fluidos y bloques
+/// reemplazables (como hierba o nieve fina).
+fn falling_is_free(state: i32) -> bool {
+    state == BLOCK_STATE_AIR
+        || fluid::is_fluid(state)
+        || super::block_state::in_tag(state, super::block_state::tag::FIRE)
+        || super::block_state::in_tag(state, super::block_state::tag::REPLACEABLE)
+}
+
 impl WorldState {
     /// Enciende un TNT en el centro de `position`, quieto, con `fuse` tics de mecha.
     pub fn prime(&mut self, entity_id: i32, position: BlockCoord, fuse: i32) {
@@ -73,7 +82,7 @@ impl WorldState {
         if !is_in_world(position.y) || !is_falling(self.block_state(position)) {
             return None;
         }
-        if self.block_state(position.offset((0, -1, 0))) != BLOCK_STATE_AIR {
+        if !falling_is_free(self.block_state(position.offset((0, -1, 0)))) {
             return None;
         }
         self.start_falling(entity_id, position)
@@ -109,7 +118,7 @@ impl WorldState {
             }
             let before = (block.body.x, block.body.y, block.body.z);
             tnt::step(&mut block.body, |cell| {
-                self.block_state(cell) != BLOCK_STATE_AIR
+                !falling_is_free(self.block_state(cell))
             });
             let after = (block.body.x, block.body.y, block.body.z);
             if before != after {
@@ -131,7 +140,7 @@ impl WorldState {
                 block.body.y.floor() as i32,
                 block.body.z.floor() as i32,
             );
-            if self.block_state(cell) == BLOCK_STATE_AIR {
+            if falling_is_free(self.block_state(cell)) {
                 if self.set_block_state(cell, block.state) {
                     events.placed.push((cell, block.state));
                 }

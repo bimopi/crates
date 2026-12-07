@@ -1,5 +1,3 @@
-/// Estado de fuego sin lados (`fire[age=0]`, el por defecto).
-const FIRE: i32 = 4_962;
 /// Tiempo que hay que estar en el portal del Nether, por modo (`getPortalTransitionTime`).
 const PORTAL_TIME_SURVIVAL: Duration =
     Duration::from_millis(50 * nether_portal::SURVIVAL_TRANSITION_TICKS as u64);

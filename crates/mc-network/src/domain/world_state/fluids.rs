@@ -77,6 +77,9 @@ impl WorldState {
         }
         self.fluids.extend(pending);
 
+        let fast_lava = self.dimension == super::dimensions::Dimension::Nether;
+        let convert_water = self.game_rules.bool("water_source_conversion");
+        let convert_lava = self.game_rules.bool("lava_source_conversion");
         let mut writes: Vec<(BlockCoord, i32)> = Vec::new();
         let mut deferred = Vec::new();
         for position in batch {
@@ -103,14 +106,19 @@ impl WorldState {
                 writes.push((position, solid));
                 continue;
             }
-            match fluid::settle(state, above, sides) {
+            let can_convert = if fluid::is_water(state) {
+                convert_water
+            } else {
+                convert_lava
+            };
+            match fluid::settle_with_rules(state, above, below, sides, can_convert, fast_lava) {
                 // Una celda seca desaparece y ya no derrama.
                 None => writes.push((position, BLOCK_STATE_AIR)),
                 Some(next) => {
                     if next != state {
                         writes.push((position, next));
                     }
-                    for (index, new_state) in fluid::spread(next, below, sides) {
+                    for (index, new_state) in fluid::spread_in(next, below, sides, fast_lava) {
                         writes.push((spread_target(position, index), new_state));
                     }
                 }

@@ -217,6 +217,8 @@ impl Menu {
             MenuKind::Player if (5..=8).contains(&slot) => 1,
             MenuKind::Enchantment if slot == 0 => 1,
             MenuKind::Brewing if slot <= 2 => 1,
+            // `FurnaceFuelSlot.getMaxStackSize`: solo cabe un cubo vacío por casilla.
+            MenuKind::Furnace(_) if slot == 1 && item_name(stack.item_id) == Some("bucket") => 1,
             _ => 99,
         };
         container_max.min(stack.max_stack_size())
@@ -333,7 +335,7 @@ impl Menu {
                 count: taken.count,
             }),
             _ if self.is_result(slot) => {
-                stations::on_take_result(self, env, inventory, outcome);
+                stations::on_take_result(self, env, inventory, taken, outcome);
             }
             _ => {}
         }

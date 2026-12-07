@@ -38,10 +38,12 @@ pub fn blast_damage(radius: f32, distance: f64, exposure: f64) -> f32 {
     ((impact * impact + impact) / 2.0 * 7.0 * diameter + 1.0).floor() as f32
 }
 
-/// La explosión de un creeper: rompe bloques (con su botín), daña a jugadores y criaturas.
+/// La explosión de un creeper: rompe bloques (con su botín si `mob_griefing`), daña a jugadores
+/// de su misma dimensión y a criaturas cercanas.
 fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
     players: &P,
+    here: &dyn Fn(i32) -> bool,
     broadcaster: &B,
     encoder: &E,
     explosion: &MobExplosion,
@@ -56,29 +58,47 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     );
     let radius = explosion.radius;
     let mut updates = Vec::new();
+    let mut chained_tnt = Vec::new();
     let mut loot = Vec::new();
     let mut hurt = Vec::new();
     {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
-        for target in blast_cells(cell, radius as i32) {
-            let state = guard.block_state(target);
-            if state == BLOCK_STATE_AIR || tnt::is_tnt(state) || !tnt::destructible(state) {
-                continue;
-            }
-            if guard.set_block_state(target, BLOCK_STATE_AIR) {
-                updates.push(target);
-                if let Some(tables) = tables {
-                    let neighbour =
-                        |dx: i32, dy: i32, dz: i32| guard.block_state(target.offset((dx, dy, dz)));
-                    let stacks = tables.drops(&BlockBreak {
-                        state,
-                        held_item: None,
-                        explosion_radius: Some(radius),
-                        by_entity: true,
-                        neighbour: &neighbour,
-                    });
-                    for stack in stacks.into_iter().flatten() {
-                        loot.push((target, stack));
+        let mob_griefing = guard.game_rules().bool("mob_griefing");
+        let mob_decay = guard.game_rules().bool("mob_explosion_drop_decay");
+        if mob_griefing {
+            for target in blast_cells(cell, radius as i32) {
+                let state = guard.block_state(target);
+                if state == BLOCK_STATE_AIR {
+                    continue;
+                }
+                if tnt::is_tnt(state) {
+                    if guard.set_block_state(target, BLOCK_STATE_AIR) {
+                        let entity_id = players.allocate_entity_id();
+                        let fuse = tnt::chain_fuse(guard.block_random());
+                        guard.prime(entity_id, target, fuse);
+                        chained_tnt.push((entity_id, target));
+                        updates.push(target);
+                    }
+                    continue;
+                }
+                if !tnt::destructible(state) {
+                    continue;
+                }
+                if guard.set_block_state(target, BLOCK_STATE_AIR) {
+                    updates.push(target);
+                    if let Some(tables) = tables {
+                        let neighbour =
+                            |dx: i32, dy: i32, dz: i32| guard.block_state(target.offset((dx, dy, dz)));
+                        let stacks = tables.drops(&BlockBreak {
+                            state,
+                            held_item: None,
+                            explosion_radius: mob_decay.then_some(radius),
+                            by_entity: true,
+                            neighbour: &neighbour,
+                        });
+                        for stack in stacks.into_iter().flatten() {
+                            loot.push((target, stack));
+                        }
                     }
                 }
             }
@@ -99,7 +119,7 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             }
         }
         for player in players.snapshot() {
-            if !players.is_vulnerable(player.entity_id) {
+            if !here(player.entity_id) || !players.is_vulnerable(player.entity_id) {
                 continue;
             }
             let distance = ((player.x - at.0).powi(2)
@@ -143,6 +163,9 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             },
         );
     }
+    for (entity_id, position) in chained_tnt {
+        send(broadcaster, encoder, &tnt::add_entity_packet(entity_id, position));
+    }
     for entity_id in hurt {
         damage_event(broadcaster, encoder, entity_id, DamageKind::Explosion, None);
     }
@@ -182,12 +205,18 @@ fn explode<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 
 /// Anuncia lo que hicieron los proyectiles y deja el daño a los jugadores tocados.
 fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
     players: &P,
     broadcaster: &B,
     encoder: &E,
     events: &ProjectileEvents,
     kind_of: &dyn Fn(i32) -> Option<MobKind>,
 ) {
+    let pvp = world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .game_rules()
+        .bool("pvp");
     for projectile in &events.moved {
         sync_projectile(broadcaster, encoder, projectile);
     }
@@ -215,6 +244,11 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         );
     }
     for hit in &events.player_hits {
+        if !pvp
+            && matches!(hit.projectile.shooter, Shooter::Player(shooter) if shooter != hit.player)
+        {
+            continue;
+        }
         let Some(victim) = players.get(hit.player) else {
             continue;
         };

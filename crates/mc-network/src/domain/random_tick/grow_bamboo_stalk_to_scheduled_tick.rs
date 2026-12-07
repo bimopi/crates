@@ -109,6 +109,9 @@ fn lava_flammable<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> bo
 
 /// `LavaFluid.randomTick`: la lava prende fuego cerca de lo inflamable.
 fn lava_sets_fire<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) {
+    if !level.can_spread_fire_around(position) {
+        return;
+    }
     let passes = level.random().next_int(3);
     if passes > 0 {
         let mut target = position;
@@ -120,7 +123,7 @@ fn lava_sets_fire<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) {
                 return;
             }
             let state = level.state(target);
-            if state == BLOCK_STATE_AIR {
+            if level.is_empty(target) {
                 let flammable = Facing::ALL
                     .into_iter()
                     .any(|dir| lava_flammable(level, dir.step(target)));
@@ -190,7 +193,7 @@ fn cane_can_survive<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> 
 fn cactus_can_survive<L: BlockLevel + ?Sized>(level: &L, position: BlockCoord) -> bool {
     for dir in Facing::HORIZONTAL {
         let side = level.state(dir.step(position));
-        if side != BLOCK_STATE_AIR && !fluid::is_fluid(side) && dampening(side) == 15 {
+        if !super::heightmap::is_air(side) && !fluid::is_fluid(side) && dampening(side) == 15 {
             return false;
         }
         if fluid::is_lava(side) {

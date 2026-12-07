@@ -52,14 +52,14 @@ where
         world.passage_clear(from, to)
     }
 
-    fn placement_blocked(&self, target: BlockCoord) -> bool {
-        let Some((x, y, z)) = self.feet() else {
-            return false;
-        };
-        self.world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .placement_hits_body(x, y, z, target)
+    fn placement_blocked(&self, target: BlockCoord, state: i32) -> bool {
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        for player in self.entities.snapshot() {
+            if world.placement_state_hits_body(player.x, player.y, player.z, target, state) {
+                return true;
+            }
+        }
+        false
     }
 
     fn correct_position(

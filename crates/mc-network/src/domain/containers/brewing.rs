@@ -63,9 +63,22 @@ fn is_brewable(recipes: &Recipes, entity: &BlockEntity) -> bool {
     !reagent.is_empty() && (0..3).any(|slot| brew(recipes, entity.items[slot], reagent).is_some())
 }
 
+/// Resultado de un tic del soporte de pociones.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct BrewingTick {
+    pub changed: bool,
+    /// Resto del ingrediente (p. ej. frasco vacío del aliento de dragón) si no cupo en la casilla.
+    pub dropped: Option<ItemStack>,
+}
+
 /// Un tic del soporte. Devuelve si cambió algo.
 pub fn tick(entity: &mut BlockEntity, recipes: &Recipes) -> bool {
-    let mut changed = false;
+    tick_with_drops(entity, recipes).changed
+}
+
+/// Un tic del soporte devolviendo también los restos que no caben en la casilla del ingrediente.
+pub fn tick_with_drops(entity: &mut BlockEntity, recipes: &Recipes) -> BrewingTick {
+    let mut out = BrewingTick::default();
     let fuel = entity.items[4];
     if entity.brewing.fuel <= 0
         && item_name(fuel.item_id) == Some("blaze_powder")
@@ -73,7 +86,7 @@ pub fn tick(entity: &mut BlockEntity, recipes: &Recipes) -> bool {
     {
         entity.brewing.fuel = BLAZE_POWDER_USES;
         entity.items[4] = fuel.shrink(1);
-        changed = true;
+        out.changed = true;
     }
     let brewable = is_brewable(recipes, entity);
     let reagent = entity.items[3];
@@ -93,19 +106,23 @@ pub fn tick(entity: &mut BlockEntity, recipes: &Recipes) -> bool {
             let left = reagent.shrink(1);
             entity.items[3] = match (left.is_empty(), remainder) {
                 (true, Some(remainder)) => remainder,
+                (false, Some(remainder)) => {
+                    out.dropped = Some(remainder);
+                    left
+                }
                 _ => left,
             };
         } else if !brewable || reagent.item_id != entity.brewing.ingredient {
             entity.brewing.brew_time = 0;
         }
-        changed = true;
+        out.changed = true;
     } else if brewable && entity.brewing.fuel > 0 {
         entity.brewing.fuel -= 1;
         entity.brewing.brew_time = BREWING_TIME;
         entity.brewing.ingredient = reagent.item_id;
-        changed = true;
+        out.changed = true;
     }
-    changed
+    out
 }
 
 #[cfg(test)]

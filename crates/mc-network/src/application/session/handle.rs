@@ -209,6 +209,7 @@ where
                 if let Ok(index) = usize::try_from(slot) {
                     if self.inventory.set_selected(index) {
                         self.using_item = None;
+                        self.breaking = None;
                         self.combat.attack_reset = Instant::now();
                         self.sync_equipment()?;
                     }
@@ -264,8 +265,12 @@ where
                 Ok(true)
             }
             ServerboundPacket::PlayerAbilities { flying } => {
-                self.flying = flying;
-                if flying {
+                // `ServerGamePacketListenerImpl.handlePlayerAbilities`: solo puede volar
+                // quien tiene `mayfly` (creativo o espectador); el espectador siempre vuela.
+                let spectator = self.server.game_mode == 3;
+                let may_fly = self.creative || spectator;
+                self.flying = if spectator { true } else { flying && may_fly };
+                if self.flying {
                     self.fall_distance = 0.0;
                 }
                 self.send_abilities()?;

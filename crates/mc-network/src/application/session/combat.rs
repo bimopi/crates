@@ -55,6 +55,8 @@ struct CombatState {
     using: Option<ItemUse>,
     /// El escudo no sirve hasta entonces (lo desactivó un hacha).
     shield_ready_at: Option<Instant>,
+    /// Enfriamiento de la perla de ender (`EnderpearlItem`: 20 tics).
+    pearl_ready_at: Option<Instant>,
     last_feet: Option<(f64, f64, f64)>,
     horizontal_speed_sq: f64,
     orb_clock: Instant,
@@ -77,6 +79,7 @@ impl CombatState {
             hurt_clock: now,
             using: None,
             shield_ready_at: None,
+            pearl_ready_at: None,
             last_feet: None,
             horizontal_speed_sq: 0.0,
             orb_clock: now,

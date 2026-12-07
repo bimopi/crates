@@ -260,6 +260,7 @@ pub fn tick_furnace(entity: &mut BlockEntity, kind: CookingKind, recipes: &Recip
                 // La esponja mojada deja un cubo de agua si había un cubo vacío de combustible.
                 if mc_registry::domain::item_registry::item_name(input.item_id)
                     == Some("wet_sponge")
+                    && entity.items[1].count == 1
                     && mc_registry::domain::item_registry::item_name(entity.items[1].item_id)
                         == Some("bucket")
                 {
@@ -355,6 +356,14 @@ fn insert_one(entity: &mut BlockEntity, stack: ItemStack, from_above: bool) -> b
             continue;
         }
         if matches!(entity.kind, ContainerBlock::Brewing) && !brewing::accepts(slot, stack) {
+            continue;
+        }
+        // `AbstractFurnaceBlockEntity.canPlaceItem`: solo un cubo vacío en la casilla de combustible.
+        if matches!(entity.kind, ContainerBlock::Furnace(_))
+            && slot == 1
+            && mc_registry::domain::item_registry::item_name(stack.item_id) == Some("bucket")
+            && !current.is_empty()
+        {
             continue;
         }
         if current.is_empty() {

@@ -94,13 +94,15 @@ mod tests {
 
     #[test]
     fn falling_three_blocks_is_safe_and_the_void_starts_below_the_world() {
+        // `LivingEntity.calculateFallDamage` en 26.3 usa `floor(distance + 1e-6 - 3.0)`.
         assert_eq!(fall_damage(3.0), 0.0);
+        assert_eq!(fall_damage(3.5), 0.0);
         assert_eq!(fall_damage(4.0), 1.0);
-        assert_eq!(fall_damage(5.5), 3.0);
+        assert_eq!(fall_damage(5.5), 2.0);
         assert_eq!(step_fall(0.0, 2.0, true), (0.0, 0.0));
         assert_eq!(step_fall(0.0, 5.0, true), (0.0, 2.0));
         assert_eq!(step_fall(4.0, 1.0, false), (5.0, 0.0));
-        assert_eq!(step_fall(4.5, 0.0, true), (0.0, 2.0));
+        assert_eq!(step_fall(4.5, 0.0, true), (0.0, 1.0));
         assert!(!in_void(-128.0));
         assert!(in_void(-128.1));
         assert!(!in_void(64.0));
@@ -191,5 +193,41 @@ mod tests {
         assert!(can_eat(&vitals, true));
         vitals.food = MAX_FOOD - 1;
         assert!(can_eat(&vitals, false));
+    }
+
+    #[test]
+    fn dig_speed_applies_haste_mining_fatigue_water_and_in_air() {
+        let pick = Some(1052); // pico de diamante
+        let base = break_time_of(1, Dig::bare(pick)).unwrap();
+        let mut haste = Dig::bare(pick);
+        haste.haste = Some(1); // Prisa II: x1.4
+        assert!(break_time_of(1, haste).unwrap() < base);
+
+        let mut fatigue = Dig::bare(pick);
+        fatigue.mining_fatigue = Some(0); // Fatiga I: x0.3
+        assert!(break_time_of(1, fatigue).unwrap() > base * 2);
+
+        let mut in_air = Dig::bare(pick);
+        in_air.in_air = true;
+        assert!(break_time_of(1, in_air).unwrap() >= base * 4);
+
+        let mut both = in_air;
+        both.underwater = true;
+        assert!(break_time_of(1, both).unwrap() > break_time_of(1, in_air).unwrap() * 3);
+    }
+
+    #[test]
+    fn natural_regeneration_rule_and_peaceful_recovery() {
+        let mut no_regen = Vitals::FULL;
+        no_regen.health = 10.0;
+        tick_vitals_with_rules(&mut no_regen, 80, 2, false);
+        assert_eq!(no_regen.health, 10.0);
+
+        let mut peaceful = Vitals::FULL;
+        peaceful.health = 10.0;
+        peaceful.food = 10;
+        tick_vitals_with_rules(&mut peaceful, 20, 0, true);
+        assert_eq!(peaceful.health, 11.0);
+        assert_eq!(peaceful.food, 11);
     }
 }

@@ -444,11 +444,16 @@ mod generation_tests {
     }
 
     #[test]
-    fn leaves_do_not_reset_a_fall() {
+    fn leaves_are_solid_and_short_grass_does_not_reset_a_fall() {
+        use super::super::foliage;
         let mut world = WorldState::flat();
+        // `LeavesBlock`: cubo sólido completo en vanilla, el jugador camina encima.
         assert!(world.set_block_state(BlockCoord::new(0, 64, 0), 294));
-        assert!(!world.supports_body(0.5, 65.0, 0.5));
-        assert!(world.supports_body(0.5, 64.0, 0.5));
+        assert!(world.supports_body(0.5, 65.0, 0.5));
+        // El pasto corto no tiene colisión y no frena la caída.
+        assert!(world.set_block_state(BlockCoord::new(1, 64, 0), foliage::SHORT_GRASS));
+        assert!(!world.supports_body(1.5, 65.0, 0.5));
+        assert!(world.supports_body(1.5, 64.0, 0.5));
     }
 
     #[test]

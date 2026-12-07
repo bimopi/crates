@@ -36,16 +36,22 @@ pub fn is_fluid(state: i32) -> bool {
     is_water(state) || is_lava(state)
 }
 
-/// Pérdida de nivel al fluir horizontalmente en el Overworld.
-/// El agua baja un nivel y la lava, dos, como `WaterFluid` y `LavaFluid`.
-pub fn drop_off(state: i32) -> i32 {
+/// Pérdida de nivel al fluir horizontalmente (`WaterFluid.getDropOff`, `LavaFluid.getDropOff`).
+/// En el Nether (`fast_lava`), la lava baja solo 1 nivel por bloque, como el agua.
+pub fn drop_off_in(state: i32, fast_lava: bool) -> i32 {
     if is_water(state) {
         1
     } else if is_lava(state) {
-        2
+        if fast_lava { 1 } else { 2 }
     } else {
         0
     }
+}
+
+/// Pérdida de nivel al fluir horizontalmente en el Overworld.
+/// El agua baja un nivel y la lava, dos, como `WaterFluid` y `LavaFluid`.
+pub fn drop_off(state: i32) -> i32 {
+    drop_off_in(state, false)
 }
 
 /// Base del fluido (89 agua, 105 lava), o 0 si no es un fluido.
@@ -88,6 +94,19 @@ pub fn with_level(state: i32, level: i32, falling: bool) -> i32 {
 /// bloque de arriba y `sides` los cuatro laterales. Devuelve el estado nuevo,
 /// o `None` si el fluido debe desaparecer (se seca).
 pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
+    settle_with_rules(state, above, BLOCK_STATE_AIR, sides, false, false)
+}
+
+/// Como `settle`, aplicando la conversión a fuente (`FlowingFluid.getNewLiquid`: 2+ fuentes
+/// horizontales con suelo sólido o fuente debajo) y el `drop_off` de lava rápida en el Nether.
+pub fn settle_with_rules(
+    state: i32,
+    above: i32,
+    below: i32,
+    sides: [i32; 4],
+    can_convert_to_source: bool,
+    fast_lava: bool,
+) -> Option<i32> {
     if !is_fluid(state) {
         return None;
     }
@@ -96,6 +115,19 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
         return Some(state);
     }
     let fluid = base(state);
+    let mut neighbour_sources = 0;
+    for side in sides {
+        if is_source(side) && base(side) == fluid {
+            neighbour_sources += 1;
+        }
+    }
+    if can_convert_to_source && neighbour_sources >= 2 {
+        let solid_below = below != BLOCK_STATE_AIR && !is_fluid(below);
+        let source_below = is_source(below) && base(below) == fluid;
+        if solid_below || source_below {
+            return Some(fluid);
+        }
+    }
     let mut feed = 8;
     let mut falling = false;
     if is_fluid(above) && base(above) == fluid {
@@ -111,7 +143,7 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
     }
     for side in sides {
         if is_fluid(side) && base(side) == fluid {
-            feed = feed.min(level(side) + lateral_loss(side));
+            feed = feed.min(level(side) + lateral_loss_in(side, fast_lava));
         }
     }
     if feed > 7 {
@@ -122,11 +154,11 @@ pub fn settle(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
 }
 
 /// Pérdida lateral aplicada tanto al emitir el flujo como al recalcular su destino.
-fn lateral_loss(source: i32) -> i32 {
+fn lateral_loss_in(source: i32, fast_lava: bool) -> i32 {
     if is_falling(source) {
         1
     } else {
-        drop_off(source)
+        drop_off_in(source, fast_lava)
     }
 }
 
@@ -152,6 +184,11 @@ pub fn lava_quenched(state: i32, above: i32, sides: [i32; 4]) -> Option<i32> {
 /// laterales, con el estado que les tocaría (solo si hoy están en aire).
 /// El índice 0 es la celda de abajo y 1..=4 las cuatro laterales.
 pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
+    spread_in(state, below, sides, false)
+}
+
+/// Como `spread`, con el `drop_off` de lava rápida en el Nether.
+pub fn spread_in(state: i32, below: i32, sides: [i32; 4], fast_lava: bool) -> Vec<(usize, i32)> {
     let mut out = Vec::new();
     // La lava que cae sobre agua deja piedra en esa celda y no la ocupa.
     if is_lava(state) && is_water(below) {
@@ -175,7 +212,7 @@ pub fn spread(state: i32, below: i32, sides: [i32; 4]) -> Vec<(usize, i32)> {
     }
     // Las laterales pierden nivel según el tipo de fluido, hasta el 7.
     let current = level(state);
-    let drop_off = lateral_loss(state);
+    let drop_off = lateral_loss_in(state, fast_lava);
     if current + drop_off <= 7 {
         for (index, side) in sides.iter().enumerate() {
             if *side == BLOCK_STATE_AIR {
@@ -310,5 +347,28 @@ mod tests {
         assert!(spread(WATER, 1, [LAVA, 1, 1, 1])
             .iter()
             .all(|(index, _)| *index != 1));
+    }
+
+    #[test]
+    fn two_adjacent_water_sources_convert_flowing_water_to_source_over_solid_or_source() {
+        let air = BLOCK_STATE_AIR;
+        // Dos fuentes adyacentes con piedra debajo -> fuente infinita (`FlowingFluid.getNewLiquid`).
+        assert_eq!(
+            settle_with_rules(WATER + 1, air, BLOCK_STATE_STONE, [WATER, WATER, air, air], true, false),
+            Some(WATER)
+        );
+        // Sin suelo sólido ni fuente debajo -> sigue fluyendo, no se convierte.
+        assert_eq!(
+            settle_with_rules(WATER + 1, air, air, [WATER, WATER, air, air], true, false),
+            Some(WATER + 1)
+        );
+        // Con la regla desactivada -> no se convierte.
+        assert_eq!(
+            settle_with_rules(WATER + 1, air, BLOCK_STATE_STONE, [WATER, WATER, air, air], false, false),
+            Some(WATER + 1)
+        );
+        // En el Nether la lava baja 1 nivel por bloque en vez de 2.
+        let nether_spread = spread_in(LAVA, BLOCK_STATE_STONE, [air; 4], true);
+        assert!(nether_spread.contains(&(1, LAVA + 1)));
     }
 }

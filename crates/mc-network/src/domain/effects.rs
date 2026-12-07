@@ -58,19 +58,24 @@ impl Effect {
     pub const SPEED: Effect = Effect(0);
     pub const SLOWNESS: Effect = Effect(1);
     pub const HASTE: Effect = Effect(2);
+    pub const MINING_FATIGUE: Effect = Effect(3);
     pub const STRENGTH: Effect = Effect(4);
     pub const INSTANT_HEALTH: Effect = Effect(5);
     pub const INSTANT_DAMAGE: Effect = Effect(6);
+    pub const JUMP_BOOST: Effect = Effect(7);
     pub const REGENERATION: Effect = Effect(9);
     pub const RESISTANCE: Effect = Effect(10);
     pub const FIRE_RESISTANCE: Effect = Effect(11);
     pub const WATER_BREATHING: Effect = Effect(12);
+    pub const BLINDNESS: Effect = Effect(14);
     pub const HUNGER: Effect = Effect(16);
     pub const WEAKNESS: Effect = Effect(17);
     pub const POISON: Effect = Effect(18);
     pub const WITHER: Effect = Effect(19);
     pub const ABSORPTION: Effect = Effect(21);
     pub const SATURATION: Effect = Effect(22);
+    pub const SLOW_FALLING: Effect = Effect(27);
+    pub const CONDUIT_POWER: Effect = Effect(28);
 
     pub fn name(self) -> Option<&'static str> {
         usize::try_from(self.0)
@@ -169,6 +174,9 @@ pub fn instant(effect: Effect, amplifier: i32) -> Option<Instant> {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ActiveEffects {
     effects: Vec<EffectInstance>,
+    /// Contador para los efectos infinitos (`MobEffectInstance.INFINITE_DURATION`),
+    /// evitando que Regeneración/Veneno/Wither infinitos se disparen cada tic.
+    tick_count: i32,
 }
 
 impl ActiveEffects {
@@ -241,13 +249,20 @@ impl ActiveEffects {
     pub fn tick(&mut self, health: f32, max_health: f32, absorption: f32) -> EffectTick {
         let mut out = EffectTick::default();
         let mut health = health;
+        let clock = self.tick_count;
+        self.tick_count = self.tick_count.wrapping_add(1);
         for active in &mut self.effects {
             // Vanilla mira el intervalo con los tics que quedan antes de bajarlos.
-            let count = active.duration;
+            // Si la duración es infinita, usa el contador interno para mantener el mismo ritmo.
+            let count = if active.is_infinite() {
+                clock
+            } else {
+                active.duration
+            };
             let amplifier = active.amplifier.clamp(0, 31);
             let every = |base: i32| {
                 let interval = base >> amplifier;
-                interval <= 0 || active.is_infinite() || count % interval == 0
+                interval <= 0 || count.rem_euclid(interval) == 0
             };
             let mut keep = true;
             match active.effect {

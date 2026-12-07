@@ -109,6 +109,31 @@ where
             }
             return drops;
         }
+        // `AbstractFurnaceBlockEntity.preRemoveSideEffects`: al romper un horno cae su XP acumulada.
+        if entity.furnace.stored_xp > 0.0 {
+            let roll = self.phase6.next_float();
+            let points = crate::domain::containers::experience::furnace_experience(
+                1,
+                entity.furnace.stored_xp,
+                roll,
+            );
+            if points > 0 {
+                let entities = self.entities;
+                let at = (
+                    f64::from(position.x) + 0.5,
+                    f64::from(position.y) + 0.5,
+                    f64::from(position.z) + 0.5,
+                );
+                let orbs = self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .award_experience(at, points, || entities.allocate_entity_id());
+                for orb in orbs {
+                    let _ = self.broadcast_packet(&orb_packet(&orb));
+                }
+            }
+        }
         drops.extend(entity.items.into_iter().filter(|stack| !stack.is_empty()));
         drops
     }
@@ -128,7 +153,7 @@ where
                 let entities = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 positions.iter().all(|position| entities.get(self.dimension, *position).is_some())
             }),
-            _ => self.block_state(anchor) != BLOCK_STATE_AIR,
+            _ => !crate::domain::heightmap::is_air(self.block_state(anchor)),
         };
         let near = self.feet().is_some_and(|(x, y, z)| {
             let dx = x - (f64::from(anchor.x) + 0.5);
@@ -226,6 +251,7 @@ where
     /// `AnvilMenu.onTake`: un 12 % de las veces el yunque se estropea un grado.
     fn wear_anvil(&mut self) -> Result<(), SessionError> {
         if self.creative {
+            self.sound_here("minecraft:block.anvil.use", SoundSource::Blocks, 1.0)?;
             return Ok(());
         }
         let Some(gameplay) = self.gameplay else {
@@ -235,6 +261,7 @@ where
             return Ok(());
         };
         if self.phase6.next_float() >= 0.12 {
+            self.sound_here("minecraft:block.anvil.use", SoundSource::Blocks, 1.0)?;
             return Ok(());
         }
         let state = self.block_state(position);
@@ -243,6 +270,7 @@ where
             Some("chipped_anvil") => "damaged_anvil",
             _ => {
                 self.change_block(position, BLOCK_STATE_AIR)?;
+                self.sound_here("minecraft:block.anvil.destroy", SoundSource::Blocks, 1.0)?;
                 return self.close_open_menu(true);
             }
         };
@@ -254,6 +282,7 @@ where
         {
             self.change_block(position, next)?;
         }
+        self.sound_here("minecraft:block.anvil.use", SoundSource::Blocks, 1.0)?;
         Ok(())
     }
 

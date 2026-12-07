@@ -114,10 +114,20 @@ impl BlockEntities {
                 if stack.is_empty() {
                     continue;
                 }
-                let inserted = self
-                    .map
-                    .get_mut(&target)
-                    .is_some_and(|entity| insert_one(entity, *stack, from_above));
+                let inserted = self.map.get_mut(&target).is_some_and(|entity| {
+                    let was_empty = entity.is_empty();
+                    let ok = insert_one(entity, *stack, from_above);
+                    // `HopperBlockEntity.tryMoveInItem`: una tolva vacía que recibe un objeto
+                    // espera antes de empujarlo, para que no cruce una cadena entera en un tic.
+                    if ok
+                        && was_empty
+                        && entity.kind == ContainerBlock::Hopper
+                        && entity.hopper_cooldown <= HOPPER_COOLDOWN
+                    {
+                        entity.hopper_cooldown = HOPPER_COOLDOWN;
+                    }
+                    ok
+                });
                 if inserted {
                     if let Some(hopper) = self.map.get_mut(&key) {
                         hopper.items[slot] = stack.shrink(1);

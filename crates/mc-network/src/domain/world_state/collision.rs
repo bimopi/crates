@@ -11,10 +11,11 @@ impl WorldState {
                     return false;
                 }
                 let state = self.block_state(cell);
-                if super::foliage::passes_through(state) {
-                    return false;
-                }
-                let shapes = COLLISION_INDICES.get(state as usize)
+                // `COLLISION_INDICES` ya tiene la forma exacta de cada uno de los 35.723 estados
+                // de vanilla (`BlockBehaviour.getCollisionShape`): hojas, bambú y alfombra de
+                // musgo sí colisionan; pasto, flores y fluidos no.
+                let shapes = COLLISION_INDICES
+                    .get(state as usize)
                     .map_or(COLLISION_SHAPES[1], |&i| COLLISION_SHAPES[usize::from(i)]);
                 let (x, y, z) = (f64::from(cell.x), f64::from(cell.y), f64::from(cell.z));
                 shapes.iter().any(|b| {
@@ -106,22 +107,17 @@ impl WorldState {
         )
     }
 
-    /// El agua y la lava no frenan al jugador: se entra y se ahoga o se quema.
+    /// Usa la forma de colisión exacta del estado (`COLLISION_SHAPES`) para decidir si
+    /// frena rayos de explosión o movimiento.
     fn blocks_movement(&self, position: BlockCoord) -> bool {
         if !is_in_world(position.y) {
             return false;
         }
         let state = self.block_state(position);
-        state != BLOCK_STATE_AIR
-            && !fluid::is_fluid(state)
-            && !super::foliage::passes_through(state)
-            && !super::block_state::block(state).is_some_and(|block| {
-                matches!(block.name, "leaf_litter" | "short_dry_grass" | "tall_dry_grass"
-                    | "short_grass" | "tall_grass" | "redstone_wire" | "lever"
-                    | "repeater" | "comparator" | "tripwire" | "tripwire_hook")
-                    || block.name.ends_with("_button")
-                    || block.name.ends_with("_pressure_plate")
-            })
+        let shapes = COLLISION_INDICES
+            .get(state as usize)
+            .map_or(COLLISION_SHAPES[1], |&i| COLLISION_SHAPES[usize::from(i)]);
+        !shapes.is_empty()
     }
 
     /// Hay un bloque que se puede pisar justo bajo los pies. Pararse en y=64 cuenta;
@@ -169,6 +165,26 @@ impl WorldState {
     }
 
     pub fn placement_hits_body(&self, x: f64, y: f64, z: f64, block: BlockCoord) -> bool {
+        self.placement_state_hits_body(x, y, z, block, BLOCK_STATE_STONE)
+    }
+
+    /// `BlockItem.canPlace` (`level.isUnobstructed`): comprueba la forma de colisión real
+    /// del estado que se coloca contra el cuerpo. Antorchas, botones, polvo de redstone o
+    /// flores no tienen colisión y sí se pueden colocar donde está el jugador.
+    pub fn placement_state_hits_body(
+        &self,
+        x: f64,
+        y: f64,
+        z: f64,
+        block: BlockCoord,
+        state: i32,
+    ) -> bool {
+        let shapes = COLLISION_INDICES
+            .get(state as usize)
+            .map_or(COLLISION_SHAPES[1], |&i| COLLISION_SHAPES[usize::from(i)]);
+        if shapes.is_empty() {
+            return false;
+        }
         let min_x = x - PLAYER_HALF_WIDTH + BOX_INSET;
         let min_y = y + BOX_INSET;
         let min_z = z - PLAYER_HALF_WIDTH + BOX_INSET;
@@ -178,12 +194,14 @@ impl WorldState {
         let block_x = f64::from(block.x);
         let block_y = f64::from(block.y);
         let block_z = f64::from(block.z);
-        min_x < block_x + 1.0
-            && max_x > block_x
-            && min_y < block_y + 1.0
-            && max_y > block_y
-            && min_z < block_z + 1.0
-            && max_z > block_z
+        shapes.iter().any(|b| {
+            min_x < block_x + b[3]
+                && max_x > block_x + b[0]
+                && min_y < block_y + b[4]
+                && max_y > block_y + b[1]
+                && min_z < block_z + b[5]
+                && max_z > block_z + b[2]
+        })
     }
 
     fn is_solid(&self, position: BlockCoord) -> bool {

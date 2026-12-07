@@ -2,7 +2,7 @@
 /// Luz de los chunks que dependen de estas celdas, sin repetir. Usa la caché del mundo
 /// y la calcula en paralelo (`prefill_light`), en vez de recalcular 9 chunks enteros
 /// por cada bloque.
-fn lights_for(
+pub(crate) fn lights_for(
     world: &mut WorldState,
     positions: impl Iterator<Item = BlockCoord>,
 ) -> Vec<((i32, i32), light::ChunkLight)> {
@@ -44,7 +44,7 @@ fn announce_drop<B: Broadcaster, E: JsonEncoder>(broadcaster: &B, encoder: &E, d
 }
 
 /// Manda la luz ya calculada, con el mundo ya libre.
-fn send_lights<B: Broadcaster, E: JsonEncoder>(
+pub(crate) fn send_lights<B: Broadcaster, E: JsonEncoder>(
     broadcaster: &B,
     encoder: &E,
     lights: Vec<((i32, i32), light::ChunkLight)>,
@@ -149,15 +149,16 @@ pub fn tick_clock<B: Broadcaster, E: JsonEncoder>(
     broadcaster: &B,
     encoder: &E,
 ) {
-    let time = {
+    let (advanced, time) = {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
         // Regla `advance_time`: con ella apagada la hora se queda quieta.
-        if guard.game_rules().bool("advance_time") {
+        let advance = guard.game_rules().bool("advance_time");
+        if advance {
             guard.advance_time(1);
         }
-        guard.time()
+        (advance, guard.time())
     };
-    if time % 20 == 0 {
+    if advanced && time % 20 == 0 {
         send(
             broadcaster,
             encoder,
@@ -230,10 +231,9 @@ fn merge_explosion_loot(
     mut stack: ItemStack,
 ) {
     for (_, existing) in loot.iter_mut() {
-        if existing.same_item_components(stack)
-            && existing.count < EXPLOSION_MERGE_LIMIT.min(existing.max_stack_size())
-        {
-            let moved = (EXPLOSION_MERGE_LIMIT - existing.count).min(stack.count);
+        let limit = EXPLOSION_MERGE_LIMIT.min(existing.max_stack_size());
+        if existing.same_item_components(stack) && existing.count < limit {
+            let moved = (limit - existing.count).min(stack.count);
             existing.count += moved;
             stack.count -= moved;
             if stack.count <= 0 {

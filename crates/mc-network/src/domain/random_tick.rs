@@ -100,9 +100,15 @@ pub fn random_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, 
         }
         "ice" => {
             // El hielo es translúcido: en vanilla frena la luz en 1 (`getLightDampening`).
+            // En el Nether el agua se evapora al derretirse (`IceBlock.melt`).
             let (_, block) = level.light(position);
             if i32::from(block) > 11 - 1 {
-                level.set(position, fluid::WATER);
+                let melted = if level.dimension() == super::dimensions::Dimension::Nether {
+                    BLOCK_STATE_AIR
+                } else {
+                    fluid::WATER
+                };
+                level.set(position, melted);
             }
         }
         "snow" => {

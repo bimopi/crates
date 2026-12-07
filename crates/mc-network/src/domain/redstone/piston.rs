@@ -92,7 +92,7 @@ fn is_pushable<L: BlockLevel + ?Sized>(
     if !level.in_world(position) {
         return false;
     }
-    if state == BLOCK_STATE_AIR {
+    if super::super::heightmap::is_air(state) {
         return true;
     }
     if direction == Facing::Down && position.y == MIN_Y {
@@ -195,7 +195,7 @@ impl Resolver {
         direction: Facing,
     ) -> bool {
         let mut next_state = level.state(start);
-        if next_state == BLOCK_STATE_AIR {
+        if super::super::heightmap::is_air(next_state) {
             return true;
         }
         if !is_pushable(
@@ -219,7 +219,7 @@ impl Resolver {
             let pos = relative(start, self.push_direction.opposite(), block_count);
             let previous = next_state;
             next_state = level.state(pos);
-            if next_state == BLOCK_STATE_AIR
+            if super::super::heightmap::is_air(next_state)
                 || !can_stick(previous, next_state)
                 || !is_pushable(
                     level,
@@ -261,7 +261,7 @@ impl Resolver {
                 return true;
             }
             next_state = level.state(pos);
-            if next_state == BLOCK_STATE_AIR {
+            if super::super::heightmap::is_air(next_state) {
                 return true;
             }
             if !is_pushable(

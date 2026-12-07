@@ -27,8 +27,7 @@ pub fn step_primed<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     step_primed_with_drops(world, players, broadcaster, encoder, None);
 }
 
-/// Como `step_primed`, y los bloques destruidos sueltan su botín de explosión
-/// (cada objeto sobrevive con probabilidad `1 / radio`, como en vanilla).
+/// Como `step_primed`, y los bloques destruidos sueltan su botín de explosión.
 pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
     players: &P,
@@ -36,9 +35,26 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
     encoder: &E,
     block_drops: Option<&dyn BlockDrops>,
 ) {
-    let players_nearby = players.snapshot();
+    step_primed_for(world, players, &|_| true, broadcaster, encoder, block_drops);
+}
+
+/// Como `step_primed_with_drops`, filtrando a los jugadores de esta dimensión (`here`)
+/// para que una explosión del overworld no dañe a quien está en el Nether o el End.
+pub fn step_primed_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
+    world: &Mutex<WorldState>,
+    players: &P,
+    here: &dyn Fn(i32) -> bool,
+    broadcaster: &B,
+    encoder: &E,
+    block_drops: Option<&dyn BlockDrops>,
+) {
+    let mut players_nearby = players.snapshot();
+    players_nearby.retain(|player| here(player.entity_id));
     let mut player_damage = Vec::new();
     let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+    let tnt_explodes = guard.game_rules().bool("tnt_explodes");
+    let drop_decay = guard.game_rules().bool("tnt_explosion_drop_decay");
+    let block_drops_enabled = guard.game_rules().bool("block_drops");
     let mut moved = Vec::new();
     let mut detonating = Vec::new();
     for index in 0..guard.primed().len() {
@@ -59,7 +75,7 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
         } else {
             let before = primed.body;
             tnt::step(&mut primed.body, |cell| {
-                guard.block_state(cell) != BLOCK_STATE_AIR
+                crate::domain::heightmap::blocks_motion(guard.block_state(cell))
             });
             if (before.x, before.y, before.z) != (primed.body.x, primed.body.y, primed.body.z) {
                 moved.push((primed.entity_id, primed.body));
@@ -75,6 +91,9 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
         guard
             .primed_mut()
             .retain(|other| other.entity_id != primed.entity_id);
+        if !tnt_explodes {
+            continue;
+        }
         let centre = blast_centre(&primed.body);
         let at = (primed.body.x, primed.body.y + 0.5, primed.body.z);
         for player in &players_nearby {
@@ -110,18 +129,20 @@ pub fn step_primed_with_drops<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>
                 }
             } else if tnt::destructible(state) && guard.set_block_state(cell, BLOCK_STATE_AIR) {
                 updates.push((cell, BLOCK_STATE_AIR));
-                if let Some(tables) = block_drops {
-                    let neighbour =
-                        |dx: i32, dy: i32, dz: i32| guard.block_state(cell.offset((dx, dy, dz)));
-                    let stacks = tables.drops(&BlockBreak {
-                        state,
-                        held_item: None,
-                        explosion_radius: Some(tnt::RADIUS as f32),
-                        by_entity: false,
-                        neighbour: &neighbour,
-                    });
-                    for stack in stacks.into_iter().flatten() {
-                        merge_explosion_loot(&mut loot, cell, stack);
+                if block_drops_enabled {
+                    if let Some(tables) = block_drops {
+                        let neighbour =
+                            |dx: i32, dy: i32, dz: i32| guard.block_state(cell.offset((dx, dy, dz)));
+                        let stacks = tables.drops(&BlockBreak {
+                            state,
+                            held_item: None,
+                            explosion_radius: drop_decay.then_some(tnt::RADIUS as f32),
+                            by_entity: false,
+                            neighbour: &neighbour,
+                        });
+                        for stack in stacks.into_iter().flatten() {
+                            merge_explosion_loot(&mut loot, cell, stack);
+                        }
                     }
                 }
             }
@@ -311,6 +332,13 @@ pub fn tick_falling<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             },
         );
     }
+    if !events.placed.is_empty() {
+        let lights = {
+            let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            lights_for(&mut guard, events.placed.iter().map(|(position, _)| *position))
+        };
+        send_lights(broadcaster, encoder, lights);
+    }
     let mut chained = Vec::new();
     if !events.pending.is_empty() {
         let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
@@ -343,13 +371,21 @@ pub fn tick_fluids<B: Broadcaster, E: JsonEncoder>(
 ) {
     let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
     let changes = guard.step_fluids();
+    let mut light_positions = Vec::new();
     for (position, state) in changes {
         send(
             broadcaster,
             encoder,
             &ClientboundPacket::BlockUpdate { position, state },
         );
+        light_positions.push(position);
     }
+    if light_positions.is_empty() {
+        return;
+    }
+    let lights = lights_for(&mut guard, light_positions.into_iter());
+    drop(guard);
+    send_lights(broadcaster, encoder, lights);
 }
 
 /// Revisa los bloques que perdieron soporte, anuncia las roturas en cadena y deja
@@ -385,6 +421,9 @@ pub fn tick_neighbor_updates_with_drops<B: Broadcaster, E: JsonEncoder, P: Playe
             },
         );
         light_positions.push(update.position);
+        if !guard.game_rules().bool("block_drops") {
+            continue;
+        }
         let stacks: Vec<ItemStack> = match block_drops {
             Some(tables) => {
                 let at = update.position;

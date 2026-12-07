@@ -98,11 +98,19 @@ where
             let supported = neighbor_updates::supports_door(
                 self.block_state(lower_position.offset((0, -1, 0))),
             );
-            if self.block_state(lower_position) != BLOCK_STATE_AIR
-                || self.block_state(upper_position) != BLOCK_STATE_AIR
+            let replaceable = |s: i32| {
+                s == BLOCK_STATE_AIR
+                    || fluid::is_fluid(s)
+                    || crate::domain::block_state::in_tag(
+                        s,
+                        crate::domain::block_state::tag::REPLACEABLE,
+                    )
+            };
+            if !replaceable(self.block_state(lower_position))
+                || !replaceable(self.block_state(upper_position))
                 || !supported
-                || self.placement_blocked(lower_position)
-                || self.placement_blocked(upper_position)
+                || self.placement_blocked(lower_position, lower)
+                || self.placement_blocked(upper_position, upper)
                 || self.place_cancelled(lower_position, lower)
                 || self.place_cancelled(upper_position, upper)
             {
@@ -149,7 +157,15 @@ where
         } else if let Some(double) = placement_rules::merge_slab(adjacent_state, state, None, hit_y) {
             (adjacent, double)
         } else {
-            if crate::domain::block_state::name(adjacent_state).ends_with("_slab") {
+            // `BlockPlaceContext.canPlace`: la casilla destino debe ser reemplazable (aire,
+            // fluido o `#minecraft:replaceable`); antes se sobrescribía cualquier bloque sólido.
+            let adjacent_replaceable = adjacent_state == BLOCK_STATE_AIR
+                || fluid::is_fluid(adjacent_state)
+                || crate::domain::block_state::in_tag(
+                    adjacent_state,
+                    crate::domain::block_state::tag::REPLACEABLE,
+                );
+            if !adjacent_replaceable {
                 return self.resend_block(adjacent);
             }
             (adjacent, state)
@@ -161,7 +177,7 @@ where
             self.block_state(near)
         })
         .is_none();
-        if self.placement_blocked(target) || !has_support {
+        if self.placement_blocked(target, state) || !has_support {
             return self.resend_block(target);
         }
         let state = self.adjust_placement(target, state)?;
@@ -192,11 +208,20 @@ where
         if self.change_block(position, BLOCK_STATE_AIR)? {
             // Como `ServerPlayerGameMode.destroyBlock`: sin la herramienta correcta no
             // hay botín ni cansancio; con ella decide la tabla de botín del bloque.
+            let block_drops_rule = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .game_rules()
+                .bool("block_drops");
             let can_harvest = !self.creative && survival::can_harvest(state, held_item);
-            let harvested = if can_harvest {
+            let harvested = if can_harvest && block_drops_rule {
                 self.note_exhaustion(0.005)?;
                 self.harvest_drops(position, state, held_item)
             } else {
+                if can_harvest {
+                    self.note_exhaustion(0.005)?;
+                }
                 Vec::new()
             };
             // El contenido de los contenedores cae siempre (también en creativo).

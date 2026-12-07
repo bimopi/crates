@@ -222,23 +222,24 @@ fn anvil_result(menu: &mut Menu, env: &MenuEnv) -> ItemStack {
         }
     }
     let current_name = input.custom_name().and_then(|text| text.plain_text());
-    match state.anvil_name.as_deref().map(str::trim) {
-        Some(name) if !name.is_empty() => {
+    match state.anvil_name.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => {
             let shown = current_name.clone().unwrap_or_default();
-            if state.anvil_name.as_deref() != Some(shown.as_str()) || current_name.is_none() {
+            if raw != shown.as_str() || current_name.is_none() {
                 naming_cost = 1;
                 price += 1;
-                let name = state.anvil_name.clone().unwrap_or_default();
-                result = result.with_custom_name(Some(Text::plain(&name)));
+                result = result.with_custom_name(Some(Text::plain(raw)));
             }
         }
-        _ => {
+        Some(_) => {
             if input.custom_name().is_some() {
                 naming_cost = 1;
                 price += 1;
                 result = result.with_custom_name(None);
             }
         }
+        // Sin `RenameItem` todavía: conservar el nombre actual sin borrarlo ni cobrarlo.
+        None => {}
     }
     let final_price = if price <= 0 {
         0

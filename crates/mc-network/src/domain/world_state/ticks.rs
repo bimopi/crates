@@ -61,6 +61,7 @@ pub struct BlockTickEvents {
 /// El mundo visto por la simulación de bloques.
 struct WorldLevel<'a> {
     world: &'a mut WorldState,
+    players: &'a [(f64, f64)],
     entities: &'a [EntityFeet],
     darken: i32,
     raining: bool,
@@ -130,6 +131,30 @@ impl super::level::BlockLevel for WorldLevel<'_> {
 
     fn simulates(&self, position: BlockCoord) -> bool {
         self.world.is_simulated(position)
+    }
+
+    fn dimension(&self) -> super::dimensions::Dimension {
+        self.world.dimension
+    }
+
+    fn can_spread_fire_around(&self, position: BlockCoord) -> bool {
+        let radius = self.world.game_rules.int("fire_spread_radius_around_player");
+        if radius < 0 {
+            return true;
+        }
+        if radius == 0 {
+            return false;
+        }
+        let max_sq = f64::from(radius) * f64::from(radius);
+        let (x, z) = (f64::from(position.x) + 0.5, f64::from(position.z) + 0.5);
+        self.players.iter().any(|&(px, pz)| {
+            let (dx, dz) = (px - x, pz - z);
+            dx * dx + dz * dz <= max_sq
+        })
+    }
+
+    fn tnt_explodes(&self) -> bool {
+        self.world.game_rules.bool("tnt_explodes")
     }
 }
 
@@ -210,6 +235,9 @@ impl WorldState {
     /// ¿Le cae la lluvia a la casilla? Cielo abierto y bioma con lluvia, sin mirar si
     /// llueve ahora (`isRainingAt` sin el clima).
     pub fn open_to_rain(&self, position: BlockCoord) -> bool {
+        if self.dimension != super::dimensions::Dimension::Overworld {
+            return false;
+        }
         let column = self.column_at(position.x, position.z);
         let name = column.biome.registry_name();
         if column.biome.snowy() || DRY_BIOMES.contains(&name) {
@@ -221,7 +249,9 @@ impl WorldState {
         let top = (MIN_Y + WORLD_HEIGHT as i32 - 1).min(position.y + RAIN_ROOF_SCAN);
         for y in position.y + 1..=top {
             let state = self.block_state(BlockCoord::new(position.x, y, position.z));
-            if state != BLOCK_STATE_AIR && !super::foliage::passes_through(state) || fluid::is_fluid(state) {
+            if (!super::heightmap::is_air(state) && !super::foliage::passes_through(state))
+                || fluid::is_fluid(state)
+            {
                 return false;
             }
         }
@@ -257,10 +287,12 @@ impl WorldState {
     /// aleatorios de los chunks que rodean a `players` (x, z).
     pub fn step_blocks(&mut self, players: &[(f64, f64)], entities: &[EntityFeet]) -> BlockTickEvents {
         let darken = super::level::sky_darken(self.time, self.weather);
-        let raining = self.weather != weather::CLEAR;
+        let raining =
+            self.dimension == super::dimensions::Dimension::Overworld && self.weather != weather::CLEAR;
         let candidates = self.random_tick_candidates(players);
         let mut level = WorldLevel {
             world: self,
+            players,
             entities,
             darken,
             raining,
@@ -298,6 +330,10 @@ impl WorldState {
     /// Las celdas que eligen los ticks aleatorios este tic: `RANDOM_TICK_SPEED` por
     /// sección de cada chunk cercano, quedándose solo con las que tienen tick.
     fn random_tick_candidates(&mut self, players: &[(f64, f64)]) -> Vec<BlockCoord> {
+        let speed = self.game_rules.int("random_tick_speed").max(0) as usize;
+        if speed == 0 || players.is_empty() {
+            return Vec::new();
+        }
         let mut chunks = HashSet::new();
         for &(x, z) in players {
             let (center_x, center_z) = (chunk_coord(x), chunk_coord(z));
@@ -326,7 +362,7 @@ impl WorldState {
             };
             let edits = self.chunk_overrides.get(&chunk);
             for section in 0..SECTION_COUNT {
-                for _ in 0..super::random_tick::RANDOM_TICK_SPEED {
+                for _ in 0..speed {
                     let pick = random.next_int(4096) as usize;
                     // Mismo orden que el terreno y las ediciones: altura·256 + z·16 + x.
                     let index = section * 4096 + pick;

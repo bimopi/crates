@@ -115,8 +115,8 @@ pub fn tick_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             .find(|(entity, _)| *entity == id)
             .map(|(_, kind)| *kind)
     };
-    publish_mobs(world, players, broadcaster, encoder, &mob_events, loot);
-    publish_projectiles(players, broadcaster, encoder, &projectile_events, &kind_of);
+    publish_mobs(world, players, here, broadcaster, encoder, &mob_events, loot);
+    publish_projectiles(world, players, broadcaster, encoder, &projectile_events, &kind_of);
     publish_orbs(broadcaster, encoder, &orb_events);
     publish_end(world, players, broadcaster, encoder, &end_events);
 }
@@ -125,6 +125,7 @@ pub fn tick_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     world: &Mutex<WorldState>,
     players: &P,
+    here: &dyn Fn(i32) -> bool,
     broadcaster: &B,
     encoder: &E,
     events: &MobEvents,
@@ -201,7 +202,7 @@ fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         award(world, players, broadcaster, encoder, (x, y, z), points);
     }
     for explosion in &events.explosions {
-        explode(world, players, broadcaster, encoder, explosion, loot.blocks);
+        explode(world, players, here, broadcaster, encoder, explosion, loot.blocks);
     }
     for (entity_id, event) in &events.entity_events {
         send(
@@ -334,6 +335,14 @@ fn bury<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             event: combat_packets::EVENT_DEATH,
         }),
     );
+    let mob_drops = world
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .game_rules()
+        .bool("mob_drops");
+    if !mob_drops {
+        return;
+    }
     let killer = death.killer.and_then(|id| players.get(id));
     let weapon = killer
         .as_ref()

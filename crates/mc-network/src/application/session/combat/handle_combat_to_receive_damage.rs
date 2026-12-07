@@ -124,7 +124,8 @@ where
             strength,
             sprinting: self.combat.sprinting,
             on_ground: self.sent_on_ground,
-            falling: self.fall_distance > 0.0,
+            // `Player.canCriticalAttack`: Ceguera impide los golpes críticos.
+            falling: self.fall_distance > 0.0 && self.combat.effects.get(Effect::BLINDNESS).is_none(),
             in_water,
             horizontal_speed_sq: self.combat.horizontal_speed_sq,
         };
@@ -185,9 +186,18 @@ where
                 _ => false,
             }
         } else if let Some(other) = player {
-            if self.entities.is_vulnerable(other.entity_id) {
+            let pvp = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .game_rules()
+                .bool("pvp");
+            if pvp && self.entities.is_vulnerable(other.entity_id) {
+                let Some(amount) = self.damage_event(other.entity_id, Some(self.entity_id), outcome.damage) else {
+                    return self.sound_here("minecraft:entity.player.attack.nodamage", SoundSource::Players, 1.0);
+                };
                 let mut damage = PlayerDamage::new(
-                    outcome.damage,
+                    amount,
                     format!("{} fue asesinado por {}", other.name, self.player_name),
                 )
                 .with_kind(DamageKind::PlayerAttack);
@@ -227,6 +237,13 @@ where
                 "minecraft:entity.player.attack.weak"
             };
             self.sound_here(name, SoundSource::Players, 1.0)?;
+        }
+        if enchant_bonus > 0.0 {
+            // `ClientboundAnimatePacket.MAGIC_CRITICAL_HIT` (= 2 en 26.3).
+            self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::Animate {
+                entity_id: target_id,
+                action: 2,
+            }))?;
         }
         if !self.creative && weapon.wear_per_attack > 0 {
             let slot = inventory::HOTBAR_MENU_START + self.inventory.selected();

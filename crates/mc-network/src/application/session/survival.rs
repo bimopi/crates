@@ -34,11 +34,16 @@ where
         from: (f64, f64, f64),
         to: (f64, f64, f64),
     ) -> Result<(), SessionError> {
-        if self.creative || self.flying || self.dead {
+        if self.creative
+            || self.flying
+            || self.dead
+            || self.combat.effects.get(Effect::SLOW_FALLING).is_some()
+        {
             self.fall_distance = 0.0;
             return Ok(());
         }
         let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        let fall_damage_rule = world.game_rules().bool("fall_damage");
         if world.body_in_water(to.0, to.1, to.2) || world.body_in_lava(to.0, to.1, to.2) {
             drop(world);
             self.fall_distance = 0.0;
@@ -46,11 +51,23 @@ where
         }
         let supported = world.supports_body(to.0, to.1, to.2);
         drop(world);
+        let safe_distance = survival::SAFE_FALL_DISTANCE
+            + self
+                .combat
+                .effects
+                .amplifier(Effect::JUMP_BOOST)
+                .map_or(0.0, |amp| (amp.max(0) + 1) as f32);
         let descended = (from.1 - to.1) as f32;
-        let (distance, damage) = survival::step_fall(self.fall_distance, descended, supported);
+        let (distance, damage) =
+            survival::step_fall_from(self.fall_distance, descended, supported, safe_distance);
         self.fall_distance = distance;
-        if damage > 0.0 {
-            self.apply_damage(damage, format!("{} cayó desde muy alto", self.player_name))?;
+        if damage > 0.0 && fall_damage_rule {
+            // Pasa por `receive_damage` (`DamageKind::Fall`) para aplicar Caída de pluma,
+            // Protección, Resistencia, Absorción y emitir `DamageEvent`.
+            self.receive_damage(
+                PlayerDamage::new(damage, format!("{} cayó desde muy alto", self.player_name))
+                    .with_kind(DamageKind::Fall),
+            )?;
         }
         Ok(())
     }
@@ -62,22 +79,21 @@ where
         if !survival::in_void(y) {
             return Ok(());
         }
-        self.apply_damage(
-            survival::VOID_DAMAGE_PER_TICK * ticks as f32,
-            format!("{} cayó al vacío", self.player_name),
-        )
-    }
-
-    fn apply_damage(&mut self, amount: f32, message: String) -> Result<(), SessionError> {
-        if self.dead || amount <= 0.0 {
-            return Ok(());
+        // `Entity.onBelowWorld`: 4 de daño por golpe, sujeto al enfriamiento de daño
+        // (cada 10 tics), y afecta también a creativo (`DamageKind::OutOfWorld`).
+        for _ in 0..ticks {
+            self.receive_damage(
+                PlayerDamage::new(
+                    survival::VOID_DAMAGE_PER_TICK,
+                    format!("{} cayó al vacío", self.player_name),
+                )
+                .with_kind(DamageKind::OutOfWorld),
+            )?;
+            if self.dead {
+                break;
+            }
         }
-        self.vitals.health = (self.vitals.health - amount).max(0.0);
-        if self.vitals.health <= 0.0 {
-            self.die_with(message)
-        } else {
-            self.send_health()
-        }
+        Ok(())
     }
 
     fn note_exhaustion(&mut self, amount: f32) -> Result<(), SessionError> {
@@ -118,11 +134,17 @@ where
             self.vitals_at += Duration::from_millis(whole as u64 * 50);
         }
         if ticks > 0 && !self.dead && !self.creative {
-            let difficulty = self.difficulty();
+            let (difficulty, natural_regen) = {
+                let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+                (
+                    world.difficulty(),
+                    world.game_rules().bool("natural_health_regeneration"),
+                )
+            };
             let before = (self.vitals.health, self.vitals.food, self.vitals.saturation);
-            survival::tick_vitals(&mut self.vitals, ticks, difficulty);
+            survival::tick_vitals_with_rules(&mut self.vitals, ticks, difficulty, natural_regen);
             if self.vitals.health <= 0.0 {
-                self.die()?;
+                self.die_with(format!("{} murió de hambre", self.player_name))?;
             } else if (self.vitals.health, self.vitals.food, self.vitals.saturation) != before {
                 self.send_health()?;
             }
@@ -149,13 +171,14 @@ where
         if self.dead {
             return Ok(());
         }
-        let keep_inventory = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .game_rules()
-            .bool("keep_inventory");
-        self.on_combat_death(&text)?;
+        let (keep_inventory, show_death_messages) = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                world.game_rules().bool("keep_inventory"),
+                world.game_rules().bool("show_death_messages"),
+            )
+        };
+        self.on_combat_death(&text, keep_inventory)?;
         if !keep_inventory {
             self.drop_inventory()?;
         }
@@ -165,7 +188,10 @@ where
         self.breath.fire_ticks = 0;
         self.fall_distance = 0.0;
         self.send_health()?;
-        self.broadcast_system(text)
+        if show_death_messages {
+            self.broadcast_system(text)?;
+        }
+        Ok(())
     }
 
     /// Al morir cae todo: armadura, inventario principal, barra rápida y mano
@@ -220,12 +246,14 @@ where
         let Some((x, y, z)) = self.feet() else {
             return Ok(());
         };
-        let (eyes, wet, lava) = {
+        let (eyes, wet, lava, drowning_rule, fire_rule) = {
             let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
             (
                 world.eyes_in_water(x, y, z),
                 world.body_in_water(x, y, z),
                 world.body_in_lava(x, y, z),
+                world.game_rules().bool("drowning_damage"),
+                world.game_rules().bool("fire_damage"),
             )
         };
         if wet || lava {
@@ -255,12 +283,27 @@ where
             if self.hazard_immune(hazard) {
                 continue;
             }
-            let message = match hazard {
-                Hazard::Drown => format!("{} se ahogó", self.player_name),
-                Hazard::Lava => format!("{} intentó nadar en lava", self.player_name),
-                Hazard::Fire => format!("{} se quemó", self.player_name),
+            let (kind, allowed, message) = match hazard {
+                Hazard::Drown => (
+                    DamageKind::Drown,
+                    drowning_rule,
+                    format!("{} se ahogó", self.player_name),
+                ),
+                Hazard::Lava => (
+                    DamageKind::Lava,
+                    fire_rule,
+                    format!("{} intentó nadar en lava", self.player_name),
+                ),
+                Hazard::Fire => (
+                    DamageKind::OnFire,
+                    fire_rule,
+                    format!("{} se quemó", self.player_name),
+                ),
             };
-            self.apply_damage(amount, message)?;
+            if !allowed {
+                continue;
+            }
+            self.receive_damage(PlayerDamage::new(amount, message).with_kind(kind))?;
             if self.dead {
                 return Ok(());
             }

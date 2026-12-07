@@ -66,23 +66,30 @@ fn el_dragon_avanza_hacia_donde_mira() {
 }
 
 #[test]
-fn el_dragon_no_muere_mientras_quede_un_cristal() {
+fn el_dragon_se_cura_con_cristal_cercano_y_puede_morir_con_cristales_vivos() {
     let mut fight = EndFight::default();
     fight.set_seed(1);
     let mut allocate = ids();
     fight.tick(&[player()], |_| 0, &mut allocate);
     let dragon = fight.dragon_id().unwrap();
+    // Acercamos el dragón al primer cristal (≤32 bloques) para verificar la curación vanilla.
+    let first_crystal = fight.crystals.iter().flatten().next().copied().unwrap();
+    fight.dragon.as_mut().unwrap().x = first_crystal.x;
+    fight.dragon.as_mut().unwrap().y = first_crystal.y + 4.0;
+    fight.dragon.as_mut().unwrap().z = first_crystal.z;
     let eye = fight.dragon_anchor().unwrap();
-    for _ in 0..40 {
-        assert!(fight.hit(dragon, eye, 50.0, |_| 0));
-    }
-    assert!(!fight.dragon_dead());
-    assert_eq!(fight.dragon_health(), Some(1.0));
+    // Golpe al ala/cuerpo (parte 3): 1/4 + min(d, 1) -> 20/4 + 1 = 6.
+    assert!(fight.hit(dragon + 3, eye, 20.0, |_| 0));
+    assert_eq!(fight.dragon_health(), Some(194.0));
     let before = fight.dragon_health().unwrap();
     for _ in 0..20 {
         fight.tick(&[player()], |_| 0, &mut allocate);
     }
     assert!(fight.dragon_health().unwrap() > before);
+    // `EnderDragon.java`: puede morir aunque queden cristales vivos.
+    let eye = fight.dragon_anchor().unwrap();
+    assert!(fight.hit(dragon + 1, eye, 300.0, |_| 0));
+    assert!(fight.dragon_dead());
 }
 
 #[test]

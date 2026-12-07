@@ -67,8 +67,9 @@ where
     }
 
     fn feet_block(&self) -> Option<BlockCoord> {
-        self.feet()
-            .map(|(x, y, z)| BlockCoord::new(x as i32, y as i32, z as i32))
+        self.feet().map(|(x, y, z)| {
+            BlockCoord::new(x.floor() as i32, y.floor() as i32, z.floor() as i32)
+        })
     }
 
     /// Guarda la equipación para los observadores de este jugador.
@@ -100,8 +101,8 @@ where
             return Ok(());
         }
         let stack = self.inventory.slot(menu_slot);
-        if hand == 0 && is_bucket(stack.item_id) {
-            return self.use_bucket(stack.item_id, yaw, pitch);
+        if is_bucket(stack.item_id) {
+            return self.use_bucket(menu_slot, stack.item_id, yaw, pitch);
         }
         self.start_eating(menu_slot)
     }
@@ -109,7 +110,10 @@ where
     /// Reenvía al cliente el objeto de la mano tal como está en el servidor, para
     /// deshacer la predicción de un uso que el servidor no ha aceptado.
     fn resync_held(&mut self) -> Result<(), SessionError> {
-        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        self.resync_slot(inventory::HOTBAR_MENU_START + self.inventory.selected())
+    }
+
+    fn resync_slot(&mut self, menu_slot: usize) -> Result<(), SessionError> {
         let item = self.inventory.slot(menu_slot);
         let state_id = self.next_inventory_state();
         self.send(&ClientboundPacket::SetContainerSlot {
@@ -119,20 +123,52 @@ where
         })
     }
 
-    /// Sustituye el objeto de la mano por `item_id`, con las mismas unidades, y
-    /// reenvía la casilla. Se usa con los cubos, que pasan de lleno a vacío.
-    fn replace_held(&mut self, item_id: i32) -> Result<(), SessionError> {
-        let menu_slot = inventory::HOTBAR_MENU_START + self.inventory.selected();
-        let count = self.inventory.slot(menu_slot).count.max(1);
-        let item = ItemStack::new(item_id, count);
-        self.inventory.set_slot(menu_slot, item);
+    /// `ItemUtils.createFilledResult`: transforma una unidad de `menu_slot` en `result_id`.
+    /// Si había una pila (p. ej. 16 cubos vacíos), resta uno y entrega el nuevo objeto al
+    /// inventario (o al suelo si está lleno), en vez de multiplicar el cubo lleno por 16.
+    fn transform_used_item(
+        &mut self,
+        menu_slot: usize,
+        result_id: i32,
+        creative_adds_if_missing: bool,
+    ) -> Result<(), SessionError> {
+        let current = self.inventory.slot(menu_slot);
         self.using_item = None;
-        let state_id = self.next_inventory_state();
-        self.send(&ClientboundPacket::SetContainerSlot {
-            state_id,
-            slot: menu_slot as i16,
-            item,
-        })?;
+        if self.creative {
+            if creative_adds_if_missing {
+                let hotbar_end = inventory::HOTBAR_MENU_START + inventory::HOTBAR_SIZE - 1;
+                let already_has = (inventory::MAIN_MENU_START..=hotbar_end)
+                    .any(|slot| self.inventory.slot(slot).item_id == result_id)
+                    || self.inventory.slot(inventory::OFFHAND_MENU_SLOT).item_id == result_id;
+                if !already_has {
+                    let result = ItemStack::one(result_id);
+                    if self.inventory.give(result).stored {
+                        self.send_inventory()?;
+                        self.sync_equipment()?;
+                    }
+                }
+            }
+            return Ok(());
+        }
+        let result = ItemStack::one(result_id);
+        if current.count <= 1 {
+            self.inventory.set_slot(menu_slot, result);
+            let state_id = self.next_inventory_state();
+            self.send(&ClientboundPacket::SetContainerSlot {
+                state_id,
+                slot: menu_slot as i16,
+                item: result,
+            })?;
+            return self.sync_equipment();
+        }
+        let remainder = current.shrink(1);
+        self.inventory.set_slot(menu_slot, remainder);
+        if !self.inventory.give(result).stored {
+            if let Some(position) = self.feet_block() {
+                self.spawn_drop(position, result)?;
+            }
+        }
+        self.send_inventory()?;
         self.sync_equipment()
     }
 

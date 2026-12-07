@@ -35,4 +35,11 @@ impl EndFight {
             (flat && y >= crystal.y - 0.3 && y <= crystal.y + 2.3).then_some(crystal.id)
         })
     }
+
+    /// Dragón vivo cuya caja de 16×8 contiene el punto (para flechas y proyectiles).
+    pub fn dragon_at(&self, x: f64, y: f64, z: f64) -> Option<i32> {
+        let dragon = self.dragon?;
+        let flat = (x - dragon.x).abs() <= 8.0 && (z - dragon.z).abs() <= 8.0;
+        (flat && y >= dragon.y && y <= dragon.y + 8.0).then_some(dragon.id + 1)
+    }
 }

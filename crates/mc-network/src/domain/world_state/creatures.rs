@@ -67,13 +67,17 @@ impl WorldState {
 
         // Los pesos de aparición son los del overworld: el Nether y el End aún no tienen
         // los suyos, así que allí no aparece nada solo (lo invocado sí vive).
-        if self.dimension == super::dimensions::Dimension::Overworld {
-            self.spawn_passive(players, &mut allocate, &mut events);
-            if difficulty > 0 {
-                self.spawn_monster(players, &mut allocate, &mut events);
+        let spawn_mobs = self.game_rules.bool("spawn_mobs");
+        let spawn_monsters = self.game_rules.bool("spawn_monsters");
+        if spawn_mobs {
+            if self.dimension == super::dimensions::Dimension::Overworld {
+                self.spawn_passive(players, &mut allocate, &mut events);
+                if difficulty > 0 && spawn_monsters {
+                    self.spawn_monster(players, &mut allocate, &mut events);
+                }
+            } else if self.dimension == super::dimensions::Dimension::End && difficulty > 0 && spawn_monsters {
+                self.spawn_endermen(players, &mut allocate, &mut events);
             }
-        } else if self.dimension == super::dimensions::Dimension::End {
-            self.spawn_endermen(players, &mut allocate, &mut events);
         }
 
         for index in 0..self.mobs.len() {

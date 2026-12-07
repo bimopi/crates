@@ -112,6 +112,7 @@ impl WorldState {
         } else if stats.temper == Temper::Passive && dealt > 0.0 {
             mob.panic_ticks = mobs::PANIC_TICKS;
         }
+        let mut pushed = false;
         if full && !hit.kind.no_knockback() {
             let (xd, zd) = match hit.source {
                 Some((sx, _, sz)) => (sx - mob.x, sz - mob.z),
@@ -125,11 +126,15 @@ impl WorldState {
                 zd,
                 0.0,
             );
+            pushed = true;
         }
         if let Some((power, (px, pz))) = hit.extra_push {
             mob.velocity = combat_rules::knockback(mob.velocity, mob.on_ground, power, px, pz, 0.0);
+            pushed = true;
         }
-        mob.on_ground = false;
+        if pushed {
+            mob.on_ground = false;
+        }
         let died = mob.health <= 0.0;
         if died {
             mob.health = 0.0;
@@ -232,6 +237,11 @@ impl WorldState {
                                 return Some(crystal);
                             }
                         }
+                        if let Some(dragon) = self.end.dragon_at(at.0, at.1, at.2) {
+                            if !skip(dragon) {
+                                return Some(dragon);
+                            }
+                        }
                         mobs.iter()
                             .find(|mob| mob.is_alive() && !skip(mob.entity_id) && mob.within(at, 0.15))
                             .map(|mob| mob.entity_id)
@@ -268,17 +278,28 @@ impl WorldState {
                     }
                 },
                 Impact::Entity(target, at) => {
-                    if self.end_contains(target) {
-                        let _ = self.hit_end(target, at, 1.0);
-                        events.removed.push(projectile.entity_id);
-                        continue;
-                    }
                     let roll = self.random_unit();
                     let mut damage = match projectile.kind {
                         ProjectileKind::Arrow => projectile.arrow_damage(roll),
                         _ => 0.0,
                     };
                     damage += projectile.enchant_damage;
+                    if self.end_contains(target) {
+                        // Flechas y proyectiles dañan al dragón con su daño real (o rompen el cristal).
+                        let hit_damage = if projectile.kind == ProjectileKind::Arrow {
+                            damage
+                        } else {
+                            1.0
+                        };
+                        let _ = self.hit_end_projectile(
+                            target,
+                            at,
+                            hit_damage,
+                            projectile.kind == ProjectileKind::Arrow,
+                        );
+                        events.removed.push(projectile.entity_id);
+                        continue;
+                    }
                     let kind = match projectile.kind {
                         ProjectileKind::Arrow => DamageKind::Arrow,
                         _ => DamageKind::Thrown,

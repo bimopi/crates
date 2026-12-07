@@ -318,6 +318,29 @@ impl EndFight {
         damage: f32,
         get: impl Fn(BlockCoord) -> i32,
     ) -> bool {
+        self.hit_with_kind(id, eye, damage, false, get)
+    }
+
+    /// Golpe de proyectil (flecha o lanzable) al cristal, dragón o bola de fuego.
+    pub fn hit_projectile(
+        &mut self,
+        id: i32,
+        at: (f64, f64, f64),
+        damage: f32,
+        is_arrow: bool,
+        get: impl Fn(BlockCoord) -> i32,
+    ) -> bool {
+        self.hit_with_kind(id, at, damage, is_arrow, get)
+    }
+
+    fn hit_with_kind(
+        &mut self,
+        id: i32,
+        eye: (f64, f64, f64),
+        damage: f32,
+        is_arrow: bool,
+        get: impl Fn(BlockCoord) -> i32,
+    ) -> bool {
         if let Some(index) = self.crystal_index(id) {
             let crystal = self.crystals[index].unwrap();
             if !hits_box(eye, (crystal.x, crystal.y, crystal.z), 1.0, 2.0, CRYSTAL_REACH) {
@@ -327,7 +350,8 @@ impl EndFight {
             return true;
         }
         if let Some(dragon_id) = self.dragon_hit(id) {
-            return self.hurt_dragon(dragon_id, eye, damage, &get);
+            let part = id - dragon_id;
+            return self.hurt_dragon(dragon_id, part, eye, damage, is_arrow, &get);
         }
         if self.fireballs.iter().any(|ball| ball.id == id) {
             let ball = self.fireballs.iter().find(|ball| ball.id == id).copied().unwrap();

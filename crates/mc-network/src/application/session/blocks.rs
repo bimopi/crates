@@ -27,22 +27,31 @@ where
     D: PlayerRegistry,
     S: PlayerStore,
 {
-    /// Herramienta, Eficiencia y el castigo de picar con los ojos bajo el agua.
+    /// Herramienta, Eficiencia, efectos (Prisa / Fatiga), ojos bajo el agua y estar en el aire
+    /// (`Player.getDestroySpeed`).
     fn dig(&self) -> survival::Dig {
         let held = self.inventory.held();
         let underwater = self.feet().is_some_and(|(x, y, z)| {
-            !self.sent_on_ground
-                && self
-                    .world
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .eyes_in_water(x, y, z)
+            self.world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .eyes_in_water(x, y, z)
         });
+        let haste = match (
+            self.combat.effects.amplifier(Effect::HASTE),
+            self.combat.effects.amplifier(Effect::CONDUIT_POWER),
+        ) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
         survival::Dig {
             item: (!held.is_empty()).then_some(held.item_id),
             efficiency: held.enchantment_level("efficiency"),
             underwater,
             aqua_affinity: self.inventory.armor(3).enchantment_level("aqua_affinity"),
+            in_air: !self.sent_on_ground,
+            haste,
+            mining_fatigue: self.combat.effects.amplifier(Effect::MINING_FATIGUE),
         }
     }
 
@@ -309,20 +318,26 @@ where
         )
     }
 
-    /// Usa el cubo de la mano como vanilla, con la mirada del cliente. El vacío
-    /// recoge la fuente que el rayo encuentra (el agua o lava que fluye no se recoge).
-    /// El lleno vierte en la casilla libre que hay justo antes del bloque sólido.
-    fn use_bucket(&mut self, item_id: i32, yaw: f32, pitch: f32) -> Result<(), SessionError> {
+    /// Usa el cubo de `menu_slot` como `BucketItem.use` / `emptyContents`, con la mirada del
+    /// cliente. El vacío recoge la fuente; el lleno vierte en aire, fluido o bloque reemplazable
+    /// y evapora el agua en el Nether.
+    fn use_bucket(
+        &mut self,
+        menu_slot: usize,
+        item_id: i32,
+        yaw: f32,
+        pitch: f32,
+    ) -> Result<(), SessionError> {
         if item_id == EMPTY_BUCKET {
             let Some(hit) =
                 self.trace_look(yaw, pitch, |state| fluid::is_source(state) || is_solid(state))
             else {
-                return self.resync_held();
+                return self.resync_slot(menu_slot);
             };
             let state = self.block_state(hit.hit);
             if !fluid::is_source(state) || !self.may_interact(hit.hit) {
                 self.resend_block(hit.hit)?;
-                return self.resync_held();
+                return self.resync_slot(menu_slot);
             }
             let full = if fluid::is_water(state) {
                 WATER_BUCKET
@@ -330,7 +345,7 @@ where
                 LAVA_BUCKET
             };
             if self.change_block(hit.hit, BLOCK_STATE_AIR)? {
-                self.replace_held(full)?;
+                self.transform_used_item(menu_slot, full, true)?;
             }
             self.wake_fluid_at(hit.hit);
             return Ok(());
@@ -344,19 +359,39 @@ where
             .trace_look(yaw, pitch, is_solid)
             .and_then(|hit| hit.before)
         else {
-            return self.resync_held();
+            return self.resync_slot(menu_slot);
         };
-        // Como `BucketItem.emptyContents`: el fluido va al aire o sustituye a otro
-        // fluido (la lava vertida en el agua ocupa esa casilla y se vuelve obsidiana).
-        // Antes solo se aceptaba aire: el cliente ya había dibujado la lava en el agua
-        // y se quedaba con un bloque fantasma.
+        // `BucketItem.emptyContents`: el fluido entra en aire, otro fluido o bloque reemplazable.
         let current = self.block_state(target);
-        if (current != BLOCK_STATE_AIR && !fluid::is_fluid(current)) || !self.may_interact(target) {
+        let may_replace = current == BLOCK_STATE_AIR
+            || fluid::is_fluid(current)
+            || crate::domain::block_state::in_tag(
+                current,
+                crate::domain::block_state::tag::REPLACEABLE,
+            );
+        if !may_replace || !self.may_interact(target) {
             self.resend_block(target)?;
-            return self.resync_held();
+            return self.resync_slot(menu_slot);
+        }
+        // `EnvironmentAttributes.WATER_EVAPORATES`: el agua se evapora en el Nether.
+        if item_id == WATER_BUCKET && self.dimension == Dimension::Nether {
+            self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::Sound {
+                name: "minecraft:block.fire.extinguish",
+                source: SoundSource::Blocks,
+                position: (
+                    f64::from(target.x) + 0.5,
+                    f64::from(target.y) + 0.5,
+                    f64::from(target.z) + 0.5,
+                ),
+                volume: 0.5,
+                pitch: 2.6,
+                seed: 0,
+            }))?;
+            self.transform_used_item(menu_slot, EMPTY_BUCKET, false)?;
+            return Ok(());
         }
         if self.change_block(target, source)? {
-            self.replace_held(EMPTY_BUCKET)?;
+            self.transform_used_item(menu_slot, EMPTY_BUCKET, false)?;
         }
         self.wake_fluid_at(target);
         Ok(())

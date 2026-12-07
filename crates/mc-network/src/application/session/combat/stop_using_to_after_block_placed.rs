@@ -57,6 +57,10 @@ where
                     effect: effect.0,
                 }))?;
             }
+            if self.combat.absorption > 0.0 {
+                self.combat.absorption = 0.0;
+                self.send_absorption()?;
+            }
             "bucket"
         } else {
             if let Some(potion) = stack.potion() {
@@ -126,12 +130,13 @@ where
         let bow = self.inventory.slot(bow_slot);
         let entity_id = self.entities.allocate_entity_id();
         let mut arrow = Projectile::new(entity_id, ProjectileKind::Arrow, Shooter::Player(self.entity_id), from, velocity);
+        let saves_arrow = enchantments::infinity_saves_arrow(bow.enchantment_level("infinity"));
         arrow.critical = power >= 1.0;
-        arrow.pickup = !self.creative;
+        // `BowItem.releaseUsing`: una flecha disparada con Infinidad no se puede recoger.
+        arrow.pickup = !self.creative && !saves_arrow;
         arrow.enchant_damage = enchantments::power_bonus(bow.enchantment_level("power"));
         arrow.punch = bow.enchantment_level("punch");
         arrow.ignite_ticks = enchantments::flame_ticks(bow.enchantment_level("flame"));
-        let saves_arrow = enchantments::infinity_saves_arrow(bow.enchantment_level("infinity"));
         self.launch(arrow)?;
         if !self.creative {
             if let Some(slot) = arrows {
@@ -140,7 +145,11 @@ where
                     self.consume_slot(slot)?;
                 }
             }
-            let event = combat_packets::EVENT_MAINHAND_BREAK;
+            let event = if bow_slot == inventory::OFFHAND_MENU_SLOT {
+                combat_packets::EVENT_OFFHAND_BREAK
+            } else {
+                combat_packets::EVENT_MAINHAND_BREAK
+            };
             self.wear_slot(bow_slot, 1, event)?;
         }
         self.sound_here(ProjectileKind::Arrow.throw_sound(), SoundSource::Players, 1.0 / 1.2 + power * 0.5)
@@ -148,6 +157,11 @@ where
 
     /// Lanzar una bola de nieve, un huevo o una perla (`ThrowableItem`).
     fn throw(&mut self, kind: ProjectileKind, menu_slot: usize, yaw: f32, pitch: f32) -> Result<(), SessionError> {
+        if kind == ProjectileKind::EnderPearl
+            && self.combat.pearl_ready_at.is_some_and(|ready| Instant::now() < ready)
+        {
+            return Ok(());
+        }
         let Some(feet) = self.feet() else {
             return Ok(());
         };
@@ -160,6 +174,7 @@ where
         self.launch(projectile)?;
         self.sound_here(kind.throw_sound(), SoundSource::Neutral, 0.4)?;
         if kind == ProjectileKind::EnderPearl {
+            self.combat.pearl_ready_at = Some(Instant::now() + Duration::from_secs(1));
             self.send(&ClientboundPacket::Combat(CombatPacket::Cooldown {
                 group: "minecraft:ender_pearl",
                 ticks: 20,
@@ -197,18 +212,14 @@ where
 
     // ---------- Experiencia ----------
 
-    /// Reparación: la pieza con Reparación más gastada (empate: la primera de
-    /// armadura, mano secundaria, barra e inventario). Vanilla elige al azar.
-    /// Devuelve la experiencia que aún se convierte en niveles.
+    /// Reparación (`ExperienceOrb.repairPlayerItems`): solo repara piezas EQUIPADAS
+    /// (armadura, mano principal y mano secundaria), nunca el resto de la mochila.
     fn mend_with_experience(&mut self, xp: i32) -> Result<i32, SessionError> {
         if xp <= 0 {
             return Ok(xp.max(0));
         }
-        let mut order = Vec::with_capacity(41);
-        order.extend(5..=8);
-        order.push(inventory::OFFHAND_MENU_SLOT);
-        order.extend(inventory::HOTBAR_MENU_START..inventory::HOTBAR_MENU_START + inventory::HOTBAR_SIZE);
-        order.extend(inventory::MAIN_MENU_START..inventory::HOTBAR_MENU_START);
+        let main_hand = inventory::HOTBAR_MENU_START + self.inventory.selected();
+        let order = [5, 6, 7, 8, main_hand, inventory::OFFHAND_MENU_SLOT];
         let mut best: Option<(usize, i32)> = None;
         for slot in order {
             let stack = self.inventory.slot(slot);
@@ -299,31 +310,37 @@ where
 
     // ---------- Muerte, entrada y bloques ----------
 
-    /// Al morir: la experiencia cae en orbes, los efectos se van y sale la pantalla de muerte.
-    fn on_combat_death(&mut self, message: &str) -> Result<(), SessionError> {
-        self.combat.using = None;
+    /// Al morir: la experiencia cae en orbes (salvo `keep_inventory`), los efectos se van
+    /// y sale la pantalla de muerte.
+    fn on_combat_death(&mut self, message: &str, keep_inventory: bool) -> Result<(), SessionError> {
+        self.stop_using()?;
         self.combat.sprinting = false;
-        self.combat.absorption = 0.0;
+        if self.combat.absorption > 0.0 {
+            self.combat.absorption = 0.0;
+            self.send_absorption()?;
+        }
         for effect in self.combat.effects.clear() {
             self.send(&ClientboundPacket::Combat(CombatPacket::RemoveEffect {
                 entity_id: self.entity_id,
                 effect: effect.0,
             }))?;
         }
-        let drop = self.phase6.extras.experience.death_drop();
-        self.phase6.extras.experience = Experience::default();
-        self.phase6.dirty = true;
-        self.send_experience()?;
-        if drop > 0 {
-            if let Some(feet) = self.feet() {
-                let entities = self.entities;
-                let orbs = self
-                    .world
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .award_experience((feet.0, feet.1 + 0.5, feet.2), drop, || entities.allocate_entity_id());
-                for orb in orbs {
-                    self.broadcast_packet(&orb_packet(&orb))?;
+        if !keep_inventory {
+            let drop = self.phase6.extras.experience.death_drop();
+            self.phase6.extras.experience = Experience::default();
+            self.phase6.dirty = true;
+            self.send_experience()?;
+            if drop > 0 {
+                if let Some(feet) = self.feet() {
+                    let entities = self.entities;
+                    let orbs = self
+                        .world
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .award_experience((feet.0, feet.1 + 0.5, feet.2), drop, || entities.allocate_entity_id());
+                    for orb in orbs {
+                        self.broadcast_packet(&orb_packet(&orb))?;
+                    }
                 }
             }
         }
@@ -371,6 +388,7 @@ where
             return Ok(());
         }
         let instant = survival::break_time_of(state, self.dig()).is_some_and(|time| time.is_zero());
+        let silk_touch = self.inventory.held().enchantment_level("silk_touch") > 0;
         if let Some(item) = held_item {
             let wear = weapons::weapon_stats(item).wear_per_block;
             if wear > 0 && !instant {
@@ -378,7 +396,8 @@ where
                 self.wear_slot(slot, wear, combat_packets::EVENT_MAINHAND_BREAK)?;
             }
         }
-        if harvested {
+        // `DropExperienceBlock`: con Toque de seda la mena cae entera y no suelta XP.
+        if harvested && !silk_touch {
             let points = self.block_drops.map_or(0, |tables| tables.experience(state, held_item));
             if points > 0 {
                 let entities = self.entities;

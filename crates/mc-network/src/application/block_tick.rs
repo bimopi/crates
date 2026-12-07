@@ -107,48 +107,52 @@ pub fn tick_blocks_for<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
 
     // Botín de lo que se rompió (hojas podridas, plantas sin apoyo, bloques que
     // aplasta un pistón...), sin herramienta, como `dropResources`.
-    for (position, old_state) in events.broken {
-        let stacks: Vec<ItemStack> = match block_drops {
-            Some(tables) => {
-                let neighbour =
-                    |dx: i32, dy: i32, dz: i32| guard.block_state(position.offset((dx, dy, dz)));
-                tables
-                    .drops(&BlockBreak {
-                        state: old_state,
-                        held_item: None,
-                        explosion_radius: None,
-                        by_entity: false,
-                        neighbour: &neighbour,
-                    })
-                    .unwrap_or_else(|| fallback_drop(old_state))
+    if guard.game_rules().bool("block_drops") {
+        for (position, old_state) in events.broken {
+            let stacks: Vec<ItemStack> = match block_drops {
+                Some(tables) => {
+                    let neighbour =
+                        |dx: i32, dy: i32, dz: i32| guard.block_state(position.offset((dx, dy, dz)));
+                    tables
+                        .drops(&BlockBreak {
+                            state: old_state,
+                            held_item: None,
+                            explosion_radius: None,
+                            by_entity: false,
+                            neighbour: &neighbour,
+                        })
+                        .unwrap_or_else(|| fallback_drop(old_state))
+                }
+                None => fallback_drop(old_state),
+            };
+            for stack in stacks {
+                let entity_id = players.allocate_entity_id();
+                let drop = GroundDrop::new(
+                    entity_id,
+                    Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
+                    f64::from(position.x) + 0.5,
+                    f64::from(position.y) + 0.5,
+                    f64::from(position.z) + 0.5,
+                    stack,
+                );
+                guard.spawn_drop(drop);
+                announce_drop(broadcaster, encoder, &drop);
+                guard.reveal_drop(entity_id);
             }
-            None => fallback_drop(old_state),
-        };
-        for stack in stacks {
-            let entity_id = players.allocate_entity_id();
-            let drop = GroundDrop::new(
-                entity_id,
-                Uuid::from_u128(0xD000_0000_0000_0000 | u128::from(entity_id as u32)),
-                f64::from(position.x) + 0.5,
-                f64::from(position.y) + 0.5,
-                f64::from(position.z) + 0.5,
-                stack,
-            );
-            guard.spawn_drop(drop);
-            announce_drop(broadcaster, encoder, &drop);
-            guard.reveal_drop(entity_id);
         }
     }
 
     // TNT encendido por el fuego o la redstone.
-    for (position, fuse) in events.primed {
-        let entity_id = players.allocate_entity_id();
-        guard.prime(entity_id, position, fuse);
-        send(
-            broadcaster,
-            encoder,
-            &tnt::add_entity_packet(entity_id, position),
-        );
+    if guard.game_rules().bool("tnt_explodes") {
+        for (position, fuse) in events.primed {
+            let entity_id = players.allocate_entity_id();
+            guard.prime(entity_id, position, fuse);
+            send(
+                broadcaster,
+                encoder,
+                &tnt::add_entity_packet(entity_id, position),
+            );
+        }
     }
 
     // Bloques que caen y se quedaron sin apoyo (arena empujada por un pistón...).

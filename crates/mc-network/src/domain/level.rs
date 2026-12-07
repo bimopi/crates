@@ -30,6 +30,21 @@ pub trait BlockLevel {
         false
     }
 
+    /// Dimensión en la que corre esta simulación (para infiniburn, hielo en el Nether...).
+    fn dimension(&self) -> super::dimensions::Dimension {
+        super::dimensions::Dimension::Overworld
+    }
+
+    /// `ServerLevel.canSpreadFireAround`: regla `fire_spread_radius_around_player`.
+    fn can_spread_fire_around(&self, _position: BlockCoord) -> bool {
+        true
+    }
+
+    /// Regla `tnt_explodes`: con ella apagada el TNT no se enciende ni detona.
+    fn tnt_explodes(&self) -> bool {
+        true
+    }
+
     fn in_world(&self, position: BlockCoord) -> bool {
         (MIN_Y..MIN_Y + WORLD_HEIGHT as i32).contains(&position.y)
     }
@@ -83,6 +98,9 @@ pub trait BlockLevel {
 
     /// Quita el TNT y lo enciende con esta mecha (`TntBlock.prime`).
     fn prime_tnt(&mut self, position: BlockCoord, fuse: i32) {
+        if !self.tnt_explodes() {
+            return;
+        }
         if self.set(position, BLOCK_STATE_AIR) {
             self.sim().primed.push((position, fuse));
         }
@@ -101,7 +119,7 @@ pub trait BlockLevel {
     }
 
     fn is_empty(&self, position: BlockCoord) -> bool {
-        self.state(position) == BLOCK_STATE_AIR
+        super::heightmap::is_air(self.state(position))
     }
 }
 

@@ -105,7 +105,7 @@ pub fn can_survive(
 /// Fuego que pondría un mechero en la casilla vacía `position`, si puede estar ahí
 /// (`BaseFireBlock.canBePlacedAt`, sin portales).
 pub fn placement(state_at: &impl Fn(BlockCoord) -> i32, position: BlockCoord) -> Option<i32> {
-    if state_at(position) != BLOCK_STATE_AIR {
+    if !super::heightmap::is_air(state_at(position)) {
         return None;
     }
     let fire = fire_state_for(state_at, position);
@@ -195,7 +195,7 @@ fn check_burn_out<L: BlockLevel + ?Sized>(
     } else {
         level.set(position, BLOCK_STATE_AIR);
     }
-    if tnt::is_tnt(old) {
+    if tnt::is_tnt(old) && level.tnt_explodes() {
         level.sim().primed.push((position, tnt::PRIMED_FUSE_TICKS));
     }
 }
@@ -208,6 +208,9 @@ pub fn tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) -> bool
     }
     let delay = tick_delay(level);
     level.schedule(position, delay, priority::NORMAL);
+    if !level.can_spread_fire_around(position) {
+        return true;
+    }
     {
         let state_at = |cell: BlockCoord| level.state(cell);
         if !can_survive(&state_at, position, state) {
@@ -218,7 +221,9 @@ pub fn tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord) -> bool
         }
     }
     let below = level.state(position.offset((0, -1, 0)));
-    let infiniburn = block_state::in_tag(below, tag::INFINIBURN_OVERWORLD);
+    let infiniburn = block_state::in_tag(below, tag::INFINIBURN_OVERWORLD)
+        || (level.dimension() == super::dimensions::Dimension::End
+            && block_state::is(below, "bedrock"));
     let age = block_state::get_int(state, "age").unwrap_or(0);
     if !infiniburn
         && level.is_raining()

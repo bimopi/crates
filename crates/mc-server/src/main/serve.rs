@@ -205,7 +205,14 @@ fn serve(boot: Boot) -> std::io::Result<()> {
                         guard.step_drops(Instant::now())
                     };
                     world_tick::publish_drop_events(chat, encoder, &events);
-                    world_tick::step_primed_with_drops(world, players, chat, encoder, block_drops);
+                    world_tick::step_primed_for(
+                        world,
+                        players,
+                        &|entity_id| dimensions.player_dimension(entity_id) == dimension,
+                        chat,
+                        encoder,
+                        block_drops,
+                    );
                     world_tick::tick_falling(world, players, chat, encoder);
                     world_tick::tick_fluids(world, chat, encoder);
                     world_tick::tick_neighbor_updates_with_drops(world, players, chat, encoder, block_drops);

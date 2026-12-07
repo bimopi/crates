@@ -116,6 +116,7 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
     };
     let mut block_changes: Vec<(BlockCoord, i32)> = Vec::new();
     let mut orphans: Vec<(BlockCoord, Vec<ItemStack>)> = Vec::new();
+    let mut orphan_xp: Vec<(BlockCoord, i32)> = Vec::new();
     {
         let mut entities = gameplay
             .block_entities
@@ -125,9 +126,19 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             let Some(state) = state else { continue };
             let name = gameplay.blocks.block_name(*state).unwrap_or("");
             if !gameplay.blocks.is_empty() && ContainerBlock::for_block(name) != Some(*kind) {
-                // El bloque ya no está (explosión, pistón...): el contenido cae. Romperlo
-                // a mano lo gestiona la sesión antes, y la caja de shulker se lo lleva.
+                // El bloque ya no está (explosión, pistón...): el contenido cae y el horno
+                // suelta la experiencia acumulada (`AbstractFurnaceBlockEntity.preRemoveSideEffects`).
                 if let Some(entity) = entities.remove(dimension, *position) {
+                    if entity.furnace.stored_xp > 0.0 {
+                        let points = crate::domain::containers::experience::furnace_experience(
+                            1,
+                            entity.furnace.stored_xp,
+                            0.5,
+                        );
+                        if points > 0 {
+                            orphan_xp.push((*position, points));
+                        }
+                    }
                     orphans.push((*position, entity.items));
                 }
                 continue;
@@ -157,7 +168,11 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                     let Some(entity) = entities.get_mut(dimension, *position) else {
                         continue;
                     };
-                    if brewing::tick(entity, &gameplay.recipes) {
+                    let tick = brewing::tick_with_drops(entity, &gameplay.recipes);
+                    if let Some(dropped) = tick.dropped {
+                        orphans.push((*position, vec![dropped]));
+                    }
+                    if tick.changed {
                         let mut next = *state;
                         for (bottle, stack) in entity.items.iter().take(3).enumerate() {
                             let has = !stack.is_empty();
@@ -214,16 +229,56 @@ pub fn tick<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             }
         }
     }
+    let mut light_positions = Vec::new();
     for (position, state) in block_changes {
         let changed = world
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .set_block_state(position, state);
         if changed {
+            light_positions.push(position);
             send(
                 broadcaster,
                 encoder,
                 &ClientboundPacket::BlockUpdate { position, state },
+            );
+        }
+    }
+    if !light_positions.is_empty() {
+        let lights = {
+            let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            super::world_tick::lights_for(&mut guard, light_positions.into_iter())
+        };
+        super::world_tick::send_lights(broadcaster, encoder, lights);
+    }
+    for (position, points) in orphan_xp {
+        let at = (
+            f64::from(position.x) + 0.5,
+            f64::from(position.y) + 0.5,
+            f64::from(position.z) + 0.5,
+        );
+        let orbs = world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .award_experience(at, points, || players.allocate_entity_id());
+        for orb in orbs {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::Combat(
+                    crate::domain::combat::packets::CombatPacket::Spawn {
+                        entity_id: orb.entity_id,
+                        uuid: Uuid::from_u128(
+                            0xE000_0000_0000_0000 | u128::from(orb.entity_id as u32),
+                        ),
+                        entity_type: crate::domain::experience::ORB_ENTITY_TYPE,
+                        position: (orb.x, orb.y, orb.z),
+                        velocity: (orb.vx, orb.vy, orb.vz),
+                        yaw: 0.0,
+                        pitch: 0.0,
+                        data: orb.value,
+                    },
+                ),
             );
         }
     }

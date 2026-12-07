@@ -254,6 +254,20 @@
         assert!(world.supports_body(0.5, 64.5, 0.5));
         assert!(world.passage_clear((-0.5, 64.0, 0.5), (0.5, 64.5, 0.5)));
         assert!(world.passage_clear((0.5, 64.5, 0.5), (-0.5, 64.0, 0.5)));
+
+        // Hojas (`LeavesBlock`): cubo sólido completo, el jugador puede caminar encima.
+        let leaves = default_state("oak_leaves");
+        assert!(world.set_block_state(cell, leaves));
+        assert!(world.blocks_body(0.5, 64.0, 0.5));
+        assert!(world.supports_body(0.5, 65.0, 0.5));
+
+        // Colocación (`BlockItem.canPlace`): bloques sin colisión sí se pueden colocar
+        // donde está el jugador; los sólidos no.
+        let torch = default_state("torch");
+        let wire = default_state("redstone_wire");
+        assert!(!world.placement_state_hits_body(0.5, 64.0, 0.5, cell, torch));
+        assert!(!world.placement_state_hits_body(0.5, 64.0, 0.5, cell, wire));
+        assert!(world.placement_state_hits_body(0.5, 64.0, 0.5, cell, BLOCK_STATE_STONE));
     }
 
     #[test]

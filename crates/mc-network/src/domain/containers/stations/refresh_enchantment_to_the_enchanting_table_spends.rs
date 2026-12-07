@@ -120,6 +120,7 @@ pub fn on_take_result(
     menu: &mut Menu,
     env: &MenuEnv,
     inventory: &mut Inventory,
+    taken: ItemStack,
     outcome: &mut MenuOutcome,
 ) {
     let _ = inventory;
@@ -158,8 +159,8 @@ pub fn on_take_result(
                 *input = input.shrink(1);
             }
             outcome.events.push(MenuEvent::Crafted {
-                item_id: menu.container[3].item_id,
-                count: 1,
+                item_id: taken.item_id,
+                count: taken.count,
                 recipe: menu.station.recipe,
             });
         }
@@ -264,6 +265,25 @@ mod tests {
                 .as_deref(),
             Some("Roca")
         );
+        // Sin `RenameItem` (`anvil_name = None`), un objeto ya nombrado conserva su nombre.
+        let named_sword = ItemStack::one(id("diamond_sword")).with_custom_name(Some(Text::plain("Excalibur")));
+        let mut menu2 = Menu::new(MenuKind::Anvil, 2);
+        menu2.container[0] = named_sword;
+        menu2.container[1] = book;
+        menu2.refresh(&env, &mut inventory);
+        assert_eq!(
+            menu2.container[2]
+                .custom_name()
+                .and_then(|text| text.plain_text())
+                .as_deref(),
+            Some("Excalibur")
+        );
+        assert_eq!(menu2.station.anvil_cost, 3);
+        // Borrar explícitamente el nombre (`Some("")`) sí quita el nombre y cobra +1.
+        menu2.station.anvil_name = Some(String::new());
+        menu2.refresh(&env, &mut inventory);
+        assert!(menu2.container[2].custom_name().is_none());
+        assert_eq!(menu2.station.anvil_cost, 4);
     }
 
     #[test]

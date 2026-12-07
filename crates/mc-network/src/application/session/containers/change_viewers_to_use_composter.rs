@@ -131,7 +131,7 @@ where
                     let shelf = table.offset((dx, dy, dz));
                     let between = table.offset((dx / 2, dy, dz / 2));
                     if self.block_name(self.block_state(shelf)) == Some("bookshelf")
-                        && self.block_state(between) == BLOCK_STATE_AIR
+                        && crate::domain::heightmap::is_air(self.block_state(between))
                     {
                         count += 1;
                     }

@@ -124,6 +124,27 @@ impl WorldState {
         landed
     }
 
+    /// Golpe de proyectil (flecha o lanzable) al cristal o al dragón del End.
+    pub fn hit_end_projectile(
+        &mut self,
+        entity_id: i32,
+        at: (f64, f64, f64),
+        damage: f32,
+        is_arrow: bool,
+    ) -> bool {
+        if self.dimension != Dimension::End {
+            return false;
+        }
+        let mut fight = std::mem::take(&mut self.end);
+        let landed = fight.hit_projectile(entity_id, at, damage, is_arrow, |cell| self.block_state(cell));
+        let dirty = fight.take_dirty();
+        self.end = fight;
+        if dirty {
+            self.dirty = true;
+        }
+        landed
+    }
+
     /// Cruce de una puerta del End que ya está en `cell`.
     pub fn use_end_gateway(&mut self, cell: BlockCoord) -> Option<GatewayTrip> {
         if self.dimension != Dimension::End || !super::block_state::is(self.block_state(cell), "end_gateway") {

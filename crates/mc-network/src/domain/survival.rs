@@ -74,15 +74,21 @@ fn mining_speed(block: &block_breaking::BlockBreaking, held_item: Option<i32>) -
     }
 }
 
-/// Lo que lleva la mano al picar. `break_time` usa eficiencia 0 y suelo seco,
-/// para que las duraciones ya medidas no cambien.
+/// Lo que lleva la mano al picar (`Player.getDestroySpeed`). `break_time` usa
+/// eficiencia 0, sin efectos y en el suelo seco, para que las duraciones base no cambien.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dig {
     pub item: Option<i32>,
     pub efficiency: i32,
-    /// Ojos en el agua y sin tocar el suelo: vanilla baja la velocidad a un quinto.
+    /// Ojos bajo el agua (`isEyeInFluid(WATER)`): vanilla multiplica por 0,2 sin Afinidad acuática.
     pub underwater: bool,
     pub aqua_affinity: i32,
+    /// Sin tocar el suelo (`!onGround()`): vanilla divide la velocidad entre 5 independientemente del agua.
+    pub in_air: bool,
+    /// Amplificador de Prisa (`haste`) o Poder de conducto (`conduit_power`).
+    pub haste: Option<i32>,
+    /// Amplificador de Fatiga al picar (`mining_fatigue`).
+    pub mining_fatigue: Option<i32>,
 }
 
 impl Dig {
@@ -92,6 +98,9 @@ impl Dig {
             efficiency: 0,
             underwater: false,
             aqua_affinity: 0,
+            in_air: false,
+            haste: None,
+            mining_fatigue: None,
         }
     }
 }
@@ -116,7 +125,16 @@ pub fn break_time_of(state: i32, dig: Dig) -> Option<Duration> {
     if speed > 1.0 {
         speed += super::combat::enchantments::efficiency_bonus(dig.efficiency);
     }
+    if let Some(amp) = dig.haste {
+        speed *= 1.0 + (amp.max(0) + 1) as f32 * 0.2;
+    }
+    if let Some(amp) = dig.mining_fatigue {
+        speed *= 0.3_f32.powi(amp.max(0) + 1);
+    }
     speed *= super::combat::enchantments::mining_water_factor(dig.underwater, dig.aqua_affinity);
+    if dig.in_air {
+        speed /= 5.0;
+    }
     let factor = if can_harvest(state, dig.item) {
         30.0
     } else {
@@ -147,9 +165,15 @@ pub fn dropped_item(state: i32, held_item: Option<i32>) -> Option<i32> {
     block_items::item_for_state(state).or_else(|| super::neighbor_updates::door_drop_item(state))
 }
 
-/// Daño en puntos de vida al aterrizar. Tres bloques son gratis; cada bloque de más es medio corazón.
+/// Daño en puntos de vida al aterrizar (`LivingEntity.calculateFallDamage` en 26.3):
+/// `Mth.floor(fallDistance + 1e-6 - safeFallDistance)`. Tres bloques son gratis.
 pub fn fall_damage(distance: f32) -> f32 {
-    let damage = (distance - SAFE_FALL_DISTANCE).ceil();
+    fall_damage_from(distance, SAFE_FALL_DISTANCE)
+}
+
+/// Igual que `fall_damage`, permitiendo ajustar la altura segura (p. ej. con Salto).
+pub fn fall_damage_from(distance: f32, safe_distance: f32) -> f32 {
+    let damage = (f64::from(distance) + 1.0e-6 - f64::from(safe_distance)).floor() as f32;
     if damage > 0.0 {
         damage
     } else {
@@ -159,13 +183,23 @@ pub fn fall_damage(distance: f32) -> f32 {
 
 /// Suma la bajada y, si ya hay suelo, devuelve el daño y pone la cuenta a cero.
 pub fn step_fall(distance: f32, descended: f32, supported: bool) -> (f32, f32) {
+    step_fall_from(distance, descended, supported, SAFE_FALL_DISTANCE)
+}
+
+/// Igual que `step_fall`, con altura segura explícita (`SAFE_FALL_DISTANCE + jump_boost`).
+pub fn step_fall_from(
+    distance: f32,
+    descended: f32,
+    supported: bool,
+    safe_distance: f32,
+) -> (f32, f32) {
     let distance = if descended > 0.0 {
         distance + descended
     } else {
         distance
     };
     if supported {
-        (0.0, fall_damage(distance))
+        (0.0, fall_damage_from(distance, safe_distance))
     } else {
         (distance, 0.0)
     }
@@ -292,13 +326,45 @@ pub fn eat(vitals: &mut Vitals, nutrition: i32, saturation_modifier: f32) {
 }
 
 pub fn tick_vitals(vitals: &mut Vitals, ticks: i32, difficulty: i32) {
+    tick_vitals_with_rules(vitals, ticks, difficulty, true);
+}
+
+/// `FoodData.tick`: respeta la regla `natural_health_regeneration` y la dificultad.
+pub fn tick_vitals_with_rules(
+    vitals: &mut Vitals,
+    ticks: i32,
+    difficulty: i32,
+    natural_regeneration: bool,
+) {
     for _ in 0..ticks.max(0) {
-        tick_one(vitals, difficulty);
+        tick_one(vitals, difficulty, natural_regeneration);
     }
 }
 
-fn tick_one(vitals: &mut Vitals, difficulty: i32) {
-    if vitals.saturation > 0.0 && vitals.health < MAX_HEALTH && vitals.food >= MAX_FOOD {
+fn tick_one(vitals: &mut Vitals, difficulty: i32, natural_regeneration: bool) {
+    if difficulty == 0 {
+        // En pacífico (`Player.aiStep`), la salud y el hambre se recuperan cada 20 tics.
+        if (natural_regeneration && vitals.health < MAX_HEALTH) || vitals.food < MAX_FOOD {
+            vitals.timer += 1;
+            if vitals.timer >= 20 {
+                if natural_regeneration && vitals.health < MAX_HEALTH {
+                    vitals.health = (vitals.health + 1.0).min(MAX_HEALTH);
+                }
+                if vitals.food < MAX_FOOD {
+                    vitals.food = (vitals.food + 1).min(MAX_FOOD);
+                }
+                vitals.timer = 0;
+            }
+        } else {
+            vitals.timer = 0;
+        }
+        return;
+    }
+    if natural_regeneration
+        && vitals.saturation > 0.0
+        && vitals.health < MAX_HEALTH
+        && vitals.food >= MAX_FOOD
+    {
         vitals.timer += 1;
         if vitals.timer >= 10 {
             let spent = vitals.saturation.min(6.0);
@@ -308,7 +374,7 @@ fn tick_one(vitals: &mut Vitals, difficulty: i32) {
         }
         return;
     }
-    if vitals.food >= 18 && vitals.health < MAX_HEALTH {
+    if natural_regeneration && vitals.food >= 18 && vitals.health < MAX_HEALTH {
         vitals.timer += 1;
         if vitals.timer >= 80 {
             vitals.health = (vitals.health + 1.0).min(MAX_HEALTH);
@@ -321,7 +387,6 @@ fn tick_one(vitals: &mut Vitals, difficulty: i32) {
         vitals.timer += 1;
         if vitals.timer >= 80 {
             let starve = match difficulty {
-                0 => false,
                 3 => vitals.health > 0.0,
                 2 => vitals.health > 1.0,
                 _ => vitals.health > 10.0,
