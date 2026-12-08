@@ -164,6 +164,7 @@ mod tests {
             log_file: "logs\\latest.log".to_owned(),
             data_root: "data\\minecraft".to_owned(),
             world_file: "world\\world-overrides.txt".to_owned(),
+            seed: 12345,
             loot: "1450 tablas · 35723 estados de bloque".to_owned(),
             content: "2042 recetas · 43 encantamientos · 1866 logros · 0 entidades de bloque".to_owned(),
             address: "0.0.0.0:25565".to_owned(),
@@ -189,7 +190,8 @@ mod tests {
         assert_eq!(column("Crate"), column("Minecraft"));
         assert!(column("Crate") > column("escuchando"));
         assert_eq!(column("escuchando"), column("mundo"));
-        assert_eq!(column("mundo"), column("datos"));
+        assert_eq!(column("mundo"), column("semilla"));
+        assert_eq!(column("semilla"), column("datos"));
         assert_eq!(column("datos"), column("overworld"));
         assert!(text.contains("overworld") && text.contains("1231 ediciones"));
         assert!(text.contains("end") && text.contains("336 ediciones"));

@@ -45,6 +45,7 @@ fn display_name(kind: MobKind) -> &'static str {
         MobKind::Creeper => "un creeper",
         MobKind::Enderman => "un enderman",
         MobKind::Shulker => "un shulker",
+        MobKind::Endermite => "un endermite",
     }
 }
 

@@ -68,7 +68,7 @@ impl WorldState {
                 teleported,
             });
         }
-        if mob.kind == MobKind::Shulker && mob.shulker_peek == 0 && hit.kind.is_projectile() {
+        if mob.kind == MobKind::Shulker && mob.shulker_peek == 0 && hit.kind == DamageKind::Arrow {
             return Some(MobHurt {
                 mob,
                 full: false,
@@ -154,6 +154,9 @@ impl WorldState {
             mob.health = 0.0;
             mob.dying = Some(0);
             mob.velocity = (0.0, mob.velocity.1, 0.0);
+            if mob.persistent {
+                self.dirty = true;
+            }
             let killer = mob.blame.map(|blame| blame.player);
             self.combat.pending_deaths.push(MobDeath { mob, killer });
         }
@@ -267,8 +270,33 @@ impl WorldState {
 
     // ---------- Proyectiles ----------
 
+    /// Golpea una bala guiada de shulker en vuelo (`ShulkerBullet.hurtServer`): la destruye al instante.
+    pub fn hit_shulker_bullet(
+        &mut self,
+        entity_id: i32,
+        eye: (f64, f64, f64),
+        reach: f64,
+    ) -> Option<(f64, f64, f64)> {
+        let idx = self.combat.projectiles.iter().position(|p| {
+            p.entity_id == entity_id
+                && p.kind == ProjectileKind::ShulkerBullet
+                && {
+                    let dx = p.x - eye.0;
+                    let dy = p.y - eye.1;
+                    let dz = p.z - eye.2;
+                    dx * dx + dy * dy + dz * dz <= reach * reach
+                }
+        })?;
+        let bullet = self.combat.projectiles.swap_remove(idx);
+        Some(bullet.position())
+    }
+
     pub fn spawn_projectile(&mut self, projectile: Projectile) {
         self.combat.projectiles.push(projectile);
+    }
+
+    pub fn spawn_attached_firework(&mut self, firework: projectiles::AttachedFirework) {
+        self.combat.fireworks.push(firework);
     }
 
     pub fn projectiles(&self) -> &[Projectile] {
@@ -279,6 +307,18 @@ impl WorldState {
     /// `players` son los jugadores a los que pueden dar (los vulnerables).
     pub fn step_projectiles(&mut self, players: &[MobTarget], mut allocate: impl FnMut() -> i32) -> ProjectileEvents {
         let mut events = ProjectileEvents::default();
+        let mut fireworks = std::mem::take(&mut self.combat.fireworks);
+        fireworks.retain_mut(|fw| {
+            if fw.remaining_ticks <= 1 {
+                events.firework_explosions.push(fw.entity_id);
+                events.removed.push(fw.entity_id);
+                false
+            } else {
+                fw.remaining_ticks -= 1;
+                true
+            }
+        });
+        self.combat.fireworks = fireworks;
         let mut kept = Vec::with_capacity(self.combat.projectiles.len());
         for mut projectile in std::mem::take(&mut self.combat.projectiles) {
             let shooter = projectile.shooter.entity_id();
@@ -324,14 +364,11 @@ impl WorldState {
                         .find(|mob| {
                             mob.is_alive()
                                 && !skip(mob.entity_id)
-                                && !(kind == ProjectileKind::ShulkerBullet
-                                    && mob.kind == MobKind::Shulker)
                                 && mob.within(at, 0.15)
                         })
                         .map(|mob| mob.entity_id)
                 };
                 if kind == ProjectileKind::ShulkerBullet {
-                    projectile.age += 1;
                     projectiles::step_bullet(
                         &mut projectile,
                         bullet_target_pos,
@@ -448,7 +485,47 @@ impl WorldState {
                             ));
                         }
                         hit.ignite_ticks = projectile.ignite_ticks;
-                        if let Some(hurt) = self.hurt_mob(target, hit) {
+                        let target_before = self.mob(target);
+                        if let Some(mut hurt) = self.hurt_mob(target, hit) {
+                            // `Shulker.hitByShulkerBullet`: si estaba abierto y no teletransportó por poca vida,
+                            // teletransporta y puede dejar otro shulker en su sitio (salvo mucha densidad).
+                            if projectile.kind == ProjectileKind::ShulkerBullet
+                                && !hurt.died
+                                && !hurt.teleported
+                                && target_before.is_some_and(|m| m.kind == MobKind::Shulker && m.shulker_peek != 0)
+                            {
+                                if let Some(old_pos) = target_before.map(|m| (m.x, m.y, m.z)) {
+                                    let mut moved_mob = hurt.mob;
+                                    if self.teleport_shulker(&mut moved_mob) {
+                                        if let Some(slot) = self.mobs.iter_mut().find(|m| m.entity_id == moved_mob.entity_id) {
+                                            *slot = moved_mob;
+                                        }
+                                        hurt.mob = moved_mob;
+                                        hurt.teleported = true;
+                                        let nearby = self
+                                            .mobs
+                                            .iter()
+                                            .filter(|m| {
+                                                m.is_alive()
+                                                    && m.kind == MobKind::Shulker
+                                                    && m.entity_id != moved_mob.entity_id
+                                                    && (m.x - old_pos.0).abs() <= 8.5
+                                                    && (m.y - old_pos.1).abs() <= 8.5
+                                                    && (m.z - old_pos.2).abs() <= 8.5
+                                            })
+                                            .count();
+                                        if self.random_unit() >= (nearby as f64) / 5.0 {
+                                            let old_cell = BlockCoord::new(
+                                                old_pos.0.floor() as i32,
+                                                old_pos.1.floor() as i32,
+                                                old_pos.2.floor() as i32,
+                                            );
+                                            let baby = self.summon_city_shulker(old_cell, allocate());
+                                            events.spawned_mobs.push(baby);
+                                        }
+                                    }
+                                }
+                            }
                             events.mob_hits.push(hurt);
                         }
                     }
@@ -482,6 +559,11 @@ impl WorldState {
             ProjectileKind::EnderPearl => {
                 if let Shooter::Player(owner) = projectile.shooter {
                     events.pearls.push((owner, at));
+                }
+                if self.random_unit() < 0.05 {
+                    let mite = Mob::new(allocate(), MobKind::Endermite, at.0, at.1, at.2);
+                    self.mobs.push(mite);
+                    events.spawned_mobs.push(mite);
                 }
             }
             ProjectileKind::Egg => {

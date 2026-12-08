@@ -284,6 +284,29 @@ fn shulker_opens_shoots_bullet_and_deflects_arrows_when_closed() {
         }
     }
     assert!(fired, "el shulker debe abrirse y disparar una ShulkerBullet");
+
+    // El jugador puede destruir una ShulkerBullet a golpes en vuelo.
+    let bullet = world
+        .projectiles()
+        .iter()
+        .find(|p| p.kind == ProjectileKind::ShulkerBullet)
+        .copied()
+        .expect("bala en vuelo");
+    assert!(world
+        .hit_shulker_bullet(bullet.entity_id, (bullet.x, bullet.y, bullet.z), 4.0)
+        .is_some());
+    assert!(world.projectiles().is_empty());
+
+    // Al perder la cara inferior, busca otra cara sólida adyacente antes de teletransportarse.
+    world.restore_block_state(pos.offset((1, 0, 0)), 1);
+    world.restore_block_state(pos.offset((0, -1, 0)), 0);
+    let _ = world.step_creatures(&[], &mut allocate);
+    let updated = world.mob(shulker.entity_id).unwrap();
+    assert_eq!(
+        (updated.x.floor() as i32, updated.y.floor() as i32, updated.z.floor() as i32),
+        (pos.x, pos.y, pos.z)
+    );
+    assert_eq!(updated.shulker_face, 5);
 }
 
 #[test]
@@ -321,4 +344,65 @@ fn dragon_egg_teleports_and_arrow_breaks_chorus_flower() {
     let pev = world.step_projectiles(&[] as &[MobTarget], || 901);
     assert!(pev.broken_blocks.contains(&(flower_pos, flower)));
     assert_eq!(world.block_state(flower_pos), 0);
+}
+
+#[test]
+fn endermite_pearl_spawn_enderman_aggro_and_water_teleport() {
+    use crate::domain::fluid;
+    use crate::domain::mobs::{Mob, MobKind, MobTarget};
+    use crate::domain::projectiles::{Projectile, ProjectileKind, Shooter};
+    use crate::domain::world_state::WorldState;
+
+    // La perla puede generar un Endermite (5 % de probabilidad).
+    let mut world = WorldState::flat();
+    let mut spawned = false;
+    let mut next_id = 1000;
+    for _ in 0..200 {
+        world.spawn_projectile(Projectile::new(
+            next_id,
+            ProjectileKind::EnderPearl,
+            Shooter::Player(1),
+            (0.5, 64.5, 0.5),
+            (0.0, -1.0, 0.0),
+        ));
+        next_id += 1;
+        let pev = world.step_projectiles(&[] as &[MobTarget], || {
+            next_id += 1;
+            next_id - 1
+        });
+        if pev.spawned_mobs.iter().any(|m| m.kind == MobKind::Endermite) {
+            spawned = true;
+            break;
+        }
+    }
+    assert!(spawned, "ender pearl should spawn an endermite within 200 throws");
+
+    // Un enderman ataca a un endermite cercano cuando no persigue jugadores.
+    let mut arena = WorldState::flat();
+    let enderman = Mob::new(10, MobKind::Enderman, 0.5, 64.0, 0.5);
+    let mite = Mob::new(11, MobKind::Endermite, 1.5, 64.0, 0.5);
+    arena.restore_mob(enderman);
+    arena.restore_mob(mite);
+    let mev = arena.step_creatures(&[MobTarget::bystander(0.5, 0.5)], || 12);
+    assert!(
+        mev.hurt.iter().any(|&(id, _)| id == 11),
+        "enderman should attack nearby endermite: {:?}",
+        mev.hurt
+    );
+
+    // El enderman sufre daño por agua y se teletransporta.
+    let mut wet = WorldState::flat();
+    let mut e = Mob::new(20, MobKind::Enderman, 0.5, 64.0, 0.5);
+    e.provoked_by = Some(1);
+    wet.set_block_state(BlockCoord::new(0, 64, 0), fluid::WATER);
+    wet.restore_mob(e);
+    let wev = wet.step_creatures(&[MobTarget::bystander(0.5, 0.5)], || 21);
+    let moved_e = wet.mob(20).unwrap();
+    assert!(moved_e.health < 40.0, "enderman takes water damage");
+    assert!(moved_e.provoked_by.is_none(), "enderman clears aggro in water");
+    assert!(
+        wev.sounds
+            .iter()
+            .any(|(id, name, _)| *id == 20 && *name == "minecraft:entity.enderman.teleport")
+    );
 }

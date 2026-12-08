@@ -288,6 +288,29 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         players.enqueue_damage(hit.player, damage);
     }
     for hurt in &events.mob_hits {
+        if hurt.teleported {
+            send(broadcaster, encoder, &mobs::sync_packet(&hurt.mob));
+            if let Some(data) = mobs::data_packet(&hurt.mob) {
+                send(broadcaster, encoder, &data);
+            }
+            let sound = if hurt.mob.kind == MobKind::Shulker {
+                "minecraft:entity.shulker.teleport"
+            } else {
+                "minecraft:entity.enderman.teleport"
+            };
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::Combat(CombatPacket::EntitySound {
+                    name: sound,
+                    source: combat_packets::SoundSource::Hostile,
+                    entity_id: hurt.mob.entity_id,
+                    volume: 1.0,
+                    pitch: 1.0,
+                    seed: 0,
+                }),
+            );
+        }
         if hurt.full {
             damage_event(
                 broadcaster,
@@ -304,12 +327,10 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                     velocity: hurt.mob.velocity,
                 }),
             );
-        } else if hurt.teleported {
-            send(broadcaster, encoder, &mobs::sync_packet(&hurt.mob));
-            if let Some(data) = mobs::data_packet(&hurt.mob) {
-                send(broadcaster, encoder, &data);
-            }
         }
+    }
+    for mob in &events.spawned_mobs {
+        announce_mob(broadcaster, encoder, mob);
     }
     for &(owner, to) in &events.pearls {
         let Some(player) = players.get(owner) else {
@@ -404,6 +425,16 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 &ClientboundPacket::LightUpdate { x, z, light },
             );
         }
+    }
+    for &id in &events.firework_explosions {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::EntityEvent {
+                entity_id: id,
+                event: combat_packets::EVENT_FIREWORK_EXPLODE,
+            }),
+        );
     }
     if !events.removed.is_empty() {
         send(

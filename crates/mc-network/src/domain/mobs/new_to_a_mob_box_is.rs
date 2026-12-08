@@ -75,7 +75,7 @@ impl Mob {
             fire_ticks: 0,
             age: 0,
             love_ticks: 0,
-            egg_ticks: 6_000,
+            egg_ticks: if kind == MobKind::Endermite { 2_400 } else { 6_000 },
             dying: None,
             wander: None,
             wander_jump_origin: None,
@@ -327,7 +327,7 @@ mod tests {
     #[test]
     fn the_kinds_have_their_registry_ids_and_vanilla_health() {
         let ids: Vec<i32> = MobKind::ALL.iter().map(|kind| kind.entity_type()).collect();
-        assert_eq!(ids, vec![30, 101, 114, 26, 154, 118, 127, 32, 42, 115]);
+        assert_eq!(ids, vec![30, 101, 114, 26, 154, 118, 127, 32, 42, 115, 43]);
         assert_eq!(MobKind::Zombie.stats().max_health, 20.0);
         assert_eq!(MobKind::Enderman.stats().attack_damage, 7.0);
         assert_eq!(MobKind::Chicken.stats().max_health, 4.0);

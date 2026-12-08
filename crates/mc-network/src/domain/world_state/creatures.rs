@@ -44,6 +44,13 @@ impl WorldState {
                 kept.push(mob);
                 continue;
             }
+            if mob.kind == MobKind::Endermite && !mob.persistent {
+                mob.egg_ticks = mob.egg_ticks.saturating_sub(1);
+                if mob.egg_ticks == 0 {
+                    events.removed.push(mob.entity_id);
+                    continue;
+                }
+            }
             let nearest = players
                 .iter()
                 .map(|player| {
@@ -260,6 +267,34 @@ impl WorldState {
             .target
             .and_then(|id| players.iter().find(|player| player.entity_id == id).copied());
 
+        if mob.kind == MobKind::Enderman && target.is_none() {
+            if let Some((mite_id, mx, my, mz)) = self.nearest_endermite(mob) {
+                self.face(mob, mx, mz);
+                let dist_sq = (mx - mob.x).powi(2) + (my - mob.y).powi(2) + (mz - mob.z).powi(2);
+                if dist_sq <= 2.25 {
+                    mob.velocity.0 = 0.0;
+                    mob.velocity.2 = 0.0;
+                    if mob.attack_cooldown == 0 {
+                        mob.attack_cooldown = ai::MELEE_COOLDOWN;
+                        let mut hit = MobHit::new(mob.kind.stats().attack_damage, DamageKind::MobAttack);
+                        hit.source = Some((mob.x, mob.y, mob.z));
+                        if let Some(hurt) = self.hurt_mob(mite_id, hit) {
+                            if hurt.full {
+                                events.hurt.push((mite_id, DamageKind::MobAttack));
+                            }
+                        }
+                    }
+                    self.move_body(mob, None, events);
+                } else {
+                    let intent = self
+                        .travel_heading(mob, (mx, mz))
+                        .map(|dir| (dir, mob_body::walk_accel(mob.kind.stats().speed)));
+                    self.move_body(mob, intent, events);
+                }
+                return;
+            }
+        }
+
         let stats = mob.kind.stats();
         let mut intent: Option<((f64, f64), f64)> = None;
         match (target, mob.kind) {
@@ -368,6 +403,21 @@ impl WorldState {
         if let Some((dx, dz)) = ai::heading((mob.x, mob.z), (x, z)) {
             mob.yaw = ai::yaw_towards(dx, dz);
         }
+    }
+
+    fn nearest_endermite(&self, mob: &Mob) -> Option<(i32, f64, f64, f64)> {
+        let range_sq = mob.kind.stats().follow_range.powi(2);
+        self.mobs
+            .iter()
+            .filter(|other| other.kind == MobKind::Endermite && other.is_alive())
+            .filter_map(|other| {
+                let d2 = (other.x - mob.x).powi(2)
+                    + (other.y - mob.y).powi(2)
+                    + (other.z - mob.z).powi(2);
+                (d2 <= range_sq).then_some((d2, other.entity_id, other.x, other.y, other.z))
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, id, x, y, z)| (id, x, y, z))
     }
 
     /// Dirección hacia `to`, en línea recta si el paso cabe y rodeando si hay un muro

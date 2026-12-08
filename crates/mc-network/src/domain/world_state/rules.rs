@@ -46,6 +46,10 @@ impl WorldState {
     pub fn remove_mob(&mut self, entity_id: i32) -> bool {
         let before = self.mobs.len();
         self.mobs.retain(|mob| mob.entity_id != entity_id);
-        before != self.mobs.len()
+        let removed = before != self.mobs.len();
+        if removed {
+            self.dirty = true;
+        }
+        removed
     }
 }

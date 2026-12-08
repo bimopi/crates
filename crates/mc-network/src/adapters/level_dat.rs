@@ -221,10 +221,12 @@ pub fn read_world_seed(root: &Path) -> Option<i64> {
 
 /// Semilla nueva para un mundo recién creado (`WorldOptions.randomSeed`).
 pub fn random_seed() -> i64 {
+    static NEXT_NONCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-    let mut z = nanos ^ (u64::from(std::process::id()) << 32);
+    let nonce = NEXT_NONCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut z = nanos ^ (u64::from(std::process::id()) << 32) ^ nonce.wrapping_mul(0x9E37_79B9_7F4A_7C15);
     z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
     z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
     z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
@@ -351,5 +353,28 @@ mod tests {
         std::fs::write(dir.join("level.dat"), b"roto")?;
         assert_eq!(load(&dir)?, Some(sample()));
         std::fs::remove_dir_all(dir)
+    }
+
+    #[test]
+    fn random_seed_and_world_gen_settings_produce_distinct_persisted_seeds() -> io::Result<()> {
+        let base = std::env::temp_dir().join(format!("crate-world-seed-{}", std::process::id()));
+        let dir_a = base.join("a");
+        let dir_b = base.join("b");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let seed_a = random_seed();
+        let seed_b = random_seed();
+        assert_ne!(seed_a, seed_b);
+
+        ensure_world_gen_settings(&dir_a, seed_a)?;
+        ensure_world_gen_settings(&dir_b, seed_b)?;
+        assert_eq!(read_world_seed(&dir_a), Some(seed_a));
+        assert_eq!(read_world_seed(&dir_b), Some(seed_b));
+
+        // Un segundo arranque conserva la semilla existente del mundo.
+        ensure_world_gen_settings(&dir_a, seed_b)?;
+        assert_eq!(read_world_seed(&dir_a), Some(seed_a));
+
+        std::fs::remove_dir_all(base)
     }
 }

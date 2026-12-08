@@ -276,6 +276,7 @@ where
                 self.flying = if spectator { true } else { flying && may_fly };
                 if self.flying {
                     self.fall_distance = 0.0;
+                    self.set_fall_flying(false)?;
                 }
                 self.send_abilities()?;
                 Ok(true)
@@ -310,6 +311,7 @@ where
                     if let Some(previous) = previous {
                         self.exhaust_from_move(previous, (x, y, z))?;
                         self.note_fall(previous, (x, y, z))?;
+                        self.step_fall_flying_move(previous, (x, y, z), on_ground)?;
                     }
                     if !self.dead {
                         self.collect_drops(x, y, z)?;

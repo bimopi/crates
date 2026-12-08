@@ -327,4 +327,40 @@ mod tests {
         }
         assert!(lit);
     }
+
+    #[test]
+    fn chorus_flower_grows_into_branching_chorus_plant() {
+        let mut level = TestLevel::default();
+        level.sim.random = super::super::scheduled_ticks::TickRandom::new(7);
+        let root = at(0, 65, 0);
+        level.named(at(0, 64, 0), "end_stone");
+        level.named(root, "chorus_flower");
+        assert!(is_randomly_ticking(level.state(root)));
+        for _ in 0..8 {
+            let positions: Vec<_> = level
+                .blocks
+                .keys()
+                .copied()
+                .filter(|pos| block_state::is(level.state(*pos), "chorus_flower"))
+                .collect();
+            for pos in positions {
+                let st = level.state(pos);
+                if is_randomly_ticking(st) {
+                    random_tick(&mut level, pos, st);
+                }
+            }
+        }
+        assert!(
+            block_state::is(level.state(root), "chorus_plant"),
+            "la raíz crece a chorus_plant"
+        );
+        let flowers = level
+            .blocks
+            .values()
+            .filter(|&&s| block_state::is(s, "chorus_flower"))
+            .count();
+        assert!(flowers >= 1, "mantiene flores en las puntas");
+        let ripe_flower = block_state::with_int(block_state::default_state("chorus_flower"), "age", 5);
+        assert!(!is_randomly_ticking(ripe_flower));
+    }
 }

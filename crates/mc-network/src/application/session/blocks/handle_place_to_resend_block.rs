@@ -38,6 +38,11 @@ where
         if self.use_dimension_block(position)? {
             return Ok(());
         }
+        if self.combat.fall_flying
+            && self.boost_firework(inventory::HOTBAR_MENU_START + self.inventory.selected())?
+        {
+            return Ok(());
+        }
         let clicked_state = self.block_state(position);
         if neighbor_updates::is_door_state(clicked_state) {
             let Some(toggle) = neighbor_updates::toggle_door(clicked_state) else {

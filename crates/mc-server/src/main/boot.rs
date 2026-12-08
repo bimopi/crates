@@ -1,4 +1,12 @@
 
+fn resolve_world_seed(properties: &server_properties::ServerProperties, world_root: &Path) -> i64 {
+    if properties.level_seed.trim().is_empty() {
+        level_dat::read_world_seed(world_root).unwrap_or_else(level_dat::random_seed)
+    } else {
+        properties.seed(0)
+    }
+}
+
 fn boot() -> std::io::Result<Boot> {
     let log_file = server_log::init(Path::new("logs"))
         .map(|path| path.display().to_string())
@@ -59,11 +67,7 @@ fn boot() -> std::io::Result<Boot> {
     }
     // `level-seed` manda; si está vacío se usa la guardada en el mundo y, si es nuevo,
     // una aleatoria (antes siempre salía la misma constante).
-    let seed = if properties.level_seed.trim().is_empty() {
-        level_dat::read_world_seed(&world_root).unwrap_or_else(level_dat::random_seed)
-    } else {
-        properties.seed(0)
-    };
+    let seed = resolve_world_seed(&properties, &world_root);
     world_layout::prepare(&world_root, explicit_world.is_none().then_some(Path::new(".")))?;
     let _world_lock = world_layout::lock(&world_root)?;
     level_dat::ensure_world_gen_settings(&world_root, seed)?;
@@ -215,6 +219,13 @@ fn boot() -> std::io::Result<Boot> {
         spawn: (0, mc_network::domain::terrain::spawn_height(), 0),
     }));
     let players: &'static InMemoryPlayers = Box::leak(Box::new(InMemoryPlayers::default()));
+    for dimension in Dimension::ALL {
+        dimensions
+            .world(dimension)
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reassign_entity_ids(|| players.allocate_entity_id());
+    }
     let (players_dir, legacy_players) = if let Some(path) = std::env::var_os("MC_PLAYERS_FILE") {
         let path = PathBuf::from(path);
         let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf();
@@ -278,6 +289,7 @@ fn boot() -> std::io::Result<Boot> {
             log_file,
             data_root: data_root_text,
             world_file: world_path.display().to_string(),
+            seed,
             loot: match loot {
                 Some((tables, states)) => format!("{tables} tablas · {states} estados de bloque"),
                 None => "sin tablas · cada bloque suelta su objeto".to_owned(),
@@ -306,4 +318,33 @@ fn boot() -> std::io::Result<Boot> {
                 .collect(),
         },
     })
+}
+
+#[cfg(test)]
+mod seed_resolution_tests {
+    use super::*;
+
+    #[test]
+    fn empty_folders_get_distinct_random_seeds_and_existing_world_keeps_its_seed() {
+        let base = std::env::temp_dir().join(format!("crate-boot-seed-{}", std::process::id()));
+        let world_a = base.join("a/world");
+        let world_b = base.join("b/world");
+        let _ = std::fs::remove_dir_all(&base);
+
+        let empty_props = server_properties::ServerProperties::default();
+        let seed_a = resolve_world_seed(&empty_props, &world_a);
+        let seed_b = resolve_world_seed(&empty_props, &world_b);
+        assert_ne!(seed_a, seed_b);
+
+        level_dat::ensure_world_gen_settings(&world_a, seed_a).expect("settings");
+        assert_eq!(resolve_world_seed(&empty_props, &world_a), seed_a);
+
+        let custom = server_properties::ServerProperties {
+            level_seed: "4242".to_owned(),
+            ..server_properties::ServerProperties::default()
+        };
+        assert_eq!(resolve_world_seed(&custom, &world_a), 4242);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }

@@ -240,6 +240,10 @@ pub fn encode(packet: &CombatPacket, out: &mut Vec<u8>) -> Result<(), CodecError
                         varint::write(out, 7);
                         super::super::item::write(out, *stack);
                     }
+                    DataValue::OptionalUnsignedInt(target) => {
+                        varint::write(out, 19);
+                        varint::write(out, target.map_or(0, |id| id + 1));
+                    }
                 }
             }
             out.push(0xff);

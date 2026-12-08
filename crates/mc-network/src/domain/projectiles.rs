@@ -9,6 +9,39 @@ pub const SNOWBALL_ENTITY_TYPE: i32 = 123;
 pub const EGG_ENTITY_TYPE: i32 = 40;
 pub const ENDER_PEARL_ENTITY_TYPE: i32 = 45;
 pub const SHULKER_BULLET_ENTITY_TYPE: i32 = 116;
+pub const FIREWORK_ROCKET_ENTITY_TYPE: i32 = 54;
+
+/// Cohete de fuegos artificiales atado al jugador mientras planea con élitros.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AttachedFirework {
+    pub entity_id: i32,
+    pub owner: i32,
+    pub remaining_ticks: u32,
+}
+
+/// Velocidad impulsada por un cohete en `fall_flying` (`FireworkRocketEntity.tick`).
+pub fn firework_boost(velocity: (f64, f64, f64), look: (f64, f64, f64)) -> (f64, f64, f64) {
+    (
+        velocity.0 + look.0 * 0.1 + (look.0 * 1.5 - velocity.0) * 0.5,
+        velocity.1 + look.1 * 0.1 + (look.1 * 1.5 - velocity.1) * 0.5,
+        velocity.2 + look.2 * 0.1 + (look.2 * 1.5 - velocity.2) * 0.5,
+    )
+}
+
+/// Duración de vuelo de un cohete (`10 * (1 + flight) + 0..=12` tics).
+pub fn firework_lifetime(flight: u8, roll: u32) -> u32 {
+    10 * (1 + u32::from(flight.clamp(1, 3))) + (roll % 13)
+}
+
+/// Daño cinético por chocar contra un bloque planeando (`LivingEntity.handleFallFlyingCollisions`).
+pub fn fly_into_wall_damage(before_h: f64, after_h: f64) -> f32 {
+    let damage = ((before_h - after_h) * 10.0 - 3.0) as f32;
+    if damage > 0.0 {
+        damage
+    } else {
+        0.0
+    }
+}
 
 /// Daño base de la flecha (`AbstractArrow.baseDamage`).
 pub const ARROW_BASE_DAMAGE: f64 = 2.0;
@@ -156,16 +189,18 @@ impl Projectile {
         }
     }
 
-    /// Bala guiada de Shulker (`ShulkerBullet.<init>`): elige una dirección inicial perpendicular a `axis`.
+    /// Bala guiada de Shulker (`ShulkerBullet.<init>`): elige una dirección inicial perpendicular a `attach_face`.
     pub fn shulker_bullet(
         entity_id: i32,
         shooter: Shooter,
         position: (f64, f64, f64),
         target: i32,
+        attach_face: u8,
         seed: u64,
     ) -> Self {
         let mut p = Self::new(entity_id, ProjectileKind::ShulkerBullet, shooter, position, (0.0, 0.0, 0.0));
         p.bullet_target = Some(target);
+        p.bullet_dir = Some(attach_face.min(5));
         p.bullet_steps = 10;
         p.bullet_seed = seed | 1;
         p
@@ -368,10 +403,15 @@ pub fn step_bullet(
         proj.bullet_steps = 10 + (rand_steps % 5) * 10;
     };
 
-    if projectile.bullet_delta == (0.0, 0.0, 0.0) && target_pos.is_some() && projectile.age == 0 {
+    if projectile.bullet_delta == (0.0, 0.0, 0.0) && target_pos.is_some() {
+        let excluded = projectile.bullet_dir.map(|d| match d {
+            0 | 1 => 1,
+            2 | 3 => 2,
+            _ => 0,
+        });
         let r1 = next_bullet_rand(&mut projectile.bullet_seed);
         let r2 = (next_bullet_rand(&mut projectile.bullet_seed) % 5) as i32;
-        select_move(projectile, target_pos, None, r1, r2);
+        select_move(projectile, target_pos, excluded, r1, r2);
     }
 
     if target_pos.is_some() {
@@ -541,6 +581,16 @@ mod tests {
             ProjectileKind::from_item_name("ender_pearl"),
             Some(ProjectileKind::EnderPearl)
         );
+    }
+
+    #[test]
+    fn elytra_boost_and_wall_impact_follow_vanilla() {
+        let boosted = firework_boost((0.0, 0.0, 0.0), (0.0, 0.0, 1.0));
+        assert!((boosted.2 - 0.85).abs() < 1e-9);
+        assert_eq!(firework_lifetime(1, 5), 25);
+        assert_eq!(firework_lifetime(3, 0), 40);
+        assert_eq!(fly_into_wall_damage(0.3, 0.0), 0.0);
+        assert!((fly_into_wall_damage(1.0, 0.0) - 7.0).abs() < 1e-5);
     }
 
     #[test]

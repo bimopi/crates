@@ -49,6 +49,7 @@ fn compute_ticking(state: i32) -> bool {
         "wheat" | "carrots" | "potatoes" | "beetroots" => {
             block_state::get_int(state, "age") < Some(crop_max_age(name))
         }
+        "chorus_flower" => block_state::get_int(state, "age") < Some(5),
         "bamboo" => block_state::get_int(state, "stage") == Some(0),
         _ if name.ends_with("_sapling") => true,
         _ if block_state::in_tag(state, tag::LEAVES) => {
@@ -86,6 +87,7 @@ pub fn random_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoord, 
         "melon_stem" | "pumpkin_stem" => grow_stem(level, position, state, name),
         "sugar_cane" => grow_cane(level, position, state),
         "cactus" => grow_cactus(level, position, state),
+        "chorus_flower" => grow_chorus_flower(level, position, state),
         "bamboo" => grow_bamboo_stalk(level, position, state),
         "bamboo_sapling" => {
             let above = position.offset((0, 1, 0));

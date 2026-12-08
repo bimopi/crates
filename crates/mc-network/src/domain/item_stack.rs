@@ -210,6 +210,14 @@ impl ItemStack {
         self.enchantments().level(name)
     }
 
+    /// Duración de vuelo (`1..=3`) del componente `minecraft:fireworks` (`71`), si la lleva.
+    pub fn firework_flight(self) -> u8 {
+        match self.component(71) {
+            Some(Component::Raw { bytes, .. }) if !bytes.is_empty() => bytes[0].clamp(1, 3),
+            _ => 1,
+        }
+    }
+
     pub fn with_enchantments(self, enchantments: Enchantments) -> Self {
         self.edit(|patch| {
             if enchantments.is_empty() {

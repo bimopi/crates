@@ -13,6 +13,7 @@ use super::combat::damage::DamageKind;
 pub struct CombatWorld {
     projectiles: Vec<Projectile>,
     orbs: Vec<ExperienceOrb>,
+    fireworks: Vec<projectiles::AttachedFirework>,
     /// Muertes aún sin anunciar ni repartir su botín (las recoge el tic de criaturas).
     pending_deaths: Vec<MobDeath>,
 }
@@ -75,6 +76,8 @@ pub struct ProjectileEvents {
     pub player_hits: Vec<PlayerHit>,
     /// Criaturas golpeadas por un proyectil.
     pub mob_hits: Vec<MobHurt>,
+    /// Criaturas nacidas por un proyectil (pollito de huevo, endermite de perla o shulker duplicado).
+    pub spawned_mobs: Vec<Mob>,
     /// Perlas que llegaron: `(lanzador, destino)`.
     pub pearls: Vec<(i32, (f64, f64, f64))>,
     /// Perlas que cruzaron una puerta del End: `(lanzador, celda de la puerta)`.
@@ -87,6 +90,8 @@ pub struct ProjectileEvents {
     pub stuck: Vec<Projectile>,
     /// Bloques rotos por impacto de proyectil (`chorus_flower`).
     pub broken_blocks: Vec<(BlockCoord, i32)>,
+    /// Cohetes de impulso que terminaron su combustión este tic.
+    pub firework_explosions: Vec<i32>,
 }
 
 /// Lo que hicieron los orbes en un tic.

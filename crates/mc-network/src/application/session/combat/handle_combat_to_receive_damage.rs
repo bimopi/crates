@@ -31,6 +31,7 @@ where
                 match action {
                     combat_packets::COMMAND_START_SPRINTING => self.combat.sprinting = true,
                     combat_packets::COMMAND_STOP_SPRINTING => self.combat.sprinting = false,
+                    combat_packets::COMMAND_START_FALL_FLYING => self.try_start_fall_flying()?,
                     _ => {}
                 }
                 Ok(())
@@ -88,6 +89,24 @@ where
                 ids: vec![frame.entity_id],
             })?;
             return self.spawn_drop(frame.position, frame.item);
+        }
+        if let Some(pos) = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .hit_shulker_bullet(target_id, eye, ATTACK_REACH)
+        {
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities {
+                ids: vec![target_id],
+            })?;
+            return self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::Sound {
+                name: "minecraft:entity.shulker_bullet.hurt",
+                source: SoundSource::Hostile,
+                position: pos,
+                volume: 1.0,
+                pitch: 1.0,
+                seed: i64::from(target_id),
+            }));
         }
         let weapon = self.held_weapon();
         let ticks = self.combat.attack_reset.elapsed().as_secs_f32() * 20.0;
@@ -320,14 +339,22 @@ where
     fn announce_mob_hurt(&mut self, hurt: &MobHurt, kind: DamageKind, cause: Option<i32>) -> Result<(), SessionError> {
         if hurt.teleported {
             self.broadcast_packet(&mobs::sync_packet(&hurt.mob))?;
-            return self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntitySound {
-                name: "minecraft:entity.enderman.teleport",
+            if let Some(data) = mobs::data_packet(&hurt.mob) {
+                self.broadcast_packet(&data)?;
+            }
+            let sound = if hurt.mob.kind == MobKind::Shulker {
+                "minecraft:entity.shulker.teleport"
+            } else {
+                "minecraft:entity.enderman.teleport"
+            };
+            self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntitySound {
+                name: sound,
                 source: SoundSource::Hostile,
                 entity_id: hurt.mob.entity_id,
                 volume: 1.0,
                 pitch: 1.0,
                 seed: 0,
-            }));
+            }))?;
         }
         if !hurt.full {
             return Ok(());

@@ -24,6 +24,7 @@ pub enum DamageKind {
     DragonBreath,
     Wither,
     Generic,
+    FlyIntoWall,
 }
 
 impl DamageKind {
@@ -48,6 +49,7 @@ impl DamageKind {
             Self::DragonBreath => "minecraft:dragon_breath",
             Self::Wither => "minecraft:wither",
             Self::Generic => "minecraft:generic",
+            Self::FlyIntoWall => "minecraft:fly_into_wall",
         }
     }
 
@@ -66,6 +68,7 @@ impl DamageKind {
                 | Self::IndirectMagic
                 | Self::DragonBreath
                 | Self::OutOfWorld
+                | Self::FlyIntoWall
         )
     }
 
@@ -152,6 +155,7 @@ mod tests {
             DamageKind::DragonBreath,
             DamageKind::Wither,
             DamageKind::Generic,
+            DamageKind::FlyIntoWall,
         ] {
             let name = kind.registry_name().trim_start_matches("minecraft:");
             assert!(root.join(format!("{name}.json")).is_file(), "{name}");

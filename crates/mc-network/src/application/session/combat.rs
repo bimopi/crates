@@ -64,6 +64,10 @@ struct CombatState {
     vulnerable: Option<bool>,
     /// Estado del dado de Irrompibilidad. Cero todavía no se ha sembrado.
     durability_rng: u64,
+    /// Planeando con élitros (`Entity.isFallFlying`).
+    fall_flying: bool,
+    glide_velocity: (f64, f64, f64),
+    glide_ticks: u32,
 }
 
 impl CombatState {
@@ -85,6 +89,9 @@ impl CombatState {
             orb_clock: now,
             vulnerable: None,
             durability_rng: 0,
+            fall_flying: false,
+            glide_velocity: (0.0, 0.0, 0.0),
+            glide_ticks: 0,
         }
     }
 }

@@ -25,6 +25,7 @@ pub struct Card {
     pub log_file: String,
     pub data_root: String,
     pub world_file: String,
+    pub seed: i64,
     pub loot: String,
     pub content: String,
     pub address: String,
@@ -85,6 +86,7 @@ fn layout(card: &Card) -> Vec<(Option<&'static str>, Row)> {
     rows.push((None, Row::Plain(format!("escuchando en {}", card.address))));
     rows.push((None, Row::Plain(card.brand.clone())));
     rows.push((None, Row::Field("mundo", card.world_file.clone())));
+    rows.push((None, Row::Field("semilla", card.seed.to_string())));
     rows.push((None, Row::Field("datos", card.data_root.clone())));
     rows.push((None, Row::Field("registro", card.log_file.clone())));
     rows.push((None, Row::Field("botín", card.loot.clone())));

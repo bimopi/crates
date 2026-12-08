@@ -175,4 +175,16 @@ mod tests {
             snowy.biomes
         );
     }
+
+    #[test]
+    fn different_seeds_produce_different_chunks() {
+        let mut first = generator!(12_345);
+        let mut second = generator!(987_654_321);
+        let a = first.generate(0, 0).expect("chunk seed A");
+        let b = second.generate(0, 0).expect("chunk seed B");
+        assert_ne!(
+            a.block_states, b.block_states,
+            "dos semillas distintas deben generar terreno distinto"
+        );
+    }
 }

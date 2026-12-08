@@ -138,6 +138,7 @@ impl WorldState {
             .find(|&face| self.shulker_can_stay(pos, face))
             .unwrap_or(0);
         self.mobs.push(mob);
+        self.dirty = true;
         mob
     }
 
@@ -156,6 +157,7 @@ impl WorldState {
             item,
         };
         self.item_frames.push(frame);
+        self.dirty = true;
         frame
     }
 
@@ -164,7 +166,28 @@ impl WorldState {
             .item_frames
             .iter()
             .position(|frame| frame.entity_id == entity_id)?;
+        self.dirty = true;
         Some(self.item_frames.swap_remove(idx))
+    }
+
+    pub fn restore_mob(&mut self, mob: Mob) {
+        self.mobs.push(mob);
+    }
+
+    pub fn restore_item_frame(&mut self, frame: ItemFrame) {
+        self.item_frames.push(frame);
+    }
+
+    /// Reasigna ids de entidad únicos tras cargar entidades guardadas del disco.
+    pub fn reassign_entity_ids(&mut self, mut allocate: impl FnMut() -> i32) {
+        for mob in &mut self.mobs {
+            mob.entity_id = allocate();
+        }
+        for frame in &mut self.item_frames {
+            let id = allocate();
+            frame.entity_id = id;
+            frame.uuid = Uuid::from_u128(0xF000_0000_0000_0000 | u128::from(id as u32));
+        }
     }
 
     pub fn item_frame(&self, entity_id: i32) -> Option<ItemFrame> {

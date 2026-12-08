@@ -438,4 +438,204 @@ where
             values: vec![(DATA_LIVING_FLAGS, DataValue::Byte(flags))],
         }))
     }
+
+    // ---------- Élitros (`fall_flying`) y cohetes ----------
+
+    fn has_usable_elytra(&self) -> bool {
+        let chest = self.inventory.armor(2);
+        !chest.is_empty()
+            && item_name(chest.item_id) == "elytra"
+            && (!chest.is_damageable() || chest.damage() < chest.max_damage().saturating_sub(1))
+    }
+
+    fn set_fall_flying(&mut self, active: bool) -> Result<(), SessionError> {
+        if self.combat.fall_flying == active {
+            return Ok(());
+        }
+        self.combat.fall_flying = active;
+        if !active {
+            self.combat.glide_ticks = 0;
+            self.combat.glide_velocity = (0.0, 0.0, 0.0);
+        }
+        let flags = if active { combat_packets::FLAG_FALL_FLYING } else { 0 };
+        self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntityData {
+            entity_id: self.entity_id,
+            values: vec![(0, DataValue::Byte(flags))],
+        }))
+    }
+
+    fn try_start_fall_flying(&mut self) -> Result<(), SessionError> {
+        if self.dead
+            || self.sent_on_ground
+            || self.flying
+            || self.combat.effects.get(Effect::LEVITATION).is_some()
+            || !self.has_usable_elytra()
+        {
+            return self.set_fall_flying(false);
+        }
+        let in_liquid = self.feet().is_some_and(|(x, y, z)| {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.body_in_water(x, y, z) || world.body_in_lava(x, y, z)
+        });
+        if in_liquid {
+            return self.set_fall_flying(false);
+        }
+        self.set_fall_flying(true)
+    }
+
+    fn wear_elytra_chest(&mut self) -> Result<(), SessionError> {
+        const CHEST_MENU_SLOT: usize = 6;
+        let stack = self.inventory.slot(CHEST_MENU_SLOT);
+        if stack.is_empty() || item_name(stack.item_id) != "elytra" || !stack.is_damageable() {
+            return Ok(());
+        }
+        let cost = enchantments::apply_unbreaking(
+            1,
+            stack.enchantment_level("unbreaking"),
+            false,
+            || self.durability_roll(),
+        );
+        if cost <= 0 {
+            return Ok(());
+        }
+        let cap = (stack.max_damage() - 1).max(0);
+        let next_dmg = (stack.damage() + cost).min(cap);
+        if next_dmg == stack.damage() {
+            return Ok(());
+        }
+        let updated = stack.with_damage(next_dmg);
+        self.inventory.set_slot(CHEST_MENU_SLOT, updated);
+        let state_id = self.next_inventory_state();
+        self.send(&ClientboundPacket::SetContainerSlot {
+            state_id,
+            slot: CHEST_MENU_SLOT as i16,
+            item: updated,
+        })?;
+        if next_dmg >= cap {
+            self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntityEvent {
+                entity_id: self.entity_id,
+                event: combat_packets::EVENT_CHEST_BREAK,
+            }))?;
+            self.sound_here("minecraft:entity.item.break", SoundSource::Players, 0.9)?;
+            self.set_fall_flying(false)?;
+        }
+        self.sync_equipment()
+    }
+
+    fn step_fall_flying_move(
+        &mut self,
+        from: (f64, f64, f64),
+        to: (f64, f64, f64),
+        on_ground: bool,
+    ) -> Result<(), SessionError> {
+        if !self.combat.fall_flying {
+            return Ok(());
+        }
+        let still = !self.dead
+            && !on_ground
+            && !self.flying
+            && self.combat.effects.get(Effect::LEVITATION).is_none()
+            && self.has_usable_elytra();
+        if !still {
+            return self.set_fall_flying(false);
+        }
+        let dx = to.0 - from.0;
+        let dy = to.1 - from.1;
+        let dz = to.2 - from.2;
+        let before_h = self.combat.glide_velocity.0.hypot(self.combat.glide_velocity.2);
+        let after_h = dx.hypot(dz);
+        if before_h - after_h > 0.3 {
+            let dir_x = self.combat.glide_velocity.0 / before_h.max(1e-6);
+            let dir_z = self.combat.glide_velocity.2 / before_h.max(1e-6);
+            let hit_wall = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .blocks_body(to.0 + dir_x * 0.25, to.1, to.2 + dir_z * 0.25);
+            if hit_wall {
+                let damage = projectiles::fly_into_wall_damage(before_h, after_h);
+                if damage > 0.0 {
+                    let sound = if damage as i32 > 4 {
+                        "minecraft:entity.player.big_fall"
+                    } else {
+                        "minecraft:entity.player.small_fall"
+                    };
+                    self.sound_here(sound, SoundSource::Players, 1.0)?;
+                    self.receive_damage(
+                        PlayerDamage::new(
+                            damage,
+                            format!("{} experimentó energía cinética", self.player_name),
+                        )
+                        .with_kind(DamageKind::FlyIntoWall),
+                    )?;
+                }
+            }
+        }
+        self.combat.glide_velocity = (dx, dy, dz);
+        if !self.creative && !self.dead {
+            self.combat.glide_ticks = self.combat.glide_ticks.saturating_add(1);
+            if self.combat.glide_ticks % 20 == 0 {
+                self.wear_elytra_chest()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn boost_firework(&mut self, menu_slot: usize) -> Result<bool, SessionError> {
+        if self.dead || !self.combat.fall_flying {
+            return Ok(false);
+        }
+        let stack = self.inventory.slot(menu_slot);
+        if stack.is_empty() || item_name(stack.item_id) != "firework_rocket" {
+            return Ok(false);
+        }
+        let Some(feet) = self.feet() else {
+            return Ok(false);
+        };
+        let look = projectiles::launch_velocity(self.sent_yaw, self.sent_pitch, 1.0);
+        let boosted = projectiles::firework_boost(self.combat.glide_velocity, look);
+        self.combat.glide_velocity = boosted;
+        let rocket_id = self.entities.allocate_entity_id();
+        let roll = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .roll(13) as u32;
+        let remaining_ticks = projectiles::firework_lifetime(stack.firework_flight(), roll);
+        self.world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .spawn_attached_firework(projectiles::AttachedFirework {
+                entity_id: rocket_id,
+                owner: self.entity_id,
+                remaining_ticks,
+            });
+        self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::Spawn {
+            entity_id: rocket_id,
+            uuid: Uuid::from_u128(0xC000_0000_0000_0000 | u128::from(rocket_id as u32)),
+            entity_type: projectiles::FIREWORK_ROCKET_ENTITY_TYPE,
+            position: feet,
+            velocity: boosted,
+            yaw: 0.0,
+            pitch: 0.0,
+            data: self.entity_id,
+        }))?;
+        self.broadcast_packet(&ClientboundPacket::Combat(CombatPacket::EntityData {
+            entity_id: rocket_id,
+            values: vec![
+                (8, DataValue::Item(stack.with_count(1))),
+                (9, DataValue::OptionalUnsignedInt(Some(self.entity_id))),
+                (10, DataValue::Bool(true)),
+            ],
+        }))?;
+        self.send(&ClientboundPacket::Combat(CombatPacket::Motion {
+            entity_id: self.entity_id,
+            velocity: boosted,
+        }))?;
+        self.sound_here("minecraft:entity.firework_rocket.launch", SoundSource::Neutral, 1.0)?;
+        if !self.creative {
+            self.consume_slot(menu_slot)?;
+        }
+        Ok(true)
+    }
 }

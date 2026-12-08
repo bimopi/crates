@@ -306,3 +306,106 @@ pub fn scheduled_tick<L: BlockLevel + ?Sized>(level: &mut L, position: BlockCoor
     }
     true
 }
+
+fn chorus_plant_state<L: BlockLevel + ?Sized>(level: &L, pos: BlockCoord) -> i32 {
+    let mut state = block_state::default_state("chorus_plant");
+    let connects = |dx: i32, dy: i32, dz: i32, down: bool| {
+        let neighbor = level.state(pos.offset((dx, dy, dz)));
+        block_state::is(neighbor, "chorus_plant")
+            || block_state::is(neighbor, "chorus_flower")
+            || (down && block_state::is(neighbor, "end_stone"))
+    };
+    for (prop, dx, dy, dz, down) in [
+        ("down", 0, -1, 0, true),
+        ("up", 0, 1, 0, false),
+        ("north", 0, 0, -1, false),
+        ("east", 1, 0, 0, false),
+        ("south", 0, 0, 1, false),
+        ("west", -1, 0, 0, false),
+    ] {
+        let val = if connects(dx, dy, dz, down) { "true" } else { "false" };
+        state = block_state::with(state, prop, val);
+    }
+    state
+}
+
+/// `ChorusFlowerBlock.randomTick` y `growTree`: crece hacia arriba o ramifica (`age` 0..5).
+fn grow_chorus_flower<L: BlockLevel + ?Sized>(level: &mut L, pos: BlockCoord, state: i32) {
+    let above = pos.offset((0, 1, 0));
+    if !level.is_empty(above) || !level.in_world(above) {
+        return;
+    }
+    let age = block_state::get_int(state, "age").unwrap_or(0);
+    if age >= 5 {
+        return;
+    }
+    let mut grow_up = false;
+    let mut pillar_on_support = false;
+    let below = level.state(pos.offset((0, -1, 0)));
+    if block_state::is(below, "end_stone") {
+        grow_up = true;
+    } else if block_state::is(below, "chorus_plant") {
+        let mut height = 1;
+        for _ in 0..4 {
+            let test = level.state(pos.offset((0, -(height + 1), 0)));
+            if !block_state::is(test, "chorus_plant") {
+                if block_state::is(test, "end_stone") {
+                    pillar_on_support = true;
+                }
+                break;
+            }
+            height += 1;
+        }
+        if height < 2 || height <= level.random().next_int(if pillar_on_support { 5 } else { 4 }) {
+            grow_up = true;
+        }
+    } else if below == BLOCK_STATE_AIR {
+        grow_up = true;
+    }
+    let dirs = [(0, -1), (1, 0), (0, 1), (-1, 0)];
+    let all_empty = |lvl: &L, at: BlockCoord, ignore: Option<(i32, i32)>| {
+        dirs.into_iter()
+            .all(|d| Some(d) == ignore || lvl.is_empty(at.offset((d.0, 0, d.1))))
+    };
+    let flower = block_state::default_state("chorus_flower");
+    if grow_up && all_empty(level, above, None) && level.is_empty(pos.offset((0, 2, 0))) {
+        level.set(above, block_state::with_int(flower, "age", age));
+        let plant = chorus_plant_state(level, pos);
+        level.set(pos, plant);
+        let below_pos = pos.offset((0, -1, 0));
+        if block_state::is(level.state(below_pos), "chorus_plant") {
+            let updated = chorus_plant_state(level, below_pos);
+            level.set(below_pos, updated);
+        }
+    } else if age < 4 {
+        let mut attempts = level.random().next_int(4);
+        if pillar_on_support {
+            attempts += 1;
+        }
+        let mut branched = false;
+        for _ in 0..attempts {
+            let dir = dirs[level.random().next_int(4) as usize];
+            let target = pos.offset((dir.0, 0, dir.1));
+            if level.is_empty(target)
+                && level.is_empty(target.offset((0, -1, 0)))
+                && all_empty(level, target, Some((-dir.0, -dir.1)))
+            {
+                level.set(target, block_state::with_int(flower, "age", age + 1));
+                branched = true;
+            }
+        }
+        if branched {
+            let plant = chorus_plant_state(level, pos);
+            level.set(pos, plant);
+            let below_pos = pos.offset((0, -1, 0));
+            if block_state::is(level.state(below_pos), "chorus_plant") {
+                let updated = chorus_plant_state(level, below_pos);
+                level.set(below_pos, updated);
+            }
+        } else {
+            level.set(pos, block_state::with_int(state, "age", 5));
+        }
+    } else {
+        level.set(pos, block_state::with_int(state, "age", 5));
+    }
+}

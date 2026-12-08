@@ -278,7 +278,12 @@ where
         if !enabled || self.server.game_mode == 3 {
             return true;
         }
-        let accepted = self.server.movement.accept(from, to, Instant::now());
+        let limit = if self.combat.fall_flying {
+            crate::application::multiplayer::MAX_ELYTRA_MOVED_SQUARED
+        } else {
+            crate::application::multiplayer::MAX_MOVED_SQUARED
+        };
+        let accepted = self.server.movement.accept_within(from, to, Instant::now(), limit);
         if !accepted {
             println!(
                 "[anti-trampas] {} se movió demasiado rápido: {:.2},{:.2},{:.2}",

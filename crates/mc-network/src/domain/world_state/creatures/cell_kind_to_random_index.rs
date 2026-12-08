@@ -143,6 +143,23 @@ impl WorldState {
                     values: vec![(mobs::DATA_SHARED_FLAGS, packets::DataValue::Byte(0))],
                 }));
             }
+            if mob.kind == MobKind::Enderman {
+                self.suffer(mob, 1.0, DamageKind::Drown, events);
+                if mob.is_alive() {
+                    mob.provoked_by = None;
+                    mob.target = None;
+                    if self.teleport_randomly(mob) {
+                        events.sounds.push((
+                            mob.entity_id,
+                            "minecraft:entity.enderman.teleport",
+                            packets::SoundSource::Hostile,
+                        ));
+                        events
+                            .entity_events
+                            .push((mob.entity_id, packets::EVENT_TELEPORT));
+                    }
+                }
+            }
             return;
         }
         let lava = self.box_hits(min, max, |cell| fluid::is_lava(self.block_state(cell)));
@@ -275,26 +292,56 @@ impl WorldState {
         mob.y = f64::from(cell.y);
         mob.z = f64::from(cell.z) + 0.5;
         if !self.shulker_can_stay(cell, mob.shulker_face) {
-            let old_face = mob.shulker_face;
-            if self.teleport_shulker(mob) {
+            if let Some(face) = (0..6u8).find(|&f| self.shulker_can_stay(cell, f)) {
+                mob.shulker_face = face;
+                if let Some(pkt) = mobs::data_packet(mob) {
+                    events.data.push(pkt);
+                }
+            } else if self.teleport_shulker(mob) {
+                mob.target = None;
                 events.sounds.push((
                     mob.entity_id,
                     "minecraft:entity.shulker.teleport",
                     packets::SoundSource::Hostile,
                 ));
-                if mob.shulker_face != old_face {
-                    if let Some(pkt) = mobs::data_packet(mob) {
-                        events.data.push(pkt);
-                    }
+                if let Some(pkt) = mobs::data_packet(mob) {
+                    events.data.push(pkt);
                 }
             }
             return;
         }
-        mob.target = ai::choose_target(mob, players, false);
-        let target = mob
-            .target
-            .and_then(|id| players.iter().find(|player| player.entity_id == id).copied())
-            .filter(|t| ai::distance(mob, t) <= 20.0);
+        // `ShulkerNearestAttackGoal`: si no tiene objetivo, busca un jugador a ≤ 16 bloques
+        // y a lo sumo 4,5 bloques a lo largo del eje de anclaje; si ya tiene, sigue hasta 20.
+        let keep_target = mob.target.and_then(|id| {
+            players
+                .iter()
+                .find(|player| player.entity_id == id && player.vulnerable && ai::distance(mob, player) < 20.0)
+                .copied()
+        });
+        let target = if let Some(target) = keep_target {
+            Some(target)
+        } else {
+            let axis_ok = |player: &MobTarget| {
+                let d = match mob.shulker_face {
+                    0 | 1 => (player.y - mob.y).abs(),
+                    2 | 3 => (player.z - mob.z).abs(),
+                    _ => (player.x - mob.x).abs(),
+                };
+                d <= 4.5
+            };
+            let picked = players
+                .iter()
+                .filter(|player| {
+                    player.vulnerable
+                        && !player.y.is_nan()
+                        && (mob.provoked_by == Some(player.entity_id) || axis_ok(player))
+                        && ai::distance(mob, player) <= 16.0
+                })
+                .min_by(|a, b| ai::distance(mob, a).total_cmp(&ai::distance(mob, b)))
+                .copied();
+            mob.target = picked.map(|p| p.entity_id);
+            picked
+        };
         let before_peek = mob.shulker_peek;
         if let Some(target) = target.filter(|_| difficulty > 0) {
             self.face(mob, target.x, target.z);
@@ -309,6 +356,7 @@ impl WorldState {
                     Shooter::Mob(mob.entity_id),
                     (mob.x, mob.y + 0.5, mob.z),
                     target.entity_id,
+                    mob.shulker_face,
                     seed,
                 );
                 self.spawn_projectile(bullet);
@@ -440,11 +488,15 @@ impl WorldState {
         );
         mob.persistent = true;
         self.mobs.push(mob);
+        self.dirty = true;
         mob
     }
 
     /// Quita todas las criaturas y devuelve sus ids para anunciarlo.
     pub fn clear_mobs(&mut self) -> Vec<i32> {
+        if self.mobs.iter().any(|mob| mob.persistent) {
+            self.dirty = true;
+        }
         std::mem::take(&mut self.mobs)
             .iter()
             .map(|mob| mob.entity_id)

@@ -111,10 +111,11 @@ pub enum MobKind {
     Creeper,
     Enderman,
     Shulker,
+    Endermite,
 }
 
 impl MobKind {
-    pub const ALL: [MobKind; 10] = [
+    pub const ALL: [MobKind; 11] = [
         MobKind::Cow,
         MobKind::Pig,
         MobKind::Sheep,
@@ -125,6 +126,7 @@ impl MobKind {
         MobKind::Creeper,
         MobKind::Enderman,
         MobKind::Shulker,
+        MobKind::Endermite,
     ];
     /// Las que aparecen solas en la llanura de día.
     pub const PASSIVE: [MobKind; 4] =
@@ -134,26 +136,16 @@ impl MobKind {
         matches!(self, Self::Zombie | Self::Skeleton)
     }
 
-    /// `#sensitive_to_bane_of_arthropods`: la araña.
+    /// `#sensitive_to_bane_of_arthropods`: la araña y el endermite.
     pub fn sensitive_to_bane(self) -> bool {
-        matches!(self, Self::Spider)
+        matches!(self, Self::Spider | Self::Endermite)
     }
 
-    /// `#sensitive_to_impaling` (acuáticos). Ninguna de las nueve lo es.
+    /// `#sensitive_to_impaling` (acuáticos). Ninguna lo es.
     /// Empalar no mira si el objetivo está en el agua.
     pub fn sensitive_to_impaling(self) -> bool {
-        match self {
-            Self::Cow
-            | Self::Pig
-            | Self::Sheep
-            | Self::Chicken
-            | Self::Zombie
-            | Self::Skeleton
-            | Self::Spider
-            | Self::Creeper
-            | Self::Enderman
-            | Self::Shulker => false,
-        }
+        let _ = self;
+        false
     }
 
     /// Monstruos del Overworld con su peso de aparición (`MobSpawnSettings` por defecto).
@@ -177,6 +169,7 @@ impl MobKind {
             MobKind::Creeper => 32,
             MobKind::Enderman => 42,
             MobKind::Shulker => 115,
+            MobKind::Endermite => 43,
         }
     }
 
@@ -216,6 +209,7 @@ impl MobKind {
             MobKind::Creeper => "creeper",
             MobKind::Enderman => "enderman",
             MobKind::Shulker => "shulker",
+            MobKind::Endermite => "endermite",
         }
     }
 
@@ -356,6 +350,20 @@ impl MobKind {
             false,
             "minecraft:entity.shulker.ambient",
         );
+        const ENDERMITE: KindStats = KindStats {
+            xp: XpReward::Fixed(3),
+            ..monster(
+                8.0,
+                2.0,
+                0.25,
+                16.0,
+                0.4,
+                0.3,
+                Temper::Hostile,
+                false,
+                "minecraft:entity.endermite.ambient",
+            )
+        };
         match self {
             MobKind::Cow => &COW,
             MobKind::Pig => &PIG,
@@ -367,6 +375,7 @@ impl MobKind {
             MobKind::Creeper => &CREEPER,
             MobKind::Enderman => &ENDERMAN,
             MobKind::Shulker => &SHULKER,
+            MobKind::Endermite => &ENDERMITE,
         }
     }
 

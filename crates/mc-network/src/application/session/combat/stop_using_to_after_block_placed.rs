@@ -314,6 +314,7 @@ where
     /// y sale la pantalla de muerte.
     fn on_combat_death(&mut self, message: &str, keep_inventory: bool) -> Result<(), SessionError> {
         self.stop_using()?;
+        self.set_fall_flying(false)?;
         self.combat.sprinting = false;
         if self.combat.absorption > 0.0 {
             self.combat.absorption = 0.0;

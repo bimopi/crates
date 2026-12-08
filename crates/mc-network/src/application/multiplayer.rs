@@ -130,6 +130,8 @@ pub const REACH_TOLERANCE: f64 = 1.0;
 pub const EYE_HEIGHT: f64 = 1.62;
 /// `moved too quickly`: distancia al cuadrado por paquete (sin élitros).
 pub const MAX_MOVED_SQUARED: f64 = 100.0;
+/// `moved too quickly` con élitros (`ServerGamePacketListenerImpl`: 300.0).
+pub const MAX_ELYTRA_MOVED_SQUARED: f64 = 300.0;
 
 /// Distancia al cuadrado del punto `eye` a la caja de un bloque.
 fn distance_to_box_squared(
@@ -199,6 +201,16 @@ impl MovementGuard {
     /// ¿Se acepta pasar de `from` a `to`? `now` permite repartir la distancia entre los
     /// tics que pasaron desde el último movimiento (como `deltaPackets`, hasta 5).
     pub fn accept(&mut self, from: (f64, f64, f64), to: (f64, f64, f64), now: Instant) -> bool {
+        self.accept_within(from, to, now, MAX_MOVED_SQUARED)
+    }
+
+    pub fn accept_within(
+        &mut self,
+        from: (f64, f64, f64),
+        to: (f64, f64, f64),
+        now: Instant,
+        max_moved_squared: f64,
+    ) -> bool {
         let moved = (to.0 - from.0).powi(2) + (to.1 - from.1).powi(2) + (to.2 - from.2).powi(2);
         let ticks = self
             .last_accepted
@@ -206,7 +218,7 @@ impl MovementGuard {
                 (now.duration_since(at).as_millis() / TICK.as_millis()) as u32
             })
             .clamp(1, 5);
-        if moved > MAX_MOVED_SQUARED * f64::from(ticks) {
+        if moved > max_moved_squared * f64::from(ticks) {
             self.corrections += 1;
             return false;
         }

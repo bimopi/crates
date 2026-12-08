@@ -97,6 +97,9 @@ where
         } else {
             inventory::HOTBAR_MENU_START + self.inventory.selected()
         };
+        if self.boost_firework(menu_slot)? {
+            return Ok(());
+        }
         if self.use_combat_item(hand, menu_slot, yaw, pitch)? {
             return Ok(());
         }

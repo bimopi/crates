@@ -25,6 +25,9 @@ pub enum CombatAction {
 /// Órdenes de `ServerboundPlayerCommandPacket.Action`.
 pub const COMMAND_START_SPRINTING: i32 = 1;
 pub const COMMAND_STOP_SPRINTING: i32 = 2;
+pub const COMMAND_START_FALL_FLYING: i32 = 6;
+/// Bandera compartida `DATA_SHARED_FLAGS_ID` (índice 0): planeando con élitros.
+pub const FLAG_FALL_FLYING: u8 = 0x80;
 
 /// Valor de un dato sincronizado de entidad (`EntityDataSerializers`).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -42,6 +45,8 @@ pub enum DataValue {
     Direction(i32),
     /// `EntityDataSerializers.ITEM_STACK` (id 7 en 26.3): objeto en un marco (`ItemFrame`).
     Item(crate::domain::ItemStack),
+    /// `EntityDataSerializers.OPTIONAL_UNSIGNED_INT` (id 19 en 26.3): 0 si `None`, `id + 1` si `Some`.
+    OptionalUnsignedInt(Option<i32>),
 }
 
 /// Fuente de un sonido (`SoundSource`).
@@ -178,6 +183,7 @@ pub const EVENT_CHEST_BREAK: i8 = 50;
 pub const EVENT_LEGS_BREAK: i8 = 51;
 pub const EVENT_FEET_BREAK: i8 = 52;
 pub const EVENT_TELEPORT: i8 = 46;
+pub const EVENT_FIREWORK_EXPLODE: i8 = 17;
 
 /// Partículas de `ParticleTypes` (orden de registro de 26.3).
 pub const PARTICLE_CRIT: i32 = 13;

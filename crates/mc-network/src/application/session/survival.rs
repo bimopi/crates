@@ -58,6 +58,9 @@ where
                 .amplifier(Effect::JUMP_BOOST)
                 .map_or(0.0, |amp| (amp.max(0) + 1) as f32);
         let descended = (from.1 - to.1) as f32;
+        if self.combat.fall_flying && to.1 - from.1 > -0.5 && self.fall_distance > 1.0 {
+            self.fall_distance = 1.0;
+        }
         let (distance, damage) =
             survival::step_fall_from(self.fall_distance, descended, supported, safe_distance);
         self.fall_distance = distance;
