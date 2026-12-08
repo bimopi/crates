@@ -142,7 +142,7 @@ pub fn spawn_packet(body: &EndBody) -> ClientboundPacket {
         velocity: (body.vx, body.vy, body.vz),
         yaw: body.yaw,
         pitch: body.pitch,
-        data: 0,
+        data: body.data,
     })
 }
 

@@ -137,8 +137,10 @@ impl WorldState {
             })
             .collect();
         let mob_griefing = self.game_rules().bool("mob_griefing");
+        let mob_drops = self.game_rules().bool("mob_drops");
         let mut fight = std::mem::take(&mut self.end);
         fight.set_mob_griefing(mob_griefing);
+        fight.set_mob_drops(mob_drops);
         let mut events = fight.tick(&here, |cell| self.block_state(cell), &mut allocate);
         let dirty = fight.take_dirty();
         self.end = fight;
@@ -231,6 +233,7 @@ impl WorldState {
                 vx: mob.velocity.0,
                 vy: mob.velocity.1,
                 vz: mob.velocity.2,
+                data: 0,
             });
         }
         let mut drop_moves = Vec::new();
@@ -275,6 +278,7 @@ impl WorldState {
                 vx: drop.vx,
                 vy: drop.vy,
                 vz: drop.vz,
+                data: 0,
             });
         }
     }

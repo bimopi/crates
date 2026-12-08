@@ -56,13 +56,15 @@ fn el_dragon_avanza_hacia_donde_mira() {
     let far = EndPlayer { id: 7, x: 80.0, y: 90.0, z: 0.5 };
     fight.tick(&[far], |_| 0, &mut allocate);
     let start = fight.dragon_anchor().unwrap();
-    for _ in 0..80 {
+    for _ in 0..35 {
         fight.tick(&[far], |_| 0, &mut allocate);
     }
     let dragon = fight.dragon.unwrap();
     let yaw = f64::from(dragon.yaw).to_radians();
-    let along = (dragon.x - start.0) * yaw.sin() + (dragon.z - start.2) * -yaw.cos();
-    assert!(along > 0.5, "avanzó {along} en la dirección de la cabeza");
+    let vel_along = dragon.vx * yaw.sin() + dragon.vz * -yaw.cos();
+    let disp_along = (dragon.x - start.0) * yaw.sin() + (dragon.z - start.2) * -yaw.cos();
+    assert!(vel_along > 0.1, "velocidad {vel_along} en la dirección de la cabeza");
+    assert!(disp_along > 0.5, "avanzó {disp_along} en la dirección de la cabeza");
 }
 
 #[test]
@@ -89,7 +91,7 @@ fn el_dragon_se_cura_con_cristal_cercano_y_puede_morir_con_cristales_vivos() {
     // `EnderDragon.java`: puede morir aunque queden cristales vivos (entra en fase Dying).
     let eye = fight.dragon_anchor().unwrap();
     assert!(fight.hit(dragon + 1, eye, 300.0, |_| 0));
-    for _ in 0..400 {
+    for _ in 0..500 {
         if fight.dragon_dead() {
             break;
         }
@@ -129,7 +131,7 @@ fn sin_cristales_el_dragon_abre_la_salida() {
     let mut total_xp = 0;
     let mut blocks = Vec::new();
     let mut death_roar = false;
-    for _ in 0..400 {
+    for _ in 0..500 {
         let events = fight.tick(&[player()], &get, &mut allocate);
         if let Some((_, _, _, points)) = events.xp {
             total_xp += points;
@@ -189,7 +191,7 @@ fn cuatro_cristales_en_el_podio_reinvocan_al_dragon_sin_huevo_extra() {
     assert!(fight.hit(dragon + 1, eye, 500.0, &get));
     let mut total_xp = 0;
     let mut blocks = Vec::new();
-    for _ in 0..400 {
+    for _ in 0..500 {
         let events = fight.tick(&[player()], &get, &mut allocate);
         if let Some((_, _, _, points)) = events.xp {
             total_xp += points;
@@ -212,6 +214,88 @@ fn embotellar_aliento_encoge_la_nube() {
     fight.spawn_cloud(0.5, 64.0, 0.5, 3.0, 0.0, 20, 200, 3.0, &mut allocate, &mut events);
     assert!(fight.collect_breath(0.5, 64.0, 0.5).is_some());
     assert!(fight.collect_breath(20.0, 64.0, 20.0).is_none());
+}
+
+#[test]
+fn dragon_cooldown_y_alas_y_bolas_de_fuego_vanilla() {
+    let mut fight = EndFight::default();
+    fight.set_seed(5);
+    let mut allocate = ids();
+    fight.tick(&[player()], |_| 0, &mut allocate);
+    let dragon = fight.dragon.unwrap();
+    let d_id = dragon.id;
+
+    // 1. Invulnerabilidad tras golpe: un segundo golpe menor en los 10 tics siguientes se rechaza; uno mayor solo aplica el exceso.
+    let eye = fight.dragon_anchor().unwrap();
+    assert!(fight.hit(d_id + 1, eye, 10.0, |_| 0));
+    assert_eq!(fight.dragon_health(), Some(190.0));
+    assert!(!fight.hit(d_id + 1, eye, 8.0, |_| 0));
+    assert!(fight.hit(d_id + 1, eye, 15.0, |_| 0));
+    assert_eq!(fight.dragon_health(), Some(185.0));
+
+    // 2. Hitbox real de partes: punto en la cabeza vs cola distinguen parte cabeza (d_id+1) vs ala/cola (>=d_id+3).
+    let d = fight.dragon.unwrap();
+    let head = d.parts[0];
+    let tail = d.parts[5];
+    assert_eq!(fight.dragon_at(head.x, head.y + 0.5, head.z), Some(d_id + 1));
+    assert_eq!(fight.dragon_at(tail.x, tail.y + 0.5, tail.z), Some(d_id + 6));
+
+    // 3. Mientras hurt_time > 0 no aplica contacto; tras pasar hurt_time, el ala empuja y daña.
+    let wing_hurt = fight.dragon.unwrap().parts[6];
+    let ev_immune = fight.tick(
+        &[EndPlayer { id: 77, x: wing_hurt.x, y: wing_hurt.y, z: wing_hurt.z }],
+        |_| 0,
+        &mut allocate,
+    );
+    assert!(ev_immune.push.is_empty() && ev_immune.damage.is_empty());
+
+    for _ in 0..10 {
+        fight.tick(&[player()], |_| 0, &mut allocate);
+    }
+    let wing = fight.dragon.unwrap().parts[6];
+    let near_wing = EndPlayer {
+        id: 77,
+        x: wing.x,
+        y: wing.y,
+        z: wing.z,
+    };
+    let ev = fight.tick(&[near_wing], |_| 0, &mut allocate);
+    assert!(ev.push.iter().any(|p| p.player_id == 77 && (p.vx * p.vx + p.vz * p.vz).sqrt() > 3.5));
+    assert!(ev.damage.iter().any(|h| h.player_id == 77 && h.amount == 5.0));
+
+    // 4. Bola de fuego: no se rompe con puñetazo, acelera con ax/ay/az, emite LevelEvent 2006 y nube al chocar.
+    let mut events = EndEvents::default();
+    let far_p = EndPlayer { id: 88, x: 20.0, y: 70.0, z: 20.0 };
+    fight.shoot(far_p, &mut allocate, &mut events);
+    assert_eq!(fight.fireballs.len(), 1);
+    let fb_id = fight.fireballs[0].id;
+    assert_eq!(events.spawn[0].data, d_id);
+    assert!(!fight.hit(fb_id, (fight.fireballs[0].x, fight.fireballs[0].y, fight.fireballs[0].z), 1.0, |_| 0));
+    assert_eq!(fight.fireballs.len(), 1);
+
+    // Al tocar suelo (y <= 70 sólido), la bola estalla con LevelEvent 2006 y genera una nube de aliento.
+    let solid = |cell: BlockCoord| if cell.y <= 70 { BEDROCK } else { 0 };
+    let mut burst = false;
+    for _ in 0..120 {
+        let ev = fight.tick(&[far_p], solid, &mut allocate);
+        if ev.level_events.iter().any(|&(id, _, _)| id == 2006) {
+            burst = true;
+            break;
+        }
+    }
+    assert!(burst, "la bola de fuego debe emitir LevelEvent 2006 al impactar");
+    assert!(!fight.clouds.is_empty(), "debe quedar la nube de aliento");
+
+    // 5. Salir de Flaming elimina la nube temporal de aliento sentado.
+    fight.set_phase(PHASE_FLAMING, None);
+    let mut flame_ev = EndEvents::default();
+    fight.phase_time = 10;
+    let _ = fight.tick_flaming(&|_| 0, &mut allocate, &mut flame_ev);
+    assert!(fight.flame_cloud_id.is_some());
+    let mut clear_ev = EndEvents::default();
+    fight.set_phase(PHASE_TAKEOFF, Some(&mut clear_ev));
+    assert!(fight.flame_cloud_id.is_none());
+    assert!(!clear_ev.remove.is_empty());
 }
 
 #[test]

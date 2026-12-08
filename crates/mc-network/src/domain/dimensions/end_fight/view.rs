@@ -45,10 +45,17 @@ impl EndFight {
         })
     }
 
-    /// Dragón vivo cuya caja de 16×8 contiene el punto (para flechas y proyectiles).
+    /// Parte del dragón vivo cuya caja real contiene el punto (para flechas y proyectiles).
     pub fn dragon_at(&self, x: f64, y: f64, z: f64) -> Option<i32> {
         let dragon = self.dragon?;
-        let flat = (x - dragon.x).abs() <= 8.0 && (z - dragon.z).abs() <= 8.0;
-        (flat && y >= dragon.y && y <= dragon.y + 8.0).then_some(dragon.id + 1)
+        if self.dying || dragon.health <= 0.0 {
+            return None;
+        }
+        for (idx, part) in dragon.parts.iter().enumerate() {
+            if part.contains(x, y, z) {
+                return Some(dragon.id + 1 + idx as i32);
+            }
+        }
+        None
     }
 }

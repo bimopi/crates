@@ -1,25 +1,32 @@
-// Bolas de fuego y la nube de aliento que dejan al chocar. No rompen cristales.
+// Bolas de fuego y la nube de aliento (`DragonFireball` y `AreaEffectCloud` de vanilla).
 
 impl EndFight {
     fn shoot(&mut self, player: EndPlayer, allocate: &mut impl FnMut() -> i32, events: &mut EndEvents) {
         let Some(dragon) = self.dragon else {
             return;
         };
-        let yaw = f64::from(dragon.yaw).to_radians();
-        let x = dragon.x + yaw.sin() * 6.0;
-        let y = dragon.y + 3.0;
-        let z = dragon.z - yaw.cos() * 6.0;
-        let (dx, dy, dz) = (player.x - x, player.y + 1.0 - y, player.z - z);
-        let length = (dx * dx + dy * dy + dz * dz).sqrt().max(0.001);
+        let look = Self::dragon_head_look(&dragon, self.phase);
+        let head = dragon.parts[0];
+        let x = head.x + look.0;
+        let y = head.y + 0.5 + 0.5;
+        let z = head.z + look.2;
+        let (dx, dy, dz) = (player.x - x, player.y + 0.5 - y, player.z - z);
+        let length = (dx * dx + dy * dy + dz * dz).sqrt().max(1e-6);
+        let (nx, ny, nz) = (dx / length, dy / length, dz / length);
         let ball = Fireball {
             id: allocate(),
+            owner: dragon.id,
             x,
             y,
             z,
-            vx: dx / length * 0.1,
-            vy: dy / length * 0.1,
-            vz: dz / length * 0.1,
-            age: 0,
+            vx: nx * 0.1,
+            vy: ny * 0.1,
+            vz: nz * 0.1,
+            ax: nx * 0.1,
+            ay: ny * 0.1,
+            az: nz * 0.1,
+            yaw: 0.0,
+            pitch: 0.0,
         };
         events.spawn.push(fireball_body(ball));
         events.sounds.push(("minecraft:entity.ender_dragon.shoot", x, y, z));
@@ -35,39 +42,78 @@ impl EndFight {
     ) {
         let mut kept = Vec::new();
         for mut ball in std::mem::take(&mut self.fireballs) {
-            let speed = (ball.vx * ball.vx + ball.vy * ball.vy + ball.vz * ball.vz).sqrt().max(0.001);
-            ball.vx = (ball.vx + ball.vx / speed * 0.1) * 0.95;
-            ball.vy = (ball.vy + ball.vy / speed * 0.1) * 0.95;
-            ball.vz = (ball.vz + ball.vz / speed * 0.1) * 0.95;
-            let capped = (ball.vx * ball.vx + ball.vy * ball.vy + ball.vz * ball.vz).sqrt();
-            if capped > 1.6 {
-                let scale = 1.6 / capped;
-                ball.vx *= scale;
-                ball.vy *= scale;
-                ball.vz *= scale;
+            ball.vx = (ball.vx + ball.ax) * 0.95;
+            ball.vy = (ball.vy + ball.ay) * 0.95;
+            ball.vz = (ball.vz + ball.az) * 0.95;
+
+            let from = (ball.x, ball.y, ball.z);
+            let to = (ball.x + ball.vx, ball.y + ball.vy, ball.z + ball.vz);
+
+            let mut hit_at: Option<(f64, f64, f64)> = None;
+            let mut hit_player: Option<EndPlayer> = None;
+
+            for step in 1..=4 {
+                let t = f64::from(step) / 4.0;
+                let px = from.0 + (to.0 - from.0) * t;
+                let py = from.1 + (to.1 - from.1) * t;
+                let pz = from.2 + (to.2 - from.2) * t;
+
+                if let Some(player) = players.iter().copied().find(|p| {
+                    px >= p.x - 0.8
+                        && px <= p.x + 0.8
+                        && py >= p.y - 0.3
+                        && py <= p.y + 2.1
+                        && pz >= p.z - 0.8
+                        && pz <= p.z + 0.8
+                }) {
+                    hit_at = Some((px, py, pz));
+                    hit_player = Some(player);
+                    break;
+                }
+
+                let cell = BlockCoord::new(px.floor() as i32, py.floor() as i32, pz.floor() as i32);
+                if heightmap::is_motion_blocking(get(cell)) {
+                    hit_at = Some((px, py, pz));
+                    break;
+                }
             }
-            ball.x += ball.vx;
-            ball.y += ball.vy;
-            ball.z += ball.vz;
-            ball.age += 1;
-            let cell = BlockCoord::new(ball.x.floor() as i32, ball.y.floor() as i32, ball.z.floor() as i32);
-            let blocked = heightmap::is_motion_blocking(get(cell));
-            let struck = players
-                .iter()
-                .find(|player| distance(player.x, player.y + 0.9, player.z, ball.x, ball.y, ball.z) < 2.0);
-            if blocked || struck.is_some() || ball.age > 200 {
+
+            if let Some(at) = hit_at {
                 events.remove.push(ball.id);
-                let (x, y, z) = struck.map_or((ball.x, ball.y, ball.z), |player| (player.x, player.y, player.z));
-                self.spawn_cloud(x, y, z, 3.0, 4.0 / 600.0, 20, 600, 6.0, allocate, events);
+                let burst = BlockCoord::new(at.0.floor() as i32, at.1.floor() as i32, at.2.floor() as i32);
+                events.level_events.push((2006, burst, -1));
+                let origin = fireball_cloud_origin(at, hit_player, players);
+                self.spawn_cloud(
+                    origin.0,
+                    origin.1,
+                    origin.2,
+                    3.0,
+                    4.0 / 600.0,
+                    20,
+                    600,
+                    6.0,
+                    allocate,
+                    events,
+                );
                 continue;
             }
+
+            ball.x = to.0;
+            ball.y = to.1;
+            ball.z = to.2;
+            if ball.y < -64.0 {
+                events.remove.push(ball.id);
+                continue;
+            }
+            rotate_towards_movement(&mut ball, 0.2);
             events.sync.push(fireball_body(ball));
             kept.push(ball);
         }
         self.fireballs = kept;
     }
 
-    /// Nube como `DragonFireball.onHit`: radio 3 que crece hasta 7 en 600 tics.
+    /// Nube de aliento (`DragonFireball.onHit` o `DragonFlamingPhase`).
+    #[allow(clippy::too_many_arguments)]
     fn spawn_cloud(
         &mut self,
         x: f64,
@@ -80,7 +126,7 @@ impl EndFight {
         amount: f32,
         allocate: &mut impl FnMut() -> i32,
         events: &mut EndEvents,
-    ) {
+    ) -> i32 {
         let cloud = Cloud {
             id: allocate(),
             x,
@@ -92,15 +138,16 @@ impl EndFight {
             wait,
             life,
             amount,
-            next_hurt: wait,
+            victims: Vec::new(),
         };
-        events.spawn.push(cloud_body(cloud));
+        events.spawn.push(cloud_body(&cloud));
         events.data.push(EndData {
             entity_id: cloud.id,
             datum: EndDatum::Cloud { radius, breath: true },
         });
-        events.sounds.push(("minecraft:entity.generic.explode", x, y, z));
+        let id = cloud.id;
         self.clouds.push(cloud);
+        id
     }
 
     fn step_clouds(&mut self, players: &[EndPlayer], events: &mut EndEvents) {
@@ -109,24 +156,31 @@ impl EndFight {
             cloud.age += 1;
             if cloud.age >= cloud.wait + cloud.life {
                 events.remove.push(cloud.id);
+                if self.flame_cloud_id == Some(cloud.id) {
+                    self.flame_cloud_id = None;
+                }
                 continue;
             }
             if cloud.age >= cloud.wait {
                 cloud.radius = (cloud.radius + cloud.grow).min(7.0);
-            }
-            if cloud.age >= cloud.next_hurt {
-                cloud.next_hurt += 20;
-                for player in players {
-                    let flat = distance(player.x, 0.0, player.z, cloud.x, 0.0, cloud.z);
-                    let vertical = (player.y - cloud.y).abs();
-                    if flat <= f64::from(cloud.radius) && vertical <= 2.5 {
-                        events.damage.push(EndHit {
-                            player_id: player.id,
-                            amount: cloud.amount,
-                            kind: DamageKind::DragonBreath,
-                            at: (cloud.x, cloud.y, cloud.z),
-                            message: "fue abrasado por el aliento del dragón",
-                        });
+                if (cloud.age - cloud.wait) % 5 == 0 {
+                    cloud.victims.retain(|&(_, until)| until > cloud.age);
+                    for player in players {
+                        if cloud.victims.iter().any(|&(id, _)| id == player.id) {
+                            continue;
+                        }
+                        let flat = distance(player.x, 0.0, player.z, cloud.x, 0.0, cloud.z);
+                        let vertical = (player.y - cloud.y).abs();
+                        if flat <= f64::from(cloud.radius) + 0.3 && vertical <= 2.5 {
+                            cloud.victims.push((player.id, cloud.age + 20));
+                            events.damage.push(EndHit {
+                                player_id: player.id,
+                                amount: cloud.amount,
+                                kind: DamageKind::DragonBreath,
+                                at: (cloud.x, cloud.y, cloud.z),
+                                message: "fue abrasado por el aliento del dragón",
+                            });
+                        }
                     }
                 }
             }
@@ -165,9 +219,12 @@ impl EndFight {
         self.clouds[index].radius = (self.clouds[index].radius - 0.5).max(0.0);
         if self.clouds[index].radius <= 0.0 {
             let cloud = self.clouds.remove(index);
+            if self.flame_cloud_id == Some(cloud.id) {
+                self.flame_cloud_id = None;
+            }
             self.pending.remove.push(cloud.id);
         } else {
-            let cloud = self.clouds[index];
+            let cloud = &self.clouds[index];
             self.pending.data.push(EndData {
                 entity_id: cloud.id,
                 datum: EndDatum::Cloud {
@@ -178,4 +235,42 @@ impl EndFight {
         }
         Some(at)
     }
+}
+
+/// `DragonFireball.onHit`: mueve el origen de la nube al jugador alcanzado o más cercano (< 16 m²).
+fn fireball_cloud_origin(
+    at: (f64, f64, f64),
+    direct: Option<EndPlayer>,
+    players: &[EndPlayer],
+) -> (f64, f64, f64) {
+    if let Some(p) = direct {
+        return (p.x, p.y, p.z);
+    }
+    players
+        .iter()
+        .copied()
+        .filter(|p| {
+            (p.x - at.0).abs() <= 2.25
+                && p.y + 1.8 >= at.1 - 1.0
+                && p.y <= at.1 + 2.0
+                && (p.z - at.2).abs() <= 2.25
+                && (p.x - at.0).powi(2) + (p.y - at.1).powi(2) + (p.z - at.2).powi(2) < 16.0
+        })
+        .min_by(|a, b| {
+            distance(a.x, a.y, a.z, at.0, at.1, at.2)
+                .partial_cmp(&distance(b.x, b.y, b.z, at.0, at.1, at.2))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map_or(at, |p| (p.x, p.y, p.z))
+}
+
+fn rotate_towards_movement(ball: &mut Fireball, factor: f32) {
+    let hor = ball.vx.hypot(ball.vz);
+    if hor <= 1e-7 && ball.vy.abs() <= 1e-7 {
+        return;
+    }
+    let target_yaw = (ball.vx.atan2(-ball.vz).to_degrees()) as f32;
+    let target_pitch = (-(ball.vy.atan2(hor)).to_degrees()) as f32;
+    ball.yaw = wrap_degrees(ball.yaw + wrap_degrees(target_yaw - ball.yaw) * factor);
+    ball.pitch = wrap_degrees(ball.pitch + wrap_degrees(target_pitch - ball.pitch) * factor);
 }

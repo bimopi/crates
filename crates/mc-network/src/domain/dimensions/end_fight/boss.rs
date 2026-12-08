@@ -40,7 +40,8 @@ impl EndFight {
         allocate: &mut impl FnMut() -> i32,
         events: &mut EndEvents,
     ) {
-        let (x, y, z) = perch_at(get);
+        let _ = perch_at(get);
+        let (x, y, z) = (0.0, 128.0, 0.0);
         let id = allocate();
         // Las partes del modelo ocupan los ocho ids siguientes. Si no se reservan,
         // el primer cristal nace en `id + 1` y el golpe a la cabeza no llega al dragón.
@@ -58,6 +59,21 @@ impl EndFight {
             vx: 0.0,
             vy: 0.0,
             vz: 0.0,
+            hurt_time: 0,
+            invulnerable: 0,
+            last_hurt: 0.0,
+            history: [(y, 0.0); 64],
+            history_head: 0,
+            parts: [
+                DragonPart::new(1.0, 1.0),
+                DragonPart::new(3.0, 3.0),
+                DragonPart::new(5.0, 3.0),
+                DragonPart::new(2.0, 2.0),
+                DragonPart::new(2.0, 2.0),
+                DragonPart::new(2.0, 2.0),
+                DragonPart::new(4.0, 2.0),
+                DragonPart::new(4.0, 2.0),
+            ],
         };
         self.phase = PHASE_HOLDING;
         self.phase_time = 0;
@@ -66,17 +82,26 @@ impl EndFight {
         self.dying_ticks = 0;
         self.in_wall = false;
         self.aim = None;
-        events.spawn.push(dragon_body(dragon));
+        self.path.clear();
+        self.path_idx = 0;
+        self.nodes = None;
+        self.nearest_crystal = None;
+        self.strafe_target = None;
+        self.flame_cloud_id = None;
+        self.dragon = Some(dragon);
+        self.update_dragon_parts();
+        if let Some(placed) = self.dragon {
+            events.spawn.push(dragon_body(placed));
+        }
         events.boss.push(EndBoss::Add {
-            entity_id: dragon.id,
+            entity_id: id,
             progress: 1.0,
         });
         events.data.push(EndData {
-            entity_id: dragon.id,
+            entity_id: id,
             datum: EndDatum::Phase(i32::from(PHASE_HOLDING)),
         });
         events.sounds.push(("minecraft:entity.ender_dragon.growl", x, y, z));
-        self.dragon = Some(dragon);
     }
 
     fn push_crystal_spawn(&self, crystal: Crystal, events: &mut EndEvents) {
@@ -146,19 +171,23 @@ impl EndFight {
 
     fn heal(&mut self, events: &mut EndEvents) {
         // `EnderDragon.checkCrystals`: +1 cada 10 tics solo si hay un cristal vivo a ≤32 bloques.
-        if self.clock % 10 != 0 || self.crystals.is_empty() {
+        if self.clock % 10 != 0 {
             return;
         }
         let Some(dragon) = self.dragon.as_mut() else {
             return;
         };
-        if dragon.health >= DRAGON_HEALTH {
-            return;
-        }
-        let near_crystal = self.crystals.iter().any(|crystal| {
-            distance(dragon.x, dragon.y, dragon.z, crystal.x, crystal.y, crystal.z) <= 32.0
-        });
-        if !near_crystal {
+        self.nearest_crystal = self
+            .crystals
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                let d2 = (dragon.x - c.x).powi(2) + (dragon.y - c.y).powi(2) + (dragon.z - c.z).powi(2);
+                (d2 <= 32.0 * 32.0).then_some((i, d2))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i);
+        if self.nearest_crystal.is_none() || dragon.health >= DRAGON_HEALTH {
             return;
         }
         dragon.health = (dragon.health + 1.0).min(DRAGON_HEALTH);
@@ -176,14 +205,31 @@ impl EndFight {
         is_arrow: bool,
         get: &impl Fn(BlockCoord) -> i32,
     ) -> bool {
+        self.hurt_dragon_with(id, part, eye, damage, is_arrow, false, get)
+    }
+
+    fn hurt_dragon_with(
+        &mut self,
+        id: i32,
+        part: i32,
+        eye: (f64, f64, f64),
+        damage: f32,
+        is_arrow: bool,
+        is_explosion: bool,
+        get: &impl Fn(BlockCoord) -> i32,
+    ) -> bool {
         let Some(dragon) = self.dragon else {
             return false;
         };
-        if self.dying
-            || dragon.health <= 0.0
-            || dragon.id != id
-            || !hits_box(eye, (dragon.x, dragon.y, dragon.z), 8.0, 8.0, DRAGON_REACH)
-        {
+        let reach_ok = is_explosion
+            || if (1..=8).contains(&part) {
+                let p = dragon.parts[(part - 1) as usize];
+                hits_box(eye, (p.x, p.y, p.z), p.width * 0.5, p.height, DRAGON_REACH)
+                    || hits_box(eye, (dragon.x, dragon.y, dragon.z), 8.0, 8.0, DRAGON_REACH)
+            } else {
+                hits_box(eye, (dragon.x, dragon.y, dragon.z), 8.0, 8.0, DRAGON_REACH)
+            };
+        if self.dying || dragon.health <= 0.0 || dragon.id != id || !reach_ok {
             return false;
         }
         // `AbstractDragonSittingPhase.onHurt`: sentado en la fuente, las flechas rebotan sin dañar.
@@ -199,18 +245,45 @@ impl EndFight {
         if dealt < 0.01 {
             return false;
         }
+
+        let (full, applied, invuln, last_hurt) = if dragon.invulnerable > 10 {
+            if dealt <= dragon.last_hurt {
+                return false;
+            }
+            (false, dealt - dragon.last_hurt, dragon.invulnerable, dealt)
+        } else {
+            (true, dealt, 20, dealt)
+        };
+
         let before = dragon.health;
-        let health = dragon.health - dealt;
-        if let Some(dragon) = self.dragon.as_mut() {
-            dragon.health = health;
+        let health = dragon.health - applied;
+        if let Some(d) = self.dragon.as_mut() {
+            d.health = health;
+            d.invulnerable = invuln;
+            d.last_hurt = last_hurt;
+            if full {
+                d.hurt_time = 10;
+            }
+            if !sitting && !is_explosion {
+                let dx = d.x - eye.0;
+                let dz = d.z - eye.2;
+                let len = dx.hypot(dz).max(1e-6);
+                d.vx = d.vx * 0.5 + (dx / len) * 0.4;
+                d.vz = d.vz * 0.5 + (dz / len) * 0.4;
+                d.vy += 0.4;
+            }
         }
-        self.pending.hurt.push(id);
-        self.pending.sounds.push(("minecraft:entity.ender_dragon.hurt", dragon.x, dragon.y, dragon.z));
+        if full {
+            self.pending.hurt.push(id);
+            self.pending
+                .sounds
+                .push(("minecraft:entity.ender_dragon.hurt", dragon.x, dragon.y, dragon.z));
+        }
         if sitting {
             self.sitting_damage += before - health.max(0.0);
             if self.sitting_damage > 0.25 * DRAGON_HEALTH && health > 0.0 {
                 self.sitting_damage = 0.0;
-                self.set_phase(PHASE_TAKEOFF);
+                self.set_phase(PHASE_TAKEOFF, None);
             }
         }
         self.clamp_dragon(get);
@@ -253,26 +326,46 @@ impl EndFight {
             self.abort_respawn(get);
             return;
         }
-        // `EnderDragon.onCrystalDestroyed`: destruir un cristal que cura al dragón (≤32 bloques)
-        // le inflige 10 puntos de daño de explosión.
-        if let Some(dragon) = self.dragon {
-            if distance(dragon.x, dragon.y, dragon.z, crystal.x, crystal.y, crystal.z) <= 32.0 {
-                self.hurt_dragon(dragon.id, 1, (dragon.x, dragon.y, dragon.z), 10.0, false, get);
-            }
-        }
+        // `EnderDragon.onCrystalDestroyed`: el cristal que curaba al dragón (≤32 bloques)
+        // inflige 10 puntos de explosión y hace que el dragón cambie a strafe.
         let origin = BlockCoord::new(
             crystal.x.floor() as i32,
             crystal.y.floor() as i32,
             crystal.z.floor() as i32,
         );
-        for dy in -4..=4 {
-            for dz in -4..=4 {
-                for dx in -4..=4 {
+        for dy in -1..=3 {
+            for dz in -2..=2 {
+                for dx in -2..=2 {
                     let cell = origin.offset((dx, dy, dz));
                     if block_state::is(get(cell), "iron_bars") {
                         self.pending.blocks.push((cell, 0));
                     }
                 }
+            }
+        }
+        let linked = self.nearest_crystal == Some(index);
+        if let Some(n) = self.nearest_crystal.as_mut() {
+            if *n == index {
+                self.nearest_crystal = None;
+            } else if *n > index {
+                *n -= 1;
+            }
+        }
+        if let Some(dragon) = self.dragon {
+            let near = distance(dragon.x, dragon.y, dragon.z, crystal.x, crystal.y, crystal.z) <= 32.0;
+            if linked || near {
+                self.hurt_dragon_with(
+                    dragon.id,
+                    0,
+                    (crystal.x, crystal.y, crystal.z),
+                    10.0,
+                    false,
+                    true,
+                    get,
+                );
+            }
+            if !self.dying && self.phase == PHASE_HOLDING {
+                self.set_phase(PHASE_STRAFE, None);
             }
         }
     }
@@ -285,7 +378,7 @@ impl EndFight {
             let sitting = matches!(self.phase, PHASE_SCANNING | PHASE_ROAR | PHASE_FLAMING);
             self.dying = true;
             self.dying_ticks = 0;
-            self.set_phase(PHASE_DYING);
+            self.set_phase(PHASE_DYING, None);
             self.phase_changed = false;
             self.pending.data.push(EndData {
                 entity_id: dragon.id,
@@ -312,16 +405,22 @@ impl EndFight {
             return;
         };
         if dragon.health > 0.0 {
+            Self::record_history(&mut dragon);
+            self.dragon = Some(dragon);
             let target = self.aim.unwrap_or_else(|| dying_target(get));
             self.aim = Some(target);
-            self.dying_ticks += 1;
-            self.glide(0.6);
+            self.glide(3.0);
+            self.update_dragon_parts();
+            self.check_walls(get, events);
             if let Some(moved) = self.dragon.as_mut() {
                 let dist2 = (target.0 - moved.x).powi(2)
                     + (target.1 - moved.y).powi(2)
                     + (target.2 - moved.z).powi(2);
-                if !(100.0..=22500.0).contains(&dist2) || self.dying_ticks >= 200 {
+                if !(100.0..=22500.0).contains(&dist2) {
                     moved.health = 0.0;
+                    moved.vx = 0.0;
+                    moved.vy = 0.0;
+                    moved.vz = 0.0;
                     self.dying_ticks = 0;
                 }
             }
@@ -350,20 +449,26 @@ impl EndFight {
             ));
         }
         let total_xp = if self.previously_killed { 500 } else { 12_000 };
-        if t > 150 && t % 5 == 0 {
+        if self.mob_drops && t > 150 && t % 5 == 0 {
             let chunk = (total_xp as f32 * 0.08) as i32;
             match &mut events.xp {
                 Some(xp) => xp.3 += chunk,
                 None => events.xp = Some((dragon.x, dragon.y, dragon.z, chunk)),
             }
         }
+        dragon.vx = 0.0;
+        dragon.vy = f64::from(0.1_f32);
+        dragon.vz = 0.0;
         dragon.y += f64::from(0.1_f32);
         self.dragon = Some(dragon);
+        self.update_dragon_parts();
         if t >= 200 {
-            let final_xp = (total_xp as f32 * 0.2) as i32;
-            match &mut events.xp {
-                Some(xp) => xp.3 += final_xp,
-                None => events.xp = Some((dragon.x, dragon.y, dragon.z, final_xp)),
+            if self.mob_drops {
+                let final_xp = (total_xp as f32 * 0.2) as i32;
+                match &mut events.xp {
+                    Some(xp) => xp.3 += final_xp,
+                    None => events.xp = Some((dragon.x, dragon.y, dragon.z, final_xp)),
+                }
             }
             self.die(get, events);
         }

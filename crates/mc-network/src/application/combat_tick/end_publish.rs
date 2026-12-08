@@ -41,6 +41,15 @@ fn publish_end<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                     yaw: body.yaw,
                 },
             );
+        } else if body.entity_type == end_fight::FIREBALL_TYPE {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::Combat(CombatPacket::Motion {
+                    entity_id: body.entity_id,
+                    velocity: (body.vx, body.vy, body.vz),
+                }),
+            );
         }
     }
     if !events.remove.is_empty() {
@@ -74,6 +83,16 @@ fn publish_end<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         damage.from_mob = true;
         damage.source = Some(hit.at);
         players.enqueue_damage(hit.player_id, damage);
+    }
+    for push in &events.push {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::Motion {
+                entity_id: push.player_id,
+                velocity: (push.vx, push.vy, push.vz),
+            }),
+        );
     }
     for &(name, x, y, z) in &events.sounds {
         send(

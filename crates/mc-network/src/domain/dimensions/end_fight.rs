@@ -6,7 +6,6 @@ use super::end_portal::{self, BEDROCK, END_SPAWN};
 use crate::domain::combat::damage::DamageKind;
 use crate::domain::combat::packets::{CombatPacket, DataValue};
 use crate::domain::heightmap;
-use crate::domain::mobs::ai;
 use crate::domain::server_packets::{BossEventOperation, ServerPacket};
 use crate::domain::worldgen::features_end::end_spikes;
 use crate::domain::{block_state, BlockCoord, ClientboundPacket, Uuid};
@@ -37,6 +36,7 @@ pub struct EndBody {
     pub vx: f64,
     pub vy: f64,
     pub vz: f64,
+    pub data: i32,
 }
 
 /// Golpe que el tic deja en el buzón de un jugador.
@@ -58,6 +58,7 @@ pub struct EndEvents {
     pub hurt: Vec<i32>,
     pub blocks: Vec<(BlockCoord, i32)>,
     pub damage: Vec<EndHit>,
+    pub push: Vec<EndPush>,
     pub sounds: Vec<(&'static str, f64, f64, f64)>,
     pub level_events: Vec<(i32, BlockCoord, i32)>,
     pub global_level_events: Vec<(i32, BlockCoord, i32)>,
@@ -88,6 +89,37 @@ pub struct GatewayTrip {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct DragonPart {
+    x: f64,
+    y: f64,
+    z: f64,
+    width: f64,
+    height: f64,
+}
+
+impl DragonPart {
+    const fn new(width: f64, height: f64) -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            width,
+            height,
+        }
+    }
+
+    fn contains(&self, px: f64, py: f64, pz: f64) -> bool {
+        let half = self.width * 0.5;
+        px >= self.x - half
+            && px <= self.x + half
+            && py >= self.y
+            && py <= self.y + self.height
+            && pz >= self.z - half
+            && pz <= self.z + half
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 struct Dragon {
     id: i32,
     x: f64,
@@ -100,6 +132,12 @@ struct Dragon {
     vx: f64,
     vy: f64,
     vz: f64,
+    hurt_time: i32,
+    invulnerable: i32,
+    last_hurt: f32,
+    history: [(f64, f32); 64],
+    history_head: usize,
+    parts: [DragonPart; 8],
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -117,13 +155,18 @@ struct Crystal {
 #[derive(Debug, Clone, Copy)]
 struct Fireball {
     id: i32,
+    owner: i32,
     x: f64,
     y: f64,
     z: f64,
     vx: f64,
     vy: f64,
     vz: f64,
-    age: i32,
+    ax: f64,
+    ay: f64,
+    az: f64,
+    yaw: f32,
+    pitch: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -155,8 +198,15 @@ pub struct EndFight {
     clockwise: bool,
     phase_time: i32,
     flame_count: i32,
+    flame_cloud_id: Option<i32>,
     charge: i32,
     aim: Option<(f64, f64, f64)>,
+    path: Vec<(f64, f64, f64)>,
+    path_idx: usize,
+    nodes: Option<[(i32, i32, i32); 24]>,
+    nearest_crystal: Option<usize>,
+    strafe_target: Option<i32>,
+    touch_cooldowns: HashMap<i32, i32>,
     phase_changed: bool,
     sitting_damage: f32,
     in_wall: bool,
@@ -173,6 +223,7 @@ pub struct EndFight {
     respawn: Option<(RespawnStage, i32)>,
     respawn_crystals: Vec<i32>,
     mob_griefing: bool,
+    mob_drops: bool,
     clock: i32,
     pending: EndEvents,
     changed: bool,
@@ -193,8 +244,15 @@ impl Default for EndFight {
             clockwise: true,
             phase_time: 0,
             flame_count: 0,
+            flame_cloud_id: None,
             charge: 0,
             aim: None,
+            path: Vec::new(),
+            path_idx: 0,
+            nodes: None,
+            nearest_crystal: None,
+            strafe_target: None,
+            touch_cooldowns: HashMap::new(),
             phase_changed: false,
             sitting_damage: 0.0,
             in_wall: false,
@@ -211,6 +269,7 @@ impl Default for EndFight {
             respawn: None,
             respawn_crystals: Vec::new(),
             mob_griefing: true,
+            mob_drops: true,
             clock: 0,
             pending: EndEvents::default(),
             changed: false,
@@ -240,6 +299,10 @@ impl EndFight {
 
     pub fn set_mob_griefing(&mut self, allow: bool) {
         self.mob_griefing = allow;
+    }
+
+    pub fn set_mob_drops(&mut self, allow: bool) {
+        self.mob_drops = allow;
     }
 
     pub fn restore_crystals(&mut self, mask: u32) {
@@ -318,7 +381,7 @@ impl EndFight {
             bodies.push(fireball_body(*ball));
         }
         for cloud in &self.clouds {
-            bodies.push(cloud_body(*cloud));
+            bodies.push(cloud_body(cloud));
         }
         bodies
     }
@@ -332,6 +395,7 @@ impl EndFight {
     ) -> EndEvents {
         let mut events = std::mem::take(&mut self.pending);
         self.tick_gateway_cooldowns();
+        self.tick_dragon_timers();
         self.flush_blasts(players, &mut events);
         self.clock = self.clock.wrapping_add(1);
         if self.respawn.is_some() {
@@ -411,15 +475,6 @@ impl EndFight {
             let part = id - dragon_id;
             return self.hurt_dragon(dragon_id, part, eye, damage, is_arrow, &get);
         }
-        if self.fireballs.iter().any(|ball| ball.id == id) {
-            let ball = self.fireballs.iter().find(|ball| ball.id == id).copied().unwrap();
-            if !in_reach(eye, (ball.x, ball.y, ball.z), CRYSTAL_REACH) {
-                return false;
-            }
-            self.fireballs.retain(|ball| ball.id != id);
-            self.pending.remove.push(id);
-            return true;
-        }
         false
     }
 }
@@ -477,9 +532,10 @@ fn dragon_body(dragon: Dragon) -> EndBody {
         z: dragon.z,
         yaw: dragon.yaw,
         pitch: 0.0,
-        vx: 0.0,
-        vy: 0.0,
-        vz: 0.0,
+        vx: dragon.vx,
+        vy: dragon.vy,
+        vz: dragon.vz,
+        data: 0,
     }
 }
 
@@ -495,6 +551,7 @@ fn crystal_body(crystal: Crystal) -> EndBody {
         vx: 0.0,
         vy: 0.0,
         vz: 0.0,
+        data: 0,
     }
 }
 
@@ -505,15 +562,16 @@ fn fireball_body(ball: Fireball) -> EndBody {
         x: ball.x,
         y: ball.y,
         z: ball.z,
-        yaw: ai::yaw_towards(ball.vx, ball.vz),
-        pitch: 0.0,
+        yaw: ball.yaw,
+        pitch: ball.pitch,
         vx: ball.vx,
         vy: ball.vy,
         vz: ball.vz,
+        data: ball.owner,
     }
 }
 
-fn cloud_body(cloud: Cloud) -> EndBody {
+fn cloud_body(cloud: &Cloud) -> EndBody {
     EndBody {
         entity_id: cloud.id,
         entity_type: CLOUD_TYPE,
@@ -525,13 +583,14 @@ fn cloud_body(cloud: Cloud) -> EndBody {
         vx: 0.0,
         vy: 0.0,
         vz: 0.0,
+        data: 0,
     }
 }
 
 fn perch_at(get: &impl Fn(BlockCoord) -> i32) -> (f64, f64, f64) {
     match fountain_base(get) {
-        Some(base) => (0.5, f64::from(base) + 6.0, 0.5),
-        None => (0.5, 80.0, 0.5),
+        Some(base) => (0.5, f64::from(base + 4), 0.5),
+        None => (0.5, 68.0, 0.5),
     }
 }
 
@@ -558,10 +617,6 @@ fn distance(ax: f64, ay: f64, az: f64, bx: f64, by: f64, bz: f64) -> f64 {
     (dx * dx + dy * dy + dz * dz).sqrt()
 }
 
-fn in_reach(eye: (f64, f64, f64), at: (f64, f64, f64), reach: f64) -> bool {
-    distance(eye.0, eye.1, eye.2, at.0, at.1, at.2) <= reach
-}
-
 /// Distancia del ojo a la caja del cuerpo, no al centro. El dragón mide 16×8 y el
 /// cristal 2×2: pegar al borde tiene que contar.
 fn hits_box(eye: (f64, f64, f64), origin: (f64, f64, f64), half: f64, height: f64, reach: f64) -> bool {
@@ -578,6 +633,7 @@ fn absorb(into: &mut EndEvents, extra: EndEvents) {
     into.hurt.extend(extra.hurt);
     into.blocks.extend(extra.blocks);
     into.damage.extend(extra.damage);
+    into.push.extend(extra.push);
     into.sounds.extend(extra.sounds);
     into.level_events.extend(extra.level_events);
     into.global_level_events.extend(extra.global_level_events);

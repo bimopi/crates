@@ -44,8 +44,17 @@ pub struct EndData {
     pub datum: EndDatum,
 }
 
+/// Empuje directo sobre un jugador (alas del dragón).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EndPush {
+    pub player_id: i32,
+    pub vx: f64,
+    pub vy: f64,
+    pub vz: f64,
+}
+
 /// Nube de aliento. El daño lo aplica el servidor; el cliente pinta el radio.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Cloud {
     id: i32,
     x: f64,
@@ -57,5 +66,5 @@ struct Cloud {
     wait: i32,
     life: i32,
     amount: f32,
-    next_hurt: i32,
+    victims: Vec<(i32, i32)>,
 }
