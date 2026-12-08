@@ -110,10 +110,11 @@ pub enum MobKind {
     Spider,
     Creeper,
     Enderman,
+    Shulker,
 }
 
 impl MobKind {
-    pub const ALL: [MobKind; 9] = [
+    pub const ALL: [MobKind; 10] = [
         MobKind::Cow,
         MobKind::Pig,
         MobKind::Sheep,
@@ -123,6 +124,7 @@ impl MobKind {
         MobKind::Spider,
         MobKind::Creeper,
         MobKind::Enderman,
+        MobKind::Shulker,
     ];
     /// Las que aparecen solas en la llanura de día.
     pub const PASSIVE: [MobKind; 4] =
@@ -149,7 +151,8 @@ impl MobKind {
             | Self::Skeleton
             | Self::Spider
             | Self::Creeper
-            | Self::Enderman => false,
+            | Self::Enderman
+            | Self::Shulker => false,
         }
     }
 
@@ -173,6 +176,7 @@ impl MobKind {
             MobKind::Spider => 127,
             MobKind::Creeper => 32,
             MobKind::Enderman => 42,
+            MobKind::Shulker => 115,
         }
     }
 
@@ -211,6 +215,7 @@ impl MobKind {
             MobKind::Spider => "spider",
             MobKind::Creeper => "creeper",
             MobKind::Enderman => "enderman",
+            MobKind::Shulker => "shulker",
         }
     }
 
@@ -340,6 +345,17 @@ impl MobKind {
             false,
             "minecraft:entity.enderman.ambient",
         );
+        const SHULKER: KindStats = monster(
+            30.0,
+            0.0,
+            0.0,
+            16.0,
+            1.0,
+            1.0,
+            Temper::Hostile,
+            false,
+            "minecraft:entity.shulker.ambient",
+        );
         match self {
             MobKind::Cow => &COW,
             MobKind::Pig => &PIG,
@@ -350,6 +366,7 @@ impl MobKind {
             MobKind::Spider => &SPIDER,
             MobKind::Creeper => &CREEPER,
             MobKind::Enderman => &ENDERMAN,
+            MobKind::Shulker => &SHULKER,
         }
     }
 

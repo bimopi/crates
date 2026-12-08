@@ -20,10 +20,14 @@ pub struct PlayerDamage {
     pub disables_shield_seconds: f32,
     /// Llevar al jugador a otro sitio antes del daño (perla de ender).
     pub teleport: Option<(f64, f64, f64)>,
+    /// Cruce de una puerta del End iniciado por una perla de ender.
+    pub gateway: Option<crate::domain::BlockCoord>,
     /// Quiebre: se suma a 1 y escala la defensa de la víctima (`armor_effectiveness`).
     pub breach: f32,
     /// Tics de fuego que enciende el golpe (Aspecto ígneo o Llama).
     pub ignite_ticks: i32,
+    /// Duración en tics de Levitación que aplica el golpe (`ShulkerBullet`).
+    pub levitation_ticks: i32,
 }
 
 impl PlayerDamage {
@@ -39,8 +43,10 @@ impl PlayerDamage {
             extra_push: None,
             disables_shield_seconds: 0.0,
             teleport: None,
+            gateway: None,
             breach: 0.0,
             ignite_ticks: 0,
+            levitation_ticks: 0,
         }
     }
 

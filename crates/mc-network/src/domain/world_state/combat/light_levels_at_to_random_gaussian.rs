@@ -68,13 +68,27 @@ impl WorldState {
                 teleported,
             });
         }
+        if mob.kind == MobKind::Shulker && mob.shulker_peek == 0 && hit.kind.is_projectile() {
+            return Some(MobHurt {
+                mob,
+                full: false,
+                dealt: 0.0,
+                died: false,
+                teleported: false,
+            });
+        }
         let stats = mob.kind.stats();
         let mut damage = hit.damage.max(0.0);
-        if !hit.kind.bypasses_armor() && stats.armor > 0.0 {
+        let armor = if mob.kind == MobKind::Shulker && mob.shulker_peek == 0 {
+            stats.armor + 20.0
+        } else {
+            stats.armor
+        };
+        if !hit.kind.bypasses_armor() && armor > 0.0 {
             damage = combat_rules::after_armor(
                 damage,
                 &super::combat::armor::ArmorTotals {
-                    defense: stats.armor,
+                    defense: armor,
                     toughness: 0.0,
                     knockback_resistance: 0.0,
                 },
@@ -143,14 +157,69 @@ impl WorldState {
             let killer = mob.blame.map(|blame| blame.player);
             self.combat.pending_deaths.push(MobDeath { mob, killer });
         }
+        let mut teleported = false;
+        if !died
+            && mob.kind == MobKind::Shulker
+            && (mob.shulker_peek == 0
+                || (mob.health < stats.max_health * 0.5 && self.random_unit() < 0.25))
+        {
+            teleported = self.teleport_shulker(&mut mob);
+        }
         self.mobs[index] = mob;
         Some(MobHurt {
             mob,
             full,
             dealt,
             died,
-            teleported: false,
+            teleported,
         })
+    }
+
+    /// ¿Puede un shulker quedarse anclado en `pos` pegado a la cara `face` (0..=5)?
+    pub(crate) fn shulker_can_stay(&self, pos: BlockCoord, face: u8) -> bool {
+        if !is_in_world(pos.y) || self.blocks_movement(pos) {
+            return false;
+        }
+        const FACES: [(i32, i32, i32); 6] = [
+            (0, -1, 0),
+            (0, 1, 0),
+            (0, 0, -1),
+            (0, 0, 1),
+            (-1, 0, 0),
+            (1, 0, 0),
+        ];
+        let support = pos.offset(FACES[usize::from(face.min(5))]);
+        let state = self.block_state(support);
+        state != BLOCK_STATE_AIR
+            && !super::block_state::is(state, "bedrock")
+            && self.blocks_movement(support)
+    }
+
+    /// `Shulker.teleportSomewhere`: hasta 5 intentos en 17×17×17 buscando pared o suelo libre.
+    pub(crate) fn teleport_shulker(&mut self, mob: &mut Mob) -> bool {
+        let cur = BlockCoord::new(mob.x.floor() as i32, mob.y.floor() as i32, mob.z.floor() as i32);
+        for _ in 0..5 {
+            let candidate = BlockCoord::new(
+                cur.x + self.random_index(17) as i32 - 8,
+                cur.y + self.random_index(17) as i32 - 8,
+                cur.z + self.random_index(17) as i32 - 8,
+            );
+            if candidate == cur || !is_in_world(candidate.y) {
+                continue;
+            }
+            for face in 0..6u8 {
+                if self.shulker_can_stay(candidate, face) {
+                    mob.x = f64::from(candidate.x) + 0.5;
+                    mob.y = f64::from(candidate.y);
+                    mob.z = f64::from(candidate.z) + 0.5;
+                    mob.velocity = (0.0, 0.0, 0.0);
+                    mob.shulker_face = face;
+                    mob.shulker_peek = 0;
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// `EnderMan.teleport`: busca suelo libre a menos de 32 bloques (16 intentos).
@@ -214,39 +283,69 @@ impl WorldState {
         for mut projectile in std::mem::take(&mut self.combat.projectiles) {
             let shooter = projectile.shooter.entity_id();
             let young = projectile.age < 5;
+            let kind = projectile.kind;
+            let bullet_target_pos = if kind == ProjectileKind::ShulkerBullet {
+                projectile.bullet_target.and_then(|target_id| {
+                    players
+                        .iter()
+                        .find(|p| p.entity_id == target_id && p.vulnerable && !p.y.is_nan())
+                        .map(|p| (p.x, p.y + 0.9, p.z))
+                })
+            } else {
+                None
+            };
             let impact = {
                 let mobs = &self.mobs;
-                projectiles::step(
-                    &mut projectile,
-                    |cell| self.blocks_movement(cell),
-                    |at| {
-                        let skip = |id: i32| young && Some(id) == shooter;
-                        if let Some(player) = players.iter().find(|player| {
-                            player.vulnerable
-                                && !skip(player.entity_id)
-                                && !player.y.is_nan()
-                                && (at.0 - player.x).abs() <= 0.3 + 0.15
-                                && (at.2 - player.z).abs() <= 0.3 + 0.15
-                                && at.1 >= player.y - 0.15
-                                && at.1 <= player.y + 1.8 + 0.15
-                        }) {
-                            return Some(player.entity_id);
+                let in_end = self.dimension == Dimension::End;
+                let find_entity = |at: (f64, f64, f64)| {
+                    let skip = |id: i32| young && Some(id) == shooter;
+                    if let Some(player) = players.iter().find(|player| {
+                        player.vulnerable
+                            && !skip(player.entity_id)
+                            && !player.y.is_nan()
+                            && (at.0 - player.x).abs() <= 0.3 + 0.15
+                            && (at.2 - player.z).abs() <= 0.3 + 0.15
+                            && at.1 >= player.y - 0.15
+                            && at.1 <= player.y + 1.8 + 0.15
+                    }) {
+                        return Some(player.entity_id);
+                    }
+                    if let Some(crystal) = self.end.crystal_at(at.0, at.1, at.2) {
+                        if !skip(crystal) {
+                            return Some(crystal);
                         }
-                        if let Some(crystal) = self.end.crystal_at(at.0, at.1, at.2) {
-                            if !skip(crystal) {
-                                return Some(crystal);
-                            }
+                    }
+                    if let Some(dragon) = self.end.dragon_at(at.0, at.1, at.2) {
+                        if !skip(dragon) {
+                            return Some(dragon);
                         }
-                        if let Some(dragon) = self.end.dragon_at(at.0, at.1, at.2) {
-                            if !skip(dragon) {
-                                return Some(dragon);
-                            }
-                        }
-                        mobs.iter()
-                            .find(|mob| mob.is_alive() && !skip(mob.entity_id) && mob.within(at, 0.15))
-                            .map(|mob| mob.entity_id)
-                    },
-                )
+                    }
+                    mobs.iter()
+                        .find(|mob| {
+                            mob.is_alive()
+                                && !skip(mob.entity_id)
+                                && !(kind == ProjectileKind::ShulkerBullet
+                                    && mob.kind == MobKind::Shulker)
+                                && mob.within(at, 0.15)
+                        })
+                        .map(|mob| mob.entity_id)
+                };
+                if kind == ProjectileKind::ShulkerBullet {
+                    projectile.age += 1;
+                    projectiles::step_bullet(
+                        &mut projectile,
+                        bullet_target_pos,
+                        |cell| self.blocks_movement(cell),
+                        find_entity,
+                    )
+                } else {
+                    projectiles::step_with_gateway(
+                        &mut projectile,
+                        |cell| self.blocks_movement(cell),
+                        |cell| in_end && super::block_state::is(self.block_state(cell), "end_gateway"),
+                        find_entity,
+                    )
+                }
             };
             match impact {
                 Impact::None => {
@@ -264,23 +363,48 @@ impl WorldState {
                         kept.push(projectile);
                     }
                 }
-                Impact::Block(at) => match projectile.kind {
-                    ProjectileKind::Arrow => {
-                        projectile.in_ground = true;
-                        projectile.velocity = (0.0, 0.0, 0.0);
-                        projectile.age = 0;
-                        events.stuck.push(projectile);
-                        kept.push(projectile);
+                Impact::Block(at) => {
+                    if let Some(hit_cell) = projectile.hit_block {
+                        let hit_state = self.block_state(hit_cell);
+                        if super::block_state::is(hit_state, "chorus_flower")
+                            && self.set_block_state(hit_cell, BLOCK_STATE_AIR)
+                        {
+                            events.broken_blocks.push((hit_cell, hit_state));
+                            if projectile.kind == ProjectileKind::Arrow {
+                                events.moved.push(projectile);
+                                kept.push(projectile);
+                                continue;
+                            }
+                            self.land_throwable(
+                                projectile.kind,
+                                &projectile,
+                                at,
+                                &mut events,
+                                &mut allocate,
+                            );
+                            events.removed.push(projectile.entity_id);
+                            continue;
+                        }
                     }
-                    kind => {
-                        self.land_throwable(kind, &projectile, at, &mut events, &mut allocate);
-                        events.removed.push(projectile.entity_id);
+                    match projectile.kind {
+                        ProjectileKind::Arrow => {
+                            projectile.in_ground = true;
+                            projectile.velocity = (0.0, 0.0, 0.0);
+                            projectile.age = 0;
+                            events.stuck.push(projectile);
+                            kept.push(projectile);
+                        }
+                        kind => {
+                            self.land_throwable(kind, &projectile, at, &mut events, &mut allocate);
+                            events.removed.push(projectile.entity_id);
+                        }
                     }
-                },
+                }
                 Impact::Entity(target, at) => {
                     let roll = self.random_unit();
                     let mut damage = match projectile.kind {
                         ProjectileKind::Arrow => projectile.arrow_damage(roll),
+                        ProjectileKind::ShulkerBullet => 4.0,
                         _ => 0.0,
                     };
                     damage += projectile.enchant_damage;
@@ -330,6 +454,12 @@ impl WorldState {
                     }
                     if projectile.kind != ProjectileKind::Arrow {
                         self.land_throwable(projectile.kind, &projectile, at, &mut events, &mut allocate);
+                    }
+                    events.removed.push(projectile.entity_id);
+                }
+                Impact::Gateway(cell) => {
+                    if let Shooter::Player(owner) = projectile.shooter {
+                        events.pearl_gateways.push((owner, cell));
                     }
                     events.removed.push(projectile.entity_id);
                 }

@@ -27,6 +27,7 @@ struct StepFeatures {
 /// El decorador de una dimensión.
 #[derive(Debug)]
 pub struct Decorator {
+    data_root: PathBuf,
     library: Library,
     steps: Vec<StepFeatures>,
     seed: i64,
@@ -168,6 +169,7 @@ impl Decorator {
             })
             .collect();
         Self {
+            data_root: data_root.to_path_buf(),
             library,
             steps,
             seed,
@@ -199,6 +201,23 @@ impl Decorator {
             .into_iter()
             .map(str::to_owned)
             .collect();
+        if present.iter().any(|biome| {
+            matches!(
+                biome.as_str(),
+                "minecraft:the_end"
+                    | "minecraft:end_highlands"
+                    | "minecraft:end_midlands"
+                    | "minecraft:small_end_islands"
+                    | "minecraft:end_barrens"
+            )
+        }) {
+            super::end_city::decorate_end_cities(
+                &self.data_root,
+                self.seed,
+                self.library.blocks(),
+                region,
+            );
+        }
         for (step_index, step) in self.steps.iter().enumerate() {
             let mut indices: Vec<usize> = Vec::new();
             let mut seen = HashSet::new();

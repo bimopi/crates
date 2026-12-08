@@ -74,6 +74,7 @@ impl Effect {
     pub const WITHER: Effect = Effect(19);
     pub const ABSORPTION: Effect = Effect(21);
     pub const SATURATION: Effect = Effect(22);
+    pub const LEVITATION: Effect = Effect(24);
     pub const SLOW_FALLING: Effect = Effect(27);
     pub const CONDUIT_POWER: Effect = Effect(28);
 

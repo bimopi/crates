@@ -101,6 +101,19 @@ where
             return Ok(());
         }
         let stack = self.inventory.slot(menu_slot);
+        if stack.item_id == item_ids::GLASS_BOTTLE {
+            if let Some((x, y, z)) = self.feet() {
+                let collected = self
+                    .world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .collect_dragon_breath(x, y, z);
+                if collected.is_some() {
+                    self.sound_here("minecraft:item.bottle.fill_dragonbreath", SoundSource::Players, 1.0)?;
+                    return self.transform_used_item(menu_slot, item_ids::DRAGON_BREATH, true);
+                }
+            }
+        }
         if is_bucket(stack.item_id) {
             return self.use_bucket(menu_slot, stack.item_id, yaw, pitch);
         }

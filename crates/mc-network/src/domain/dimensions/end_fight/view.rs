@@ -25,12 +25,21 @@ impl EndFight {
                 },
             });
         }
+        for crystal in &self.crystals {
+            data.push(EndData {
+                entity_id: crystal.id,
+                datum: EndDatum::Crystal {
+                    show_bottom: crystal.show_bottom,
+                    beam: crystal.beam,
+                },
+            });
+        }
         data
     }
 
     /// Cristal cuyo cuerpo de 2×2 contiene el punto. Las flechas lo usan.
     pub fn crystal_at(&self, x: f64, y: f64, z: f64) -> Option<i32> {
-        self.crystals.iter().flatten().find_map(|crystal| {
+        self.crystals.iter().find_map(|crystal| {
             let flat = (x - crystal.x).abs() <= 1.2 && (z - crystal.z).abs() <= 1.2;
             (flat && y >= crystal.y - 0.3 && y <= crystal.y + 2.3).then_some(crystal.id)
         })

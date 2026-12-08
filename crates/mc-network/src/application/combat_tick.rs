@@ -44,6 +44,7 @@ fn display_name(kind: MobKind) -> &'static str {
         MobKind::Spider => "una araña",
         MobKind::Creeper => "un creeper",
         MobKind::Enderman => "un enderman",
+        MobKind::Shulker => "un shulker",
     }
 }
 
@@ -211,6 +212,23 @@ fn publish_mobs<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             &ClientboundPacket::Combat(CombatPacket::EntityEvent {
                 entity_id: *entity_id,
                 event: *event,
+            }),
+        );
+    }
+    for projectile in &events.spawned_projectiles {
+        let (yaw, pitch) = projectile.rotation();
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::Spawn {
+                entity_id: projectile.entity_id,
+                uuid: Uuid::from_u128(0xB000_0000_0000_0000 | u128::from(projectile.entity_id as u32)),
+                entity_type: projectile.kind.entity_type(),
+                position: projectile.position(),
+                velocity: projectile.velocity,
+                yaw,
+                pitch,
+                data: projectile.shooter.entity_id().unwrap_or(0),
             }),
         );
     }

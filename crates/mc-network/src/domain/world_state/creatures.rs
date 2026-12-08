@@ -244,6 +244,10 @@ impl WorldState {
             }
         }
 
+        if mob.kind == MobKind::Shulker {
+            self.think_shulker(mob, players, difficulty, allocate, events);
+            return;
+        }
         // El enderman se enfada con quien lo mira.
         if mob.kind == MobKind::Enderman && mob.provoked_by.is_none() {
             if let Some(player) = players.iter().find(|player| player.vulnerable && ai::stared_at(mob, player)) {
@@ -300,7 +304,7 @@ impl WorldState {
                 self.face(mob, target.x, target.z);
                 if distance <= ai::BOW_RANGE && mob.attack_cooldown == 0 {
                     mob.attack_cooldown = ai::bow_cooldown(difficulty);
-                    self.shoot_arrow(mob, &target, difficulty, allocate);
+                    self.shoot_arrow(mob, &target, difficulty, allocate, events);
                     events.sounds.push((mob.entity_id, "minecraft:entity.skeleton.shoot", packets::SoundSource::Hostile));
                 }
             }

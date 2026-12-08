@@ -78,6 +78,7 @@ fn to_tag(name: &str, player: &StoredPlayer) -> io::Result<Tag> {
         ("foodSaturationLevel".into(), Tag::Float(player.saturation)),
         ("foodExhaustionLevel".into(), Tag::Float(player.exhaustion)),
         ("SelectedItemSlot".into(), Tag::Int(0)),
+        ("seenCredits".into(), Tag::Byte(i8::from(player.seen_credits))),
         ("Inventory".into(), Tag::List(items)),
     ];
     if let Some(point) = player.respawn {
@@ -210,6 +211,10 @@ fn from_tag(root: &Tag) -> io::Result<(String, StoredPlayer)> {
         dimension,
         respawn,
         item_components,
+        seen_credits: root
+            .get("seenCredits")
+            .and_then(Tag::as_int)
+            .is_some_and(|flag| flag != 0),
     };
     Ok((name, player))
 }
@@ -288,6 +293,7 @@ mod tests {
                 position: BlockCoord::new(4, 70, 8),
             }),
             item_components: vec![],
+            seen_credits: true,
         };
         write_player(&dir, "Ana", &player)?;
         let loaded = load_dir(&dir)?;

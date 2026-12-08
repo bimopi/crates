@@ -68,6 +68,7 @@ struct PendingTeleport {
     pitch: f32,
     sent_at: Instant,
 }
+const GAME_EVENT_WIN_GAME: u8 = 4;
 const GAME_EVENT_LOAD_CHUNKS: u8 = 13;
 const BLOCK_ACTION_STOP_DESTROY: i32 = 3;
 // Ordinales de `ServerboundPlayerActionPacket.Action` en 26.3 (protocolo 777).
@@ -123,6 +124,10 @@ pub struct Session<'a, T, P, E, R, B, D, S> {
     dimension: Dimension,
     /// Cama o ancla donde reaparece.
     respawn_point: Option<RespawnPoint>,
+    /// Si el jugador ya vio el poema y créditos del End al cruzar el portal de salida.
+    seen_credits: bool,
+    /// Está viendo los créditos del End y aún no mandó `ClientCommand(0)` para volver.
+    watching_credits: bool,
     /// Desde cuándo está dentro de un portal del Nether.
     portal_entered: Option<Instant>,
     /// Hasta cuándo no puede volver a cruzar.
@@ -239,6 +244,8 @@ where
             dimensions: None,
             dimension: Dimension::Overworld,
             respawn_point: None,
+            seen_credits: false,
+            watching_credits: false,
             portal_entered: None,
             portal_cooldown_until: None,
             left_portal: true,

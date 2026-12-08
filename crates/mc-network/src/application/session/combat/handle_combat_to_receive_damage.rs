@@ -71,6 +71,24 @@ where
             return Ok(());
         };
         let eye = (feet.0, feet.1 + EYE_HEIGHT, feet.2);
+        let popped_frame = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world
+                .item_frame(target_id)
+                .filter(|frame| {
+                    let dx = f64::from(frame.position.x) + 0.5 - eye.0;
+                    let dy = f64::from(frame.position.y) + 0.5 - eye.1;
+                    let dz = f64::from(frame.position.z) + 0.5 - eye.2;
+                    dx * dx + dy * dy + dz * dz <= ATTACK_REACH * ATTACK_REACH
+                })
+                .and_then(|_| world.take_item_frame(target_id))
+        };
+        if let Some(frame) = popped_frame {
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities {
+                ids: vec![frame.entity_id],
+            })?;
+            return self.spawn_drop(frame.position, frame.item);
+        }
         let weapon = self.held_weapon();
         let ticks = self.combat.attack_reset.elapsed().as_secs_f32() * 20.0;
         let strength = combat_rules::attack_strength(ticks, &weapon);
@@ -334,10 +352,21 @@ where
             .unwrap_or(0)
     }
 
-    /// Clic derecho sobre una entidad: dar de comer a un animal para criar.
+    /// Clic derecho sobre una entidad: sacar un marco de objetos o dar de comer para criar.
     fn interact_entity(&mut self, entity_id: i32, hand: i32) -> Result<(), SessionError> {
         if self.dead {
             return Ok(());
+        }
+        let popped_frame = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take_item_frame(entity_id);
+        if let Some(frame) = popped_frame {
+            self.broadcast_packet(&ClientboundPacket::RemoveEntities {
+                ids: vec![frame.entity_id],
+            })?;
+            return self.spawn_drop(frame.position, frame.item);
         }
         let menu_slot = if hand == 1 {
             inventory::OFFHAND_MENU_SLOT
@@ -377,6 +406,9 @@ where
         }
         if let Some(to) = damage.teleport {
             self.pearl_teleport(to)?;
+        }
+        if let Some(cell) = damage.gateway {
+            self.cross_end_gateway(cell)?;
         }
         if self.creative && damage.kind != DamageKind::OutOfWorld {
             return Ok(());
@@ -448,6 +480,13 @@ where
         }
         if damage.ignite_ticks > 0 {
             self.breath.fire_ticks = self.breath.fire_ticks.max(damage.ignite_ticks);
+        }
+        if full && damage.levitation_ticks > 0 {
+            self.give_effect(crate::domain::effects::EffectInstance::new(
+                Effect::LEVITATION,
+                damage.levitation_ticks,
+                0,
+            ))?;
         }
         if full {
             let damage_type = self.damage_type_id(damage.kind);

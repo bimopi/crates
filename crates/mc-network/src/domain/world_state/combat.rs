@@ -77,12 +77,16 @@ pub struct ProjectileEvents {
     pub mob_hits: Vec<MobHurt>,
     /// Perlas que llegaron: `(lanzador, destino)`.
     pub pearls: Vec<(i32, (f64, f64, f64))>,
+    /// Perlas que cruzaron una puerta del End: `(lanzador, celda de la puerta)`.
+    pub pearl_gateways: Vec<(i32, BlockCoord)>,
     /// Pollitos que salieron de un huevo.
     pub chicks: Vec<Mob>,
     /// Bolas de nieve y huevos que se rompieron: `(id, posición)`.
     pub shattered: Vec<(i32, (f64, f64, f64))>,
     /// Flechas que se clavaron en un bloque.
     pub stuck: Vec<Projectile>,
+    /// Bloques rotos por impacto de proyectil (`chorus_flower`).
+    pub broken_blocks: Vec<(BlockCoord, i32)>,
 }
 
 /// Lo que hicieron los orbes en un tic.

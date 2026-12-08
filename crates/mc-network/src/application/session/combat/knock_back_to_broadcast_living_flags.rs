@@ -362,14 +362,28 @@ where
         }))
     }
 
-    /// Efectos de la comida que se acaba de comer (manzana de oro, carne podrida...).
+    /// Efectos de la comida que se acaba de comer (manzana de oro, carne podrida, fruta chorus...).
     fn apply_food_effects(&mut self, item_id: i32) -> Result<(), SessionError> {
-        for food in food_effects::food_effects(item_name(item_id)) {
+        let name = item_name(item_id);
+        for food in food_effects::food_effects(name) {
             let roll = (self.entity_id as u64)
                 .wrapping_mul(6364136223846793005)
                 .wrapping_add(self.combat.attack_reset.elapsed().as_nanos() as u64);
             if food.chance >= 1.0 || ((roll >> 33) % 1000) as f32 / 1000.0 < food.chance {
                 self.give_effect(food.effect)?;
+            }
+        }
+        if name == "chorus_fruit" {
+            let destination = self.feet().and_then(|feet| {
+                self.world
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .find_chorus_teleport(feet)
+            });
+            if let Some(to) = destination {
+                self.sound_here("minecraft:item.chorus_fruit.teleport", SoundSource::Players, 1.0)?;
+                self.pearl_teleport(to)?;
+                self.sound_here("minecraft:item.chorus_fruit.teleport", SoundSource::Players, 1.0)?;
             }
         }
         Ok(())

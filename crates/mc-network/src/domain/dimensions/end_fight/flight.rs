@@ -10,6 +10,9 @@ const PHASE_FLAMING: u8 = 5;
 const PHASE_SCANNING: u8 = 6;
 const PHASE_ROAR: u8 = 7;
 const PHASE_CHARGE: u8 = 8;
+const PHASE_DYING: u8 = 9;
+#[allow(dead_code)]
+const PHASE_HOVER: u8 = 10;
 
 impl EndFight {
     fn fly(
@@ -50,6 +53,7 @@ impl EndFight {
         }
         self.step_fireballs(players, get, allocate, events);
         self.touch(players, events);
+        self.check_walls(get, events);
         if self.phase_changed {
             self.phase_changed = false;
             if let Some(dragon) = self.dragon {
@@ -77,6 +81,9 @@ impl EndFight {
         if phase == PHASE_TAKEOFF || phase == PHASE_HOLDING {
             self.flame_count = if phase == PHASE_TAKEOFF { 0 } else { self.flame_count };
             self.aim = None;
+        }
+        if matches!(phase, PHASE_SCANNING | PHASE_ROAR | PHASE_FLAMING) {
+            self.sitting_damage = 0.0;
         }
     }
 
@@ -294,7 +301,11 @@ impl EndFight {
         let flat = dx.hypot(dz).max(0.001);
         let turn = wrap_degrees(dragon_yaw(dx, dz) - dragon.yaw).clamp(-50.0, 50.0);
         let rot_speed = (dragon.vx.hypot(dragon.vz) + 1.0) as f32;
-        let turn_speed = 0.7 / rot_speed.min(40.0) / rot_speed;
+        let turn_speed = if self.phase == PHASE_LANDING || self.phase == PHASE_DYING {
+            rot_speed.min(40.0) / rot_speed
+        } else {
+            0.7 / rot_speed.min(40.0) / rot_speed
+        };
         dragon.yaw_rate = dragon.yaw_rate * 0.8 + turn * turn_speed;
         dragon.yaw = wrap_degrees(dragon.yaw + dragon.yaw_rate * 0.1);
         let yaw = f64::from(dragon.yaw).to_radians();
@@ -310,12 +321,64 @@ impl EndFight {
             (dragon.vx / speed) * dir_x + (dragon.vz / speed) * dir_z
         };
         let slide = 0.8 + 0.15 * (along + 1.0) / 2.0;
+        let wall_scale = if self.in_wall { 0.8 } else { 1.0 };
         dragon.vx *= slide;
         dragon.vy *= 0.91;
         dragon.vz *= slide;
-        dragon.x += dragon.vx;
-        dragon.y += dragon.vy;
-        dragon.z += dragon.vz;
+        dragon.x += dragon.vx * wall_scale;
+        dragon.y += dragon.vy * wall_scale;
+        dragon.z += dragon.vz * wall_scale;
+    }
+
+    fn check_walls(&mut self, get: &impl Fn(BlockCoord) -> i32, events: &mut EndEvents) {
+        let Some(dragon) = self.dragon else {
+            return;
+        };
+        let yaw = f64::from(dragon.yaw).to_radians();
+        let (sin, cos) = (yaw.sin(), yaw.cos());
+        let boxes = [
+            // Cabeza, cuello y cuerpo.
+            (dragon.x + sin * 6.5, dragon.y, dragon.z - cos * 6.5, 1.5, 2.0),
+            (dragon.x + sin * 5.5, dragon.y, dragon.z - cos * 5.5, 1.5, 2.0),
+            (dragon.x + sin * 0.5, dragon.y, dragon.z - cos * 0.5, 2.5, 4.0),
+        ];
+        let mut in_wall = false;
+        let mut broke = false;
+        for (cx, cy, cz, half, height) in boxes {
+            let min_x = (cx - half).floor() as i32;
+            let max_x = (cx + half).floor() as i32;
+            let min_y = cy.floor() as i32;
+            let max_y = (cy + height).floor() as i32;
+            let min_z = (cz - half).floor() as i32;
+            let max_z = (cz + half).floor() as i32;
+            for y in min_y..=max_y {
+                for z in min_z..=max_z {
+                    for x in min_x..=max_x {
+                        let cell = BlockCoord::new(x, y, z);
+                        let state = get(cell);
+                        if state == 0 || is_dragon_transparent(state) {
+                            continue;
+                        }
+                        if is_dragon_immune(state) || !self.mob_griefing {
+                            in_wall = true;
+                        } else {
+                            events.blocks.push((cell, 0));
+                            broke = true;
+                        }
+                    }
+                }
+            }
+        }
+        self.in_wall = in_wall;
+        if broke {
+            events.particles.push((
+                crate::domain::combat::packets::PARTICLE_EXPLOSION,
+                (dragon.x + sin * 6.5, dragon.y + 1.0, dragon.z - cos * 6.5),
+                (0.0, 0.0, 0.0),
+                0.0,
+                1,
+            ));
+        }
     }
 
     fn touch(&mut self, players: &[EndPlayer], events: &mut EndEvents) {

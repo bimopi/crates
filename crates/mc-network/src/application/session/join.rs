@@ -111,6 +111,7 @@ where
             dimension: self.dimension,
             respawn: self.respawn_point,
             item_components,
+            seen_credits: self.seen_credits,
         }
     }
 
@@ -156,6 +157,7 @@ where
         let stored = self.player_store.load(&self.player_name);
         if let Some(player) = &stored {
             self.respawn_point = player.respawn;
+            self.seen_credits = player.seen_credits;
             self.switch_world(player.dimension);
         }
         let (id, receiver) = self.broadcaster.register();

@@ -339,4 +339,38 @@ impl NoiseDimensionGen {
         }
     }
 }
+
+/// Calcula la altura de superficie (`y_suelo + 1`) y el bioma del End en `(x, z)`
+/// sin generar un chunk entero (para comprobar inicios de `end_city`).
+pub fn end_column_surface(data_root: &Path, seed: i64, x: i32, z: i32) -> Option<(i32, &'static str)> {
+    let shared = {
+        let mut templates = TEMPLATES.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = templates
+            .iter()
+            .position(|t| t.root == data_root && t.seed == seed && t.dimension == Dimension::End);
+        let entry = match found {
+            Some(index) => &templates[index],
+            None => {
+                templates.push(template(data_root, seed, Dimension::End).ok()?);
+                templates.last().expect("recién insertada")
+            }
+        };
+        Arc::clone(&entry.shared)
+    };
+    let mut scratch = DensityScratch::new(&shared.program);
+    let bottom = shared.settings.noise_min_y.max(MIN_Y);
+    let top = (shared.settings.noise_min_y + shared.settings.noise_height).min(MIN_Y + WORLD_HEIGHT as i32);
+    scratch.set_chunk(x.div_euclid(16), z.div_euclid(16));
+    let biome = end_islands::end_biome(x, shared.settings.sea_level.max(bottom), z, |bx, by, bz| {
+        scratch.sample(&shared.program, shared.erosion, bx, by, bz)
+    });
+    let mut surface_y = bottom;
+    for y in (bottom..top).rev() {
+        if scratch.sample(&shared.program, shared.final_density, x, y, z) > 0.0 {
+            surface_y = y + 1;
+            break;
+        }
+    }
+    Some((surface_y, biome))
+}
 include!("noise_gen/index_to_el_end_tiene_la.rs");

@@ -21,6 +21,7 @@
 pub mod aquifer;
 pub mod blocks;
 pub mod decorator;
+pub mod end_city;
 pub mod features;
 pub mod features_end;
 pub mod features_extra;

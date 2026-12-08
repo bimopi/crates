@@ -39,10 +39,86 @@ where
             }
         };
         let ring = chunk_ring(chunks, 1);
-        self.world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .decorate_chunks(&decorator, &ring);
+        let (chests, sentries, frames) = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.decorate_chunks(&decorator, &ring);
+            world.take_end_city_spawns()
+        };
+        if let Some(gameplay) = self.gameplay {
+            if !chests.is_empty() {
+                let mut entities = gameplay
+                    .block_entities
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                for (pos, table, seed) in chests {
+                    let entity = entities.get_or_create(
+                        self.dimension,
+                        pos,
+                        crate::domain::containers::block_entities::ContainerBlock::Chest,
+                    );
+                    if entity.is_empty() && entity.loot_table.is_none() {
+                        entity.loot_table = Some((table.to_owned(), seed));
+                    }
+                }
+            }
+        }
+        let mut spawned_mobs = Vec::with_capacity(sentries.len());
+        let mut spawned_frames = Vec::with_capacity(frames.len());
+        if !sentries.is_empty() || !frames.is_empty() {
+            let elytra = mc_registry::domain::item_registry::item_id("elytra")
+                .map(crate::domain::ItemStack::one);
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            for pos in sentries {
+                let id = self.entities.allocate_entity_id();
+                spawned_mobs.push(world.summon_city_shulker(pos, id));
+            }
+            if let Some(stack) = elytra {
+                for (pos, facing) in frames {
+                    let id = self.entities.allocate_entity_id();
+                    spawned_frames.push(world.spawn_item_frame(id, pos, facing, stack));
+                }
+            }
+        }
+        for mob in spawned_mobs {
+            self.broadcast_packet(&mobs::add_packet(&mob))?;
+            self.broadcast_packet(&mobs::sync_packet(&mob))?;
+            if let Some(data) = mobs::data_packet(&mob) {
+                self.broadcast_packet(&data)?;
+            }
+        }
+        for frame in spawned_frames {
+            for pkt in item_frame_packets(&frame) {
+                self.broadcast_packet(&pkt)?;
+            }
+        }
         Ok(())
     }
+}
+
+pub(crate) fn item_frame_packets(
+    frame: &crate::domain::world_state::ItemFrame,
+) -> [ClientboundPacket; 2] {
+    let add = ClientboundPacket::AddEntity {
+        entity_id: frame.entity_id,
+        uuid: frame.uuid,
+        entity_type: 74,
+        x: f64::from(frame.position.x) + 0.5,
+        y: f64::from(frame.position.y) + 0.5,
+        z: f64::from(frame.position.z) + 0.5,
+        data: i32::from(frame.facing),
+    };
+    let data = ClientboundPacket::Combat(crate::domain::combat::packets::CombatPacket::EntityData {
+        entity_id: frame.entity_id,
+        values: vec![
+            (
+                8,
+                crate::domain::combat::packets::DataValue::Direction(i32::from(frame.facing)),
+            ),
+            (
+                9,
+                crate::domain::combat::packets::DataValue::Item(frame.item),
+            ),
+        ],
+    });
+    [add, data]
 }

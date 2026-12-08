@@ -222,6 +222,24 @@ pub fn encode(packet: &CombatPacket, out: &mut Vec<u8>) -> Result<(), CodecError
                         varint::write(out, 15);
                         entity::write_f32(out, 1.0);
                     }
+                    DataValue::OptPos(pos) => {
+                        varint::write(out, 11);
+                        match pos {
+                            Some(pos) => {
+                                out.push(1);
+                                out.extend_from_slice(&position::pack(*pos).to_be_bytes());
+                            }
+                            None => out.push(0),
+                        }
+                    }
+                    DataValue::Direction(dir) => {
+                        varint::write(out, 12);
+                        varint::write(out, *dir);
+                    }
+                    DataValue::Item(stack) => {
+                        varint::write(out, 7);
+                        super::super::item::write(out, *stack);
+                    }
                 }
             }
             out.push(0xff);
@@ -327,6 +345,17 @@ pub fn encode(packet: &CombatPacket, out: &mut Vec<u8>) -> Result<(), CodecError
             out.extend_from_slice(&position::pack(*at).to_be_bytes());
             out.extend_from_slice(&data.to_be_bytes());
             out.push(0);
+        }
+        CombatPacket::GlobalLevelEvent {
+            event,
+            position: at,
+            data,
+        } => {
+            varint::write(out, 0x2f);
+            out.extend_from_slice(&event.to_be_bytes());
+            out.extend_from_slice(&position::pack(*at).to_be_bytes());
+            out.extend_from_slice(&data.to_be_bytes());
+            out.push(1);
         }
         CombatPacket::Cooldown { group, ticks } => {
             varint::write(out, 0x16);

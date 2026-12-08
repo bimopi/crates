@@ -37,6 +37,12 @@ pub struct Mob {
     pub(super) idle_ticks: u32,
     /// Chocó al andar: salta en el siguiente tic.
     pub(super) jump: bool,
+    /// Cara de anclaje del Shulker (0=Down, 1=Up, 2=North, 3=South, 4=West, 5=East).
+    pub shulker_face: u8,
+    /// Apertura de la concha del Shulker (0..=100; 0 da +20 de armadura).
+    pub shulker_peek: u8,
+    pub(super) shulker_attack_ticks: i32,
+    pub(super) shulker_peek_ticks: i32,
     /// Distancia de caída acumulada, en bloques (`fallDistance`).
     pub(super) fall_distance: f32,
     /// Aire que le queda, en tics. 300 es la reserva llena.
@@ -79,6 +85,10 @@ impl Mob {
             air: super::survival::MAX_AIR,
             route: None,
             route_ttl: 0,
+            shulker_face: 0,
+            shulker_peek: 0,
+            shulker_attack_ticks: 20,
+            shulker_peek_ticks: 0,
         }
     }
 
@@ -160,15 +170,26 @@ pub const DATA_HEALTH: u8 = 9;
 pub const DATA_BABY: u8 = 16;
 pub const DATA_CREEPER_SWELL_DIR: u8 = 16;
 pub const DATA_CREEPER_IGNITED: u8 = 18;
+pub const DATA_SHULKER_ATTACH_FACE: u8 = 16;
+pub const DATA_SHULKER_PEEK: u8 = 17;
+pub const DATA_SHULKER_COLOR: u8 = 18;
 pub const DATA_SHARED_FLAGS: u8 = 0;
 /// Bandera de `DATA_SHARED_FLAGS_ID`: ardiendo.
 pub const FLAG_ON_FIRE: u8 = 0x01;
 
-/// Datos que el cliente necesita al ver la criatura por primera vez (cría, fuego).
+/// Datos que el cliente necesita al ver la criatura por primera vez (cría, fuego, shulker).
 pub fn data_packet(mob: &Mob) -> Option<ClientboundPacket> {
     let mut values = Vec::new();
     if mob.kind.can_breed() && mob.is_baby() {
         values.push((DATA_BABY, DataValue::Bool(true)));
+    }
+    if mob.kind == MobKind::Shulker {
+        values.push((
+            DATA_SHULKER_ATTACH_FACE,
+            DataValue::Direction(i32::from(mob.shulker_face)),
+        ));
+        values.push((DATA_SHULKER_PEEK, DataValue::Byte(mob.shulker_peek)));
+        values.push((DATA_SHULKER_COLOR, DataValue::Byte(16)));
     }
     if mob.fire_ticks > 0 {
         values.push((DATA_SHARED_FLAGS, DataValue::Byte(FLAG_ON_FIRE)));
@@ -272,6 +293,8 @@ pub struct MobEvents {
     pub laid: Vec<(f64, f64, f64, i32)>,
     /// Experiencia que sueltan las crías al nacer: `(x, y, z, puntos)`.
     pub experience: Vec<(f64, f64, f64, i32)>,
+    /// Proyectiles recién disparados por criaturas (esqueletos, shulkers).
+    pub spawned_projectiles: Vec<crate::domain::projectiles::Projectile>,
 }
 
 #[cfg(test)]
@@ -304,7 +327,7 @@ mod tests {
     #[test]
     fn the_kinds_have_their_registry_ids_and_vanilla_health() {
         let ids: Vec<i32> = MobKind::ALL.iter().map(|kind| kind.entity_type()).collect();
-        assert_eq!(ids, vec![30, 101, 114, 26, 154, 118, 127, 32, 42]);
+        assert_eq!(ids, vec![30, 101, 114, 26, 154, 118, 127, 32, 42, 115]);
         assert_eq!(MobKind::Zombie.stats().max_health, 20.0);
         assert_eq!(MobKind::Enderman.stats().attack_damage, 7.0);
         assert_eq!(MobKind::Chicken.stats().max_health, 4.0);

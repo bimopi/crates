@@ -259,18 +259,25 @@ where
             return Ok(());
         }
         match action {
-            0 => match survival::break_time_of(self.block_state(position), self.dig()) {
+            0 => {
+                let state = self.block_state(position);
+                if crate::domain::block_state::is(state, "dragon_egg") {
+                    self.breaking = None;
+                    return self.teleport_dragon_egg(position);
+                }
+                match survival::break_time_of(state, self.dig()) {
                 // Dureza cero: el cliente lo quita en el mismo paquete de inicio.
                 Some(time) if time.is_zero() => {
                     self.breaking = None;
                     self.break_block(position)?;
                 }
                 Some(_) => self.breaking = Some((position, Instant::now())),
-                None => {
-                    self.breaking = None;
-                    self.resend_block(position)?;
+                    None => {
+                        self.breaking = None;
+                        self.resend_block(position)?;
+                    }
                 }
-            },
+            }
             2 => {
                 if self
                     .breaking

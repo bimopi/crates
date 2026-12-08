@@ -232,22 +232,34 @@ mod tests {
         let path = temp_path("end-pelea");
         std::fs::write(
             &path,
-            "@time 9\n@clave_vieja 3\n@dragon_dead 1\n@crystals 5\n@gateways 2\n@exit 1\n8 9 10 11\n",
+            "@time 9\n@clave_vieja 3\n@dragon_dead 1\n@crystals 5\n@gateways 2\n@exit 1\n@gateway 96 75 0 1024 64 0 0\n8 9 10 11\n",
         )
         .expect("escribir");
         let mut loaded = load(&path).expect("cargar");
         assert_eq!(loaded.block_state(BlockCoord::new(8, 9, 10)), 11);
         assert!(loaded.dragon_defeated());
+        let cfg = loaded
+            .end_gateway_config(BlockCoord::new(96, 75, 0))
+            .expect("gateway config");
+        assert_eq!(cfg.exit, BlockCoord::new(1024, 64, 0));
+        assert!(!cfg.exact);
         loaded.set_dimension(Dimension::End);
         save(&path, &loaded).expect("guardar");
         let again = load(&path).expect("recargar");
         assert!(again.dragon_defeated());
         assert_eq!(again.block_state(BlockCoord::new(8, 9, 10)), 11);
+        assert_eq!(
+            again
+                .end_gateway_config(BlockCoord::new(96, 75, 0))
+                .map(|c| (c.exit, c.exact)),
+            Some((BlockCoord::new(1024, 64, 0), false))
+        );
         let text = std::fs::read_to_string(&path).expect("leer");
         assert!(text.contains("@dragon_dead 1\n"));
         assert!(text.contains("@crystals 5\n"));
         assert!(text.contains("@gateways 2\n"));
         assert!(text.contains("@exit 1\n"));
+        assert!(text.contains("@gateway 96 75 0 1024 64 0 0\n"));
         assert!(!text.contains("@clave_vieja"));
         std::fs::remove_file(&path).ok();
     }

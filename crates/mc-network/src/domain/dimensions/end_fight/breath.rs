@@ -143,4 +143,39 @@ impl EndFight {
         }
         self.clouds = kept;
     }
+
+    /// Recoge aliento del dragón con un frasco de cristal cerca de una nube activa.
+    pub fn collect_breath(&mut self, x: f64, y: f64, z: f64) -> Option<(f64, f64, f64)> {
+        let min_x = x - 2.3;
+        let max_x = x + 2.3;
+        let min_y = y - 2.0;
+        let max_y = y + 3.8;
+        let min_z = z - 2.3;
+        let max_z = z + 2.3;
+        let index = self.clouds.iter().position(|cloud| {
+            let r = f64::from(cloud.radius);
+            cloud.x + r >= min_x
+                && cloud.x - r <= max_x
+                && cloud.y + 0.5 >= min_y
+                && cloud.y <= max_y
+                && cloud.z + r >= min_z
+                && cloud.z - r <= max_z
+        })?;
+        let at = (self.clouds[index].x, self.clouds[index].y, self.clouds[index].z);
+        self.clouds[index].radius = (self.clouds[index].radius - 0.5).max(0.0);
+        if self.clouds[index].radius <= 0.0 {
+            let cloud = self.clouds.remove(index);
+            self.pending.remove.push(cloud.id);
+        } else {
+            let cloud = self.clouds[index];
+            self.pending.data.push(EndData {
+                entity_id: cloud.id,
+                datum: EndDatum::Cloud {
+                    radius: cloud.radius,
+                    breath: false,
+                },
+            });
+        }
+        Some(at)
+    }
 }

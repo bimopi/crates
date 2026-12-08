@@ -15,6 +15,27 @@ pub enum EndDatum {
     Phase(i32),
     /// Radio de `AreaEffectCloud` (índice 8) y, si `breath`, la partícula de aliento.
     Cloud { radius: f32, breath: bool },
+    /// `EndCrystal.DATA_BEAM_TARGET` (índice 8) y `DATA_SHOW_BOTTOM` (índice 9).
+    Crystal {
+        show_bottom: bool,
+        beam: Option<BlockCoord>,
+    },
+}
+
+/// Fases del ritual de re-invocación (`DragonRespawnStage`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RespawnStage {
+    Start,
+    Preparing,
+    Pillars,
+    Summoning,
+}
+
+/// Destino guardado de una puerta del End (`TheEndGatewayBlockEntity`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GatewayConfig {
+    pub exit: BlockCoord,
+    pub exact: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

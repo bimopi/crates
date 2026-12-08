@@ -88,6 +88,9 @@ where
             return Ok(());
         }
         if !held.is_empty() {
+            if held.item_id == item_ids::END_CRYSTAL {
+                return self.place_end_crystal(position);
+            }
             if let Some(kind) = MobKind::from_spawn_egg(held.item_id) {
                 return self.use_spawn_egg(kind, position, offset);
             }

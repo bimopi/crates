@@ -200,6 +200,9 @@ where
             ServerboundPacket::ClientCommand { action } => {
                 if action == 0 && self.dead {
                     self.respawn_after_death()?;
+                } else if action == 0 && self.watching_credits {
+                    self.watching_credits = false;
+                    self.exit_end_to_overworld()?;
                 } else if action == 1 {
                     self.send_stats()?;
                 }

@@ -89,6 +89,57 @@ fn publish_end<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             }),
         );
     }
+    for &(event, position, data) in &events.level_events {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::LevelEvent {
+                event,
+                position,
+                data,
+            }),
+        );
+    }
+    for &(event, position, data) in &events.global_level_events {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::GlobalLevelEvent {
+                event,
+                position,
+                data,
+            }),
+        );
+    }
+    for &(particle, position, spread, speed, count) in &events.particles {
+        send(
+            broadcaster,
+            encoder,
+            &ClientboundPacket::Combat(CombatPacket::Particles {
+                particle,
+                position,
+                spread,
+                speed,
+                count,
+            }),
+        );
+    }
+    for &position in &events.gateway_beams {
+        if let Some(block) = crate::domain::block_state::by_name("end_gateway") {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::Progression(
+                    crate::domain::progression_packets::ProgressionPacket::BlockEvent {
+                        position,
+                        action: 1,
+                        param: 0,
+                        block: block.index() as i32,
+                    },
+                ),
+            );
+        }
+    }
     if let Some((x, y, z, points)) = events.xp {
         award(world, players, broadcaster, encoder, (x, y, z), points);
     }

@@ -282,6 +282,9 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             ));
         }
         damage.ignite_ticks = projectile.ignite_ticks;
+        if projectile.kind == ProjectileKind::ShulkerBullet {
+            damage.levitation_ticks = 200;
+        }
         players.enqueue_damage(hit.player, damage);
     }
     for hurt in &events.mob_hits {
@@ -303,6 +306,9 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
             );
         } else if hurt.teleported {
             send(broadcaster, encoder, &mobs::sync_packet(&hurt.mob));
+            if let Some(data) = mobs::data_packet(&hurt.mob) {
+                send(broadcaster, encoder, &data);
+            }
         }
     }
     for &(owner, to) in &events.pearls {
@@ -317,6 +323,18 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
         damage.teleport = Some(to);
         players.enqueue_damage(owner, damage);
     }
+    for &(owner, cell) in &events.pearl_gateways {
+        let Some(player) = players.get(owner) else {
+            continue;
+        };
+        let mut damage = PlayerDamage::new(
+            ENDER_PEARL_DAMAGE,
+            format!("{} cayó desde muy alto", player.name),
+        )
+        .with_kind(DamageKind::EnderPearl);
+        damage.gateway = Some(cell);
+        players.enqueue_damage(owner, damage);
+    }
     for chick in &events.chicks {
         announce_mob(broadcaster, encoder, chick);
     }
@@ -329,6 +347,63 @@ fn publish_projectiles<B: Broadcaster, E: JsonEncoder, P: PlayerRegistry>(
                 event: combat_packets::EVENT_PROJECTILE_HIT,
             }),
         );
+    }
+    if !events.broken_blocks.is_empty() {
+        let mut chunks_seen = HashSet::new();
+        let mut chunks = Vec::new();
+        for &(position, old_state) in &events.broken_blocks {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::BlockUpdate {
+                    position,
+                    state: BLOCK_STATE_AIR,
+                },
+            );
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::Combat(CombatPacket::LevelEvent {
+                    event: combat_packets::LEVEL_EVENT_BLOCK_BREAK,
+                    position,
+                    data: old_state,
+                }),
+            );
+            if let Some(item_id) = mc_registry::domain::item_registry::item_id("chorus_flower") {
+                drop_item(
+                    world,
+                    players,
+                    broadcaster,
+                    encoder,
+                    (
+                        f64::from(position.x) + 0.5,
+                        f64::from(position.y) + 0.5,
+                        f64::from(position.z) + 0.5,
+                    ),
+                    ItemStack::one(item_id),
+                );
+            }
+            for chunk in light_dependents(position) {
+                if chunks_seen.insert(chunk) {
+                    chunks.push(chunk);
+                }
+            }
+        }
+        let lights: Vec<_> = {
+            let mut guard = world.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.prefill_light(&chunks);
+            chunks
+                .into_iter()
+                .map(|(x, z)| (x, z, guard.light_for_chunk(x, z)))
+                .collect()
+        };
+        for (x, z, light) in lights {
+            send(
+                broadcaster,
+                encoder,
+                &ClientboundPacket::LightUpdate { x, z, light },
+            );
+        }
     }
     if !events.removed.is_empty() {
         send(

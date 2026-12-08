@@ -9,15 +9,33 @@ where
     S: PlayerStore,
 {
 
+    /// Vuelve del End al punto de reaparición en el overworld.
+    fn exit_end_to_overworld(&mut self) -> Result<(), SessionError> {
+        let point = self
+            .respawn_point
+            .filter(|point| point.dimension == Dimension::Overworld);
+        self.travel(Dimension::Overworld, move |session| {
+            let (x, y, z) = session.respawn_location(point)?.0;
+            Ok((x, y, z, session.sent_yaw))
+        })
+    }
+
     /// El portal del End: del overworld (o el Nether) a la plataforma de obsidiana;
-    /// desde el End, de vuelta al punto de reaparición del overworld.
+    /// desde el End, muestra los créditos la primera vez (`WIN_GAME`) y luego devuelve
+    /// al punto de reaparición del overworld.
     fn cross_end_portal(&mut self) -> Result<(), SessionError> {
         if self.dimension == Dimension::End {
-            let point = self.respawn_point.filter(|point| point.dimension == Dimension::Overworld);
-            return self.travel(Dimension::Overworld, move |session| {
-                let (x, y, z) = session.respawn_location(point)?.0;
-                Ok((x, y, z, session.sent_yaw))
-            });
+            if !self.seen_credits {
+                self.seen_credits = true;
+                self.watching_credits = true;
+                self.portal_cooldown_until = Some(Instant::now() + PORTAL_COOLDOWN);
+                self.left_portal = false;
+                return self.send(&ClientboundPacket::GameEvent {
+                    event: GAME_EVENT_WIN_GAME,
+                    param: 1.0,
+                });
+            }
+            return self.exit_end_to_overworld();
         }
         self.travel(Dimension::End, |session| {
             let spawn = end_portal::END_SPAWN;
@@ -160,7 +178,42 @@ where
             }
             return Ok(true);
         }
+        if crate::domain::block_state::is(clicked, "dragon_egg") {
+            self.teleport_dragon_egg(position)?;
+            return Ok(true);
+        }
         Ok(false)
+    }
+
+    /// Teletransporta un huevo de dragón al pulsarlo o golpearlo en supervivencia.
+    fn teleport_dragon_egg(&mut self, position: BlockCoord) -> Result<(), SessionError> {
+        let moved = self
+            .world
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .teleport_dragon_egg(position);
+        let Some((dest, state, packed)) = moved else {
+            return Ok(());
+        };
+        self.broadcast_packet(&ClientboundPacket::Combat(
+            crate::domain::combat::packets::CombatPacket::LevelEvent {
+                event: crate::domain::combat::packets::LEVEL_EVENT_DRAGON_EGG_TELEPORT,
+                position,
+                data: packed,
+            },
+        ))?;
+        self.broadcast_packet(&ClientboundPacket::BlockUpdate {
+            position,
+            state: crate::domain::flat_world::BLOCK_STATE_AIR,
+        })?;
+        self.broadcast_packet(&ClientboundPacket::BlockUpdate {
+            position: dest,
+            state,
+        })?;
+        self.update_light(position)?;
+        self.update_light(dest)?;
+        self.settle_gravity(position)?;
+        self.settle_gravity(dest)
     }
 
     /// Fija la reaparición o hace explotar la cama o el ancla.
@@ -237,59 +290,199 @@ where
         Ok(())
     }
 
-    /// Puerta del End: desde las islas se vuelve a la plataforma; desde el centro
-    /// se sale al anillo de islas, sobre el primer suelo que haya.
-    fn cross_end_gateway(&mut self, cell: BlockCoord) -> Result<(), SessionError> {
+    /// Puerta del End: desde las islas se vuelve a la plataforma o puerta vinculada; desde
+    /// el centro se busca o crea la puerta de retorno + isla de aterrizaje.
+    pub(super) fn cross_end_gateway(&mut self, cell: BlockCoord) -> Result<(), SessionError> {
         if self.dimension != Dimension::End {
             return Ok(());
         }
-        let trip = {
+        let valid = {
             let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-            world.use_end_gateway(cell)
+            crate::domain::block_state::is(world.block_state(cell), "end_gateway")
+                && world.trigger_end_gateway_cooldown(cell)
         };
-        let Some(trip) = trip else {
+        if !valid {
             return Ok(());
-        };
-        if !trip.blocks.is_empty() {
-            self.place_quietly(&trip.blocks)?;
         }
-        let block_x = trip.x.floor() as i32;
-        let block_z = trip.z.floor() as i32;
-        self.generate_around(block_x, block_z, 2)?;
-        let (x, y, z) = if trip.exact_y {
-            (trip.x, trip.y, trip.z)
-        } else {
-            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
-            let mut found = None;
-            for radius in 0i32..32 {
-                for dz in -radius..=radius {
-                    for dx in -radius..=radius {
-                        if radius > 0 && dx.abs() != radius && dz.abs() != radius {
-                            continue;
-                        }
-                        let height = world.motion_blocking_height(block_x + dx, block_z + dz);
-                        if height > 0 {
-                            found = Some((
-                                f64::from(block_x + dx) + 0.5,
-                                f64::from(height),
-                                f64::from(block_z + dz) + 0.5,
-                            ));
-                            break;
-                        }
-                    }
-                    if found.is_some() {
-                        break;
-                    }
-                }
-                if found.is_some() {
-                    break;
-                }
-            }
-            found.unwrap_or((trip.x, 80.0, trip.z))
-        };
+        if let Some(block) = crate::domain::block_state::by_name("end_gateway") {
+            self.broadcast_progression(
+                crate::domain::progression_packets::ProgressionPacket::BlockEvent {
+                    position: cell,
+                    action: 1,
+                    param: 0,
+                    block: block.index() as i32,
+                },
+            )?;
+        }
+        let (x, y, z) = self.resolve_end_gateway(cell)?;
         self.teleport(x, y, z)?;
         self.portal_cooldown_until = Some(Instant::now() + PORTAL_COOLDOWN);
         self.left_portal = false;
+        Ok(())
+    }
+
+    /// `TheEndGatewayBlockEntity.getPortalPosition` + `findOrCreateValidTeleportPos`.
+    fn resolve_end_gateway(&mut self, cell: BlockCoord) -> Result<(f64, f64, f64), SessionError> {
+        use crate::domain::dimensions::end_fight;
+        let existing = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.end_gateway_config(cell)
+        };
+        if let Some(cfg) = existing {
+            if !cfg.exact {
+                self.generate_around(cfg.exit.x, cfg.exit.z, 1)?;
+            } else {
+                self.generate_around(cfg.exit.x, cfg.exit.z, 0)?;
+            }
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            return Ok(end_fight::find_exit_position(
+                &|p| world.block_state(p),
+                cfg.exit,
+                cfg.exact,
+            ));
+        }
+        if cell.x.abs() > 320 || cell.z.abs() > 320 {
+            let spawn = end_portal::END_SPAWN;
+            self.generate_around(spawn.x, spawn.z, 1)?;
+            return Ok((
+                f64::from(spawn.x) + 0.5,
+                f64::from(spawn.y),
+                f64::from(spawn.z) + 0.5,
+            ));
+        }
+        // `findExitPortalXZPosTentative`: retrocede hasta 16 chunks mientras no esté vacío,
+        // luego avanza hasta 16 chunks mientras esté vacío.
+        let len = (f64::from(cell.x).powi(2) + f64::from(cell.z).powi(2)).sqrt();
+        let (dx, dz) = if len > 1e-6 {
+            (f64::from(cell.x) / len, f64::from(cell.z) / len)
+        } else {
+            (1.0, 0.0)
+        };
+        let (mut px, mut pz) = (dx * 1_024.0, dz * 1_024.0);
+        for _ in 0..16 {
+            let (cx, cz) = ((px / 16.0).floor() as i32, (pz / 16.0).floor() as i32);
+            self.generate_around(cx * 16, cz * 16, 0)?;
+            let empty = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_end_chunk_empty(cx, cz);
+            if empty {
+                break;
+            }
+            px -= dx * 16.0;
+            pz -= dz * 16.0;
+        }
+        for _ in 0..16 {
+            let (cx, cz) = ((px / 16.0).floor() as i32, (pz / 16.0).floor() as i32);
+            self.generate_around(cx * 16, cz * 16, 0)?;
+            let empty = self
+                .world
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_end_chunk_empty(cx, cz);
+            if !empty {
+                break;
+            }
+            px += dx * 16.0;
+            pz += dz * 16.0;
+        }
+        let (cx, cz) = ((px / 16.0).floor() as i32, (pz / 16.0).floor() as i32);
+        self.generate_around(cx * 16 + 8, cz * 16 + 8, 1)?;
+        let valid = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            end_fight::find_valid_spawn_in_chunk(&|p| world.block_state(p), cx, cz)
+        };
+        let spot = match valid {
+            Some(found) => found,
+            None => {
+                let origin = BlockCoord::new((px + 0.5).floor() as i32, 75, (pz + 0.5).floor() as i32);
+                self.place_quietly(&end_fight::place_end_island_blocks(origin))?;
+                origin
+            }
+        };
+        self.generate_around(spot.x, spot.z, 1)?;
+        let tallest = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            end_fight::tallest_block(&|p| world.block_state(p), spot, 16, true)
+        };
+        let exit = tallest.offset((0, 10, 0));
+        self.generate_around(exit.x, exit.z, 1)?;
+        self.place_quietly(&end_fight::gateway_shell(exit))?;
+        {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.set_end_gateway_config(exit, cell, false);
+            world.set_end_gateway_config(cell, exit, false);
+        }
+        let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+        Ok(end_fight::find_exit_position(
+            &|p| world.block_state(p),
+            exit,
+            false,
+        ))
+    }
+
+    /// `EndCrystalItem.useOn`: sobre obsidiana o roca madre con aire encima y sin entidades
+    /// en la casilla 1×2×1. En el End puede iniciar la re-invocación del dragón.
+    pub(super) fn place_end_crystal(&mut self, clicked: BlockCoord) -> Result<(), SessionError> {
+        if self.dimension != Dimension::End {
+            return Ok(());
+        }
+        let clicked_state = self.block_state(clicked);
+        if !crate::domain::block_state::is(clicked_state, "obsidian")
+            && !crate::domain::block_state::is(clicked_state, "bedrock")
+        {
+            return Ok(());
+        }
+        let above = clicked.offset((0, 1, 0));
+        if !self.may_edit(above) || self.block_state(above) != BLOCK_STATE_AIR {
+            return Ok(());
+        }
+        let min_x = f64::from(above.x);
+        let min_y = f64::from(above.y);
+        let min_z = f64::from(above.z);
+        let player_in = self.entities.snapshot().into_iter().any(|p| {
+            p.x + 0.3 > min_x
+                && p.x - 0.3 < min_x + 1.0
+                && p.y + 1.8 > min_y
+                && p.y < min_y + 2.0
+                && p.z + 0.3 > min_z
+                && p.z - 0.3 < min_z + 1.0
+        });
+        let blocked = player_in || {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.end_crystal_space_occupied(above)
+                || world.mobs().into_iter().any(|m| {
+                    m.is_alive()
+                        && m.x + 0.5 > min_x
+                        && m.x - 0.5 < min_x + 1.0
+                        && m.y + 1.8 > min_y
+                        && m.y < min_y + 2.0
+                        && m.z + 0.5 > min_z
+                        && m.z - 0.5 < min_z + 1.0
+                })
+        };
+        if blocked {
+            return Ok(());
+        }
+        let events = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.place_end_crystal(min_x + 0.5, min_y, min_z + 0.5, || {
+                self.entities.allocate_entity_id()
+            })
+        };
+        for body in &events.spawn {
+            self.broadcast_packet(&crate::domain::dimensions::end_fight::spawn_packet(body))?;
+        }
+        for item in &events.data {
+            self.broadcast_packet(&crate::domain::dimensions::end_fight::datum_packet(item))?;
+        }
+        for &(position, state) in &events.blocks {
+            self.broadcast_packet(&ClientboundPacket::BlockUpdate { position, state })?;
+        }
+        if !self.creative {
+            self.consume_held()?;
+        }
         Ok(())
     }
 }

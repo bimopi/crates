@@ -58,10 +58,15 @@ impl WorldState {
                     region.attach(*chunk, &mut terrain.block_states, &terrain.biomes);
                 }
                 decorator.decorate(&mut region);
-                region.touched_chunks()
+                (
+                    region.touched_chunks(),
+                    region.loot_chests,
+                    region.sentry_shulkers,
+                    region.elytra_frames,
+                )
             };
             let threads = decoration_threads().min(jobs.len()).max(1);
-            let touched: Vec<Vec<(i32, i32)>> = if threads == 1 {
+            let outputs: Vec<_> = if threads == 1 {
                 jobs.iter_mut().map(decorate).collect()
             } else {
                 let per_thread = jobs.len().div_ceil(threads);
@@ -76,7 +81,9 @@ impl WorldState {
                         .collect()
                 })
             };
-            for ((center, taken), touched) in jobs.into_iter().zip(touched) {
+            for ((center, taken), (touched, chests, sentries, frames)) in
+                jobs.into_iter().zip(outputs)
+            {
                 for (chunk, terrain) in taken {
                     let terrain = if touched.contains(&chunk) {
                         // Las alturas por columna cambian con los árboles y los lagos.
@@ -94,11 +101,81 @@ impl WorldState {
                         }
                     }
                 }
+                self.pending_city_chests.extend(chests);
+                self.pending_city_shulkers.extend(sentries);
+                self.pending_city_frames.extend(frames);
                 self.set_decorated(center);
                 done += 1;
             }
         }
         done
+    }
+
+    pub fn take_end_city_spawns(
+        &mut self,
+    ) -> (
+        Vec<(BlockCoord, &'static str, i64)>,
+        Vec<BlockCoord>,
+        Vec<(BlockCoord, u8)>,
+    ) {
+        (
+            std::mem::take(&mut self.pending_city_chests),
+            std::mem::take(&mut self.pending_city_shulkers),
+            std::mem::take(&mut self.pending_city_frames),
+        )
+    }
+
+    pub fn summon_city_shulker(&mut self, pos: BlockCoord, entity_id: i32) -> Mob {
+        let mut mob = Mob::new(
+            entity_id,
+            MobKind::Shulker,
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y),
+            f64::from(pos.z) + 0.5,
+        );
+        mob.persistent = true;
+        mob.shulker_face = (0..6u8)
+            .find(|&face| self.shulker_can_stay(pos, face))
+            .unwrap_or(0);
+        self.mobs.push(mob);
+        mob
+    }
+
+    pub fn spawn_item_frame(
+        &mut self,
+        entity_id: i32,
+        position: BlockCoord,
+        facing: u8,
+        item: ItemStack,
+    ) -> ItemFrame {
+        let frame = ItemFrame {
+            entity_id,
+            uuid: Uuid::from_u128(0xF000_0000_0000_0000 | u128::from(entity_id as u32)),
+            position,
+            facing,
+            item,
+        };
+        self.item_frames.push(frame);
+        frame
+    }
+
+    pub fn take_item_frame(&mut self, entity_id: i32) -> Option<ItemFrame> {
+        let idx = self
+            .item_frames
+            .iter()
+            .position(|frame| frame.entity_id == entity_id)?;
+        Some(self.item_frames.swap_remove(idx))
+    }
+
+    pub fn item_frame(&self, entity_id: i32) -> Option<ItemFrame> {
+        self.item_frames
+            .iter()
+            .find(|frame| frame.entity_id == entity_id)
+            .copied()
+    }
+
+    pub fn item_frames(&self) -> &[ItemFrame] {
+        &self.item_frames
     }
 }
 

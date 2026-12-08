@@ -259,8 +259,99 @@ impl WorldState {
         heading
     }
 
+    /// IA del Shulker: anclado a una cara sólida, abre la concha y dispara balas guiadas.
+    fn think_shulker(
+        &mut self,
+        mob: &mut Mob,
+        players: &[MobTarget],
+        difficulty: i32,
+        allocate: &mut impl FnMut() -> i32,
+        events: &mut MobEvents,
+    ) {
+        mob.velocity = (0.0, 0.0, 0.0);
+        mob.on_ground = true;
+        let cell = BlockCoord::new(mob.x.floor() as i32, mob.y.floor() as i32, mob.z.floor() as i32);
+        mob.x = f64::from(cell.x) + 0.5;
+        mob.y = f64::from(cell.y);
+        mob.z = f64::from(cell.z) + 0.5;
+        if !self.shulker_can_stay(cell, mob.shulker_face) {
+            let old_face = mob.shulker_face;
+            if self.teleport_shulker(mob) {
+                events.sounds.push((
+                    mob.entity_id,
+                    "minecraft:entity.shulker.teleport",
+                    packets::SoundSource::Hostile,
+                ));
+                if mob.shulker_face != old_face {
+                    if let Some(pkt) = mobs::data_packet(mob) {
+                        events.data.push(pkt);
+                    }
+                }
+            }
+            return;
+        }
+        mob.target = ai::choose_target(mob, players, false);
+        let target = mob
+            .target
+            .and_then(|id| players.iter().find(|player| player.entity_id == id).copied())
+            .filter(|t| ai::distance(mob, t) <= 20.0);
+        let before_peek = mob.shulker_peek;
+        if let Some(target) = target.filter(|_| difficulty > 0) {
+            self.face(mob, target.x, target.z);
+            mob.shulker_peek = 100;
+            mob.shulker_peek_ticks = 0;
+            mob.shulker_attack_ticks -= 1;
+            if mob.shulker_attack_ticks <= 0 {
+                mob.shulker_attack_ticks = 20 + self.random_index(10) as i32 * 10;
+                let seed = (self.random_index(u32::MAX as usize) as u64) | 1;
+                let bullet = Projectile::shulker_bullet(
+                    allocate(),
+                    Shooter::Mob(mob.entity_id),
+                    (mob.x, mob.y + 0.5, mob.z),
+                    target.entity_id,
+                    seed,
+                );
+                self.spawn_projectile(bullet);
+                events.spawned_projectiles.push(bullet);
+                events.sounds.push((
+                    mob.entity_id,
+                    "minecraft:entity.shulker.shoot",
+                    packets::SoundSource::Hostile,
+                ));
+            }
+        } else if mob.shulker_peek_ticks > 0 {
+            mob.shulker_peek_ticks -= 1;
+            mob.shulker_peek = 30;
+        } else if self.random_index(40) == 0 {
+            mob.shulker_peek_ticks = 20 + self.random_index(40) as i32;
+            mob.shulker_peek = 30;
+        } else {
+            mob.shulker_peek = 0;
+            mob.shulker_attack_ticks = 20;
+        }
+        if mob.shulker_peek != before_peek {
+            events.data.push(ClientboundPacket::Combat(packets::CombatPacket::EntityData {
+                entity_id: mob.entity_id,
+                values: vec![(mobs::DATA_SHULKER_PEEK, packets::DataValue::Byte(mob.shulker_peek))],
+            }));
+            let sound = if mob.shulker_peek == 0 {
+                "minecraft:entity.shulker.close"
+            } else {
+                "minecraft:entity.shulker.open"
+            };
+            events.sounds.push((mob.entity_id, sound, packets::SoundSource::Hostile));
+        }
+    }
+
     /// Dispara una flecha del esqueleto hacia su objetivo.
-    fn shoot_arrow(&mut self, mob: &Mob, target: &MobTarget, difficulty: i32, allocate: &mut impl FnMut() -> i32) {
+    fn shoot_arrow(
+        &mut self,
+        mob: &Mob,
+        target: &MobTarget,
+        difficulty: i32,
+        allocate: &mut impl FnMut() -> i32,
+        events: &mut MobEvents,
+    ) {
         let from = (mob.x, mob.y + 1.74 - 0.1, mob.z);
         let direction = ai::aim_arrow(from, target);
         let gaussians = [self.random_gaussian(), self.random_gaussian(), self.random_gaussian()];
@@ -274,6 +365,7 @@ impl WorldState {
         // `AbstractSkeleton.getArrow`: el daño sube con la dificultad.
         arrow.damage = 2.0 + f64::from(difficulty) * 0.11 + self.random_gaussian() * 0.25;
         self.spawn_projectile(arrow);
+        events.spawned_projectiles.push(arrow);
     }
 
     /// Dos enamoradas de la misma especie juntas tienen una cría (`BreedGoal`).

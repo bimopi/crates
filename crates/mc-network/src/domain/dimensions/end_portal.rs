@@ -4,6 +4,7 @@
 use super::super::flat_world::BLOCK_STATE_AIR;
 use super::super::BlockCoord;
 use super::nether_portal::OBSIDIAN;
+use crate::domain::block_state;
 
 /// `end_portal_frame[eye=true,facing=north]`; los cuatro siguientes con ojo van sur,
 /// oeste y este, y luego los mismos sin ojo.
@@ -24,30 +25,50 @@ pub const END_SPAWN_YAW: f32 = 90.0;
 
 pub const BEDROCK: i32 = 88;
 
-/// Fuente central. El interior permanece vacío hasta que se active la salida.
+/// Fuente central (`EndPodiumFeature`): plataforma de roca madre, borde de piedra del
+/// End debajo, aire hasta +32 y cuatro antorchas en la columna central. El interior
+/// permanece vacío hasta que se active la salida.
 pub fn exit_fountain(center: BlockCoord, active: bool) -> Vec<(BlockCoord, i32)> {
+    let end_stone = block_state::default_state("end_stone");
+    let wall_torch = block_state::default_state("wall_torch");
     let mut blocks = Vec::new();
-    for x in -3..=3 {
-        for z in -3..=3 {
-            let distance = x * x + z * z;
-            if distance > 12 {
-                continue;
-            }
-            if distance <= 6 {
-                blocks.push((center.offset((x, -1, z)), BEDROCK));
-                if distance != 0 {
+    for y in -1..=32 {
+        for z in -4..=4 {
+            for x in -4..=4 {
+                let d2 = f64::from(x * x + y * y + z * z);
+                let inner = d2 < 2.5 * 2.5;
+                if !inner && d2 >= 3.5 * 3.5 {
+                    continue;
+                }
+                if y < 0 {
                     blocks.push((
-                        center.offset((x, 0, z)),
+                        center.offset((x, y, z)),
+                        if inner { BEDROCK } else { end_stone },
+                    ));
+                } else if y > 0 {
+                    blocks.push((center.offset((x, y, z)), BLOCK_STATE_AIR));
+                } else if !inner {
+                    blocks.push((center.offset((x, y, z)), BEDROCK));
+                } else if !(x == 0 && z == 0) {
+                    blocks.push((
+                        center.offset((x, y, z)),
                         if active { END_PORTAL } else { BLOCK_STATE_AIR },
                     ));
                 }
-            } else {
-                blocks.push((center.offset((x, 0, z)), BEDROCK));
             }
         }
     }
     for y in 0..=3 {
         blocks.push((center.offset((0, y, 0)), BEDROCK));
+    }
+    for (facing, dx, dz) in [
+        ("north", 0, -1),
+        ("east", 1, 0),
+        ("south", 0, 1),
+        ("west", -1, 0),
+    ] {
+        let torch = block_state::with(wall_torch, "facing", facing);
+        blocks.push((center.offset((dx, 2, dz)), torch));
     }
     blocks
 }
@@ -161,6 +182,13 @@ mod tests {
             20
         );
         assert!(active.contains(&(center, BEDROCK)));
+        assert_eq!(
+            active
+                .iter()
+                .filter(|&&(_, state)| block_state::is(state, "wall_torch"))
+                .count(),
+            4
+        );
     }
 
     fn state(eye: bool, facing: Facing) -> i32 {

@@ -33,6 +33,7 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
     let mut dimension = Dimension::Overworld;
     let mut respawn = None;
     let mut item_components = Vec::new();
+    let mut seen_credits = false;
     let mut expecting_numbers = true;
     for token in parts {
         // Campos con nombre, después de los objetos. Una versión anterior los ve como
@@ -44,6 +45,11 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
         }
         if let Some(value) = token.strip_prefix("respawn=") {
             respawn = parse_respawn(value);
+            expecting_numbers = false;
+            continue;
+        }
+        if let Some(value) = token.strip_prefix("credits=") {
+            seen_credits = value == "1" || value == "true";
             expecting_numbers = false;
             continue;
         }
@@ -88,6 +94,7 @@ fn parse_line(line: &str) -> Option<(String, StoredPlayer)> {
         dimension,
         respawn,
         item_components,
+        seen_credits,
     };
     Some((name, player))
 }
@@ -144,23 +151,38 @@ fn format_line(name: &str, player: &StoredPlayer) -> String {
         player.exhaustion,
     );
     for (slot, item, count) in &player.items {
-        line.push_str(&format!(" {slot},{item},{count}"));
+        if player.seen_credits {
+        line.push_str(" credits=1");
+    }
+    line.push_str(&format!(" {slot},{item},{count}"));
         if let Some((_, components)) = player.item_components.iter().find(|(at, _)| at == slot) {
-            line.push_str(&format!(",{components}"));
+            if player.seen_credits {
+        line.push_str(" credits=1");
+    }
+    line.push_str(&format!(",{components}"));
         }
     }
     if player.dimension != Dimension::Overworld {
-        line.push_str(&format!(" dim={}", player.dimension.key()));
+        if player.seen_credits {
+        line.push_str(" credits=1");
+    }
+    line.push_str(&format!(" dim={}", player.dimension.key()));
     }
     if let Some(point) = player.respawn {
         let position = point.position;
-        line.push_str(&format!(
+        if player.seen_credits {
+        line.push_str(" credits=1");
+    }
+    line.push_str(&format!(
             " respawn={},{},{},{}",
             point.dimension.key(),
             position.x,
             position.y,
             position.z
         ));
+    }
+    if player.seen_credits {
+        line.push_str(" credits=1");
     }
     line
 }
@@ -297,6 +319,7 @@ mod tests {
             dimension: Dimension::Overworld,
             respawn: None,
             item_components: Vec::new(),
+            seen_credits: false,
         };
         assert_eq!(
             format_line("Ana", &player),

@@ -59,6 +59,15 @@ where
                 self.send(&data)?;
             }
         }
+        let frames: Vec<_> = {
+            let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            world.item_frames().to_vec()
+        };
+        for frame in &frames {
+            for pkt in item_frame_packets(frame) {
+                self.send(&pkt)?;
+            }
+        }
         let (bodies, bar, data) = {
             let world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
             (world.end_bodies(), world.end_boss_bar(), world.end_living_data())

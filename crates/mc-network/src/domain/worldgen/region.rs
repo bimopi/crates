@@ -52,6 +52,9 @@ pub struct Region<'a> {
     /// Altura mínima y número de bloques de la dimensión (`isOutsideBuildHeight`).
     min_y: i32,
     height: i32,
+    pub loot_chests: Vec<(super::super::block_coord::BlockCoord, &'static str, i64)>,
+    pub sentry_shulkers: Vec<super::super::block_coord::BlockCoord>,
+    pub elytra_frames: Vec<(super::super::block_coord::BlockCoord, u8)>,
 }
 
 impl<'a> Region<'a> {
@@ -63,6 +66,9 @@ impl<'a> Region<'a> {
             touched: [false; 9],
             min_y: min_y.max(MIN_Y),
             height: height.min(WORLD_HEIGHT as i32 - (min_y.max(MIN_Y) - MIN_Y)),
+            loot_chests: Vec::new(),
+            sentry_shulkers: Vec::new(),
+            elytra_frames: Vec::new(),
         }
     }
 

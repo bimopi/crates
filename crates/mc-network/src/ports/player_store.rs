@@ -29,6 +29,8 @@ pub struct StoredPlayer {
     /// Componentes de las casillas que los tienen (nombre, encantamientos, daño...),
     /// en el formato de texto de `domain::components::text_format`.
     pub item_components: Vec<(usize, String)>,
+    /// Si ya vio los créditos al cruzar el portal de salida del End (`seenCredits`).
+    pub seen_credits: bool,
 }
 
 pub trait PlayerStore {

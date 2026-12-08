@@ -36,6 +36,12 @@ pub enum DataValue {
     /// `ParticleTypes.DRAGON_BREATH` con potencia 1 (`PowerParticleOption`).
     /// El id de serializador es 16 y el de la partícula es 15 en 26.3.
     DragonBreath,
+    /// `EntityDataSerializers.OPTIONAL_BLOCK_POS` (id 11 en 26.3): rayo de `EndCrystal`.
+    OptPos(Option<BlockCoord>),
+    /// `EntityDataSerializers.DIRECTION` (id 12 en 26.3): cara de anclaje del Shulker.
+    Direction(i32),
+    /// `EntityDataSerializers.ITEM_STACK` (id 7 en 26.3): objeto en un marco (`ItemFrame`).
+    Item(crate::domain::ItemStack),
 }
 
 /// Fuente de un sonido (`SoundSource`).
@@ -144,6 +150,12 @@ pub enum CombatPacket {
         position: BlockCoord,
         data: i32,
     },
+    /// `ClientboundLevelEventPacket` global (`globalEvent = true`): 1028 muerte del dragón.
+    GlobalLevelEvent {
+        event: i32,
+        position: BlockCoord,
+        data: i32,
+    },
     /// `ClientboundCooldownPacket` (0x16): enfriamiento de un objeto (el escudo).
     Cooldown { group: &'static str, ticks: i32 },
     /// `ClientboundExplodePacket` (0x24) sin trozos de bloque ni empuje propio.
@@ -180,3 +192,5 @@ pub const PARTICLE_SWEEP_ATTACK: i32 = 77;
 
 /// Evento de nivel de rotura de bloque: el cliente pone el sonido y los trozos.
 pub const LEVEL_EVENT_BLOCK_BREAK: i32 = 2001;
+/// Teletransporte del huevo de dragón (`PARTICLES_DRAGON_EGG_TELEPORT`).
+pub const LEVEL_EVENT_DRAGON_EGG_TELEPORT: i32 = 2015;

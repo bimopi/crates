@@ -1,6 +1,7 @@
 //! Pelea del dragón del End: cristales sobre los pilares, el dragón, su aliento,
 //! las bolas de fuego y la salida que se abre al morir.
 
+use std::collections::HashMap;
 use super::end_portal::{self, BEDROCK, END_SPAWN};
 use crate::domain::combat::damage::DamageKind;
 use crate::domain::combat::packets::{CombatPacket, DataValue};
@@ -58,6 +59,10 @@ pub struct EndEvents {
     pub blocks: Vec<(BlockCoord, i32)>,
     pub damage: Vec<EndHit>,
     pub sounds: Vec<(&'static str, f64, f64, f64)>,
+    pub level_events: Vec<(i32, BlockCoord, i32)>,
+    pub global_level_events: Vec<(i32, BlockCoord, i32)>,
+    pub particles: Vec<(i32, (f64, f64, f64), (f32, f32, f32), f32, i32)>,
+    pub gateway_beams: Vec<BlockCoord>,
     pub xp: Option<(f64, f64, f64, i32)>,
     pub boss: Vec<EndBoss>,
     pub data: Vec<EndData>,
@@ -103,6 +108,10 @@ struct Crystal {
     x: f64,
     y: f64,
     z: f64,
+    show_bottom: bool,
+    beam: Option<BlockCoord>,
+    invulnerable: bool,
+    spike: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -134,13 +143,13 @@ struct Blast {
 pub struct EndFight {
     seed: i64,
     dragon: Option<Dragon>,
-    crystals: [Option<Crystal>; 10],
-    /// Bit i en 1: el cristal i sigue en pie.
+    crystals: Vec<Crystal>,
+    /// Bit i en 1: el cristal del pilar i sigue en pie.
     mask: u32,
     fireballs: Vec<Fireball>,
     clouds: Vec<Cloud>,
     blasts: Vec<Blast>,
-    /// Fase de `EnderDragonPhase`: 0 círculo, 1 disparo, 8 carga, 5 aliento sentado.
+    /// Fase de `EnderDragonPhase`: 0 círculo, 1 disparo, 8 carga, 5 aliento sentado, 9 muriendo.
     phase: u8,
     node: i32,
     clockwise: bool,
@@ -149,10 +158,21 @@ pub struct EndFight {
     charge: i32,
     aim: Option<(f64, f64, f64)>,
     phase_changed: bool,
+    sitting_damage: f32,
+    in_wall: bool,
+    dying: bool,
+    dying_ticks: i32,
     dead: bool,
+    previously_killed: bool,
     appeared: bool,
     exit_built: bool,
     gateways: u8,
+    gateway_configs: HashMap<BlockCoord, GatewayConfig>,
+    gateway_cooldowns: HashMap<BlockCoord, u32>,
+    entity_gateway_cooldowns: HashMap<i32, u32>,
+    respawn: Option<(RespawnStage, i32)>,
+    respawn_crystals: Vec<i32>,
+    mob_griefing: bool,
     clock: i32,
     pending: EndEvents,
     changed: bool,
@@ -163,7 +183,7 @@ impl Default for EndFight {
         Self {
             seed: 0,
             dragon: None,
-            crystals: [None; 10],
+            crystals: Vec::new(),
             mask: ALL_CRYSTALS,
             fireballs: Vec::new(),
             clouds: Vec::new(),
@@ -176,10 +196,21 @@ impl Default for EndFight {
             charge: 0,
             aim: None,
             phase_changed: false,
+            sitting_damage: 0.0,
+            in_wall: false,
+            dying: false,
+            dying_ticks: 0,
             dead: false,
+            previously_killed: false,
             appeared: false,
             exit_built: false,
             gateways: 0,
+            gateway_configs: HashMap::new(),
+            gateway_cooldowns: HashMap::new(),
+            entity_gateway_cooldowns: HashMap::new(),
+            respawn: None,
+            respawn_crystals: Vec::new(),
+            mob_griefing: true,
             clock: 0,
             pending: EndEvents::default(),
             changed: false,
@@ -194,6 +225,21 @@ impl EndFight {
 
     pub fn restore_dead(&mut self, dead: bool) {
         self.dead = dead;
+        if dead {
+            self.previously_killed = true;
+        }
+    }
+
+    pub fn restore_previously_killed(&mut self, previously_killed: bool) {
+        self.previously_killed = previously_killed;
+    }
+
+    pub fn previously_killed(&self) -> bool {
+        self.previously_killed
+    }
+
+    pub fn set_mob_griefing(&mut self, allow: bool) {
+        self.mob_griefing = allow;
     }
 
     pub fn restore_crystals(&mut self, mask: u32) {
@@ -248,7 +294,7 @@ impl EndFight {
 
     pub fn contains(&self, id: i32) -> bool {
         self.dragon_hit(id).is_some()
-            || self.crystals.iter().flatten().any(|crystal| crystal.id == id)
+            || self.crystals.iter().any(|crystal| crystal.id == id)
             || self.fireballs.iter().any(|ball| ball.id == id)
     }
 
@@ -265,8 +311,8 @@ impl EndFight {
         if let Some(dragon) = self.dragon {
             bodies.push(dragon_body(dragon));
         }
-        for crystal in self.crystals.into_iter().flatten() {
-            bodies.push(crystal_body(crystal));
+        for crystal in &self.crystals {
+            bodies.push(crystal_body(*crystal));
         }
         for ball in &self.fireballs {
             bodies.push(fireball_body(*ball));
@@ -285,12 +331,17 @@ impl EndFight {
         allocate: &mut impl FnMut() -> i32,
     ) -> EndEvents {
         let mut events = std::mem::take(&mut self.pending);
+        self.tick_gateway_cooldowns();
         self.flush_blasts(players, &mut events);
+        self.clock = self.clock.wrapping_add(1);
+        if self.respawn.is_some() {
+            self.tick_respawn(&get, allocate, &mut events);
+        }
         if self.dead {
             self.open_exit(&get, &mut events);
             return events;
         }
-        if !self.appeared {
+        if !self.appeared && !self.dying {
             if players.is_empty() {
                 self.pending = events;
                 return EndEvents::default();
@@ -298,7 +349,14 @@ impl EndFight {
             self.spawn_boss(&get, allocate, &mut events);
             self.appeared = true;
         }
-        self.clock = self.clock.wrapping_add(1);
+        if self.dying {
+            self.tick_dying(&get, &mut events);
+            if let Some(dragon) = self.dragon {
+                events.sync.push(dragon_body(dragon));
+            }
+            absorb(&mut events, std::mem::take(&mut self.pending));
+            return events;
+        }
         self.heal(&mut events);
         self.fly(players, &get, allocate, &mut events);
         self.step_clouds(players, &mut events);
@@ -342,7 +400,7 @@ impl EndFight {
         get: impl Fn(BlockCoord) -> i32,
     ) -> bool {
         if let Some(index) = self.crystal_index(id) {
-            let crystal = self.crystals[index].unwrap();
+            let crystal = self.crystals[index];
             if !hits_box(eye, (crystal.x, crystal.y, crystal.z), 1.0, 2.0, CRYSTAL_REACH) {
                 return false;
             }
@@ -370,6 +428,45 @@ include!("end_fight/boss.rs");
 include!("end_fight/view.rs");
 include!("end_fight/flight.rs");
 include!("end_fight/breath.rs");
+
+/// `EndCrystal` tiene su propia caja 2×2; `dragon_at` / `crystal_at` y la destrucción de bloques.
+fn is_dragon_transparent(state: i32) -> bool {
+    let Some(def) = block_state::block(state) else {
+        return true;
+    };
+    matches!(
+        def.name,
+        "air" | "cave_air" | "void_air" | "fire" | "soul_fire" | "light"
+    )
+}
+
+fn is_dragon_immune(state: i32) -> bool {
+    let Some(def) = block_state::block(state) else {
+        return false;
+    };
+    matches!(
+        def.name,
+        "barrier"
+            | "bedrock"
+            | "end_portal"
+            | "end_portal_frame"
+            | "end_gateway"
+            | "command_block"
+            | "repeating_command_block"
+            | "chain_command_block"
+            | "obsidian"
+            | "crying_obsidian"
+            | "end_stone"
+            | "iron_bars"
+            | "respawn_anchor"
+            | "reinforced_deepslate"
+            | "structure_block"
+            | "jigsaw"
+            | "moving_piston"
+            | "test_block"
+            | "test_instance_block"
+    )
+}
 
 fn dragon_body(dragon: Dragon) -> EndBody {
     EndBody {
@@ -482,10 +579,16 @@ fn absorb(into: &mut EndEvents, extra: EndEvents) {
     into.blocks.extend(extra.blocks);
     into.damage.extend(extra.damage);
     into.sounds.extend(extra.sounds);
+    into.level_events.extend(extra.level_events);
+    into.global_level_events.extend(extra.global_level_events);
+    into.particles.extend(extra.particles);
+    into.gateway_beams.extend(extra.gateway_beams);
     into.boss.extend(extra.boss);
     into.data.extend(extra.data);
-    if into.xp.is_none() {
-        into.xp = extra.xp;
+    match (&mut into.xp, extra.xp) {
+        (Some(existing), Some((_, _, _, add))) => existing.3 += add,
+        (None, Some(xp)) => into.xp = Some(xp),
+        _ => {}
     }
 }
 

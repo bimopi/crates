@@ -8,6 +8,22 @@ use super::BlockCoord;
 
 const FARMLAND_FIRST: i32 = 6875;
 const FARMLAND_LAST: i32 = 6882;
+const CHORUS_PLANT_FIRST: i32 = 16617;
+const CHORUS_PLANT_LAST: i32 = 16680;
+const CHORUS_FLOWER_FIRST: i32 = 16681;
+const CHORUS_FLOWER_LAST: i32 = 16686;
+
+fn is_chorus_plant(state: i32) -> bool {
+    (CHORUS_PLANT_FIRST..=CHORUS_PLANT_LAST).contains(&state)
+}
+
+fn is_chorus_flower(state: i32) -> bool {
+    (CHORUS_FLOWER_FIRST..=CHORUS_FLOWER_LAST).contains(&state)
+}
+
+fn supports_chorus(state: i32) -> bool {
+    is_chorus_plant(state) || super::block_state::is(state, "end_stone")
+}
 
 const DOORS: &[DoorFamily] = &[
     DoorFamily {
@@ -258,6 +274,60 @@ pub fn drop_item_if_unsupported(
         return (!is_farmland(below)).then_some(Some(item_id));
     }
 
+    if is_chorus_plant(state) {
+        let below = block_at(position.offset((0, -1, 0)));
+        let above = block_at(position.offset((0, 1, 0)));
+        let vertical = above != BLOCK_STATE_AIR && below != BLOCK_STATE_AIR;
+        let mut survived = supports_chorus(below);
+        for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+            let side = position.offset((dx, 0, dz));
+            if is_chorus_plant(block_at(side)) {
+                if vertical {
+                    survived = false;
+                    break;
+                }
+                if supports_chorus(block_at(side.offset((0, -1, 0)))) {
+                    survived = true;
+                }
+            }
+        }
+        if !survived {
+            let hash = position.x.wrapping_mul(73856093)
+                ^ position.y.wrapping_mul(19349663)
+                ^ position.z.wrapping_mul(83492791);
+            let drop = if (hash & 1) == 0 {
+                mc_registry::domain::item_registry::item_id("chorus_fruit")
+            } else {
+                None
+            };
+            return Some(drop);
+        }
+        return None;
+    }
+
+    if is_chorus_flower(state) {
+        let below = block_at(position.offset((0, -1, 0)));
+        if supports_chorus(below) {
+            return None;
+        }
+        if below != BLOCK_STATE_AIR {
+            return Some(mc_registry::domain::item_registry::item_id("chorus_flower"));
+        }
+        let mut sides = 0;
+        let mut valid = true;
+        for (dx, dz) in [(0, -1), (0, 1), (-1, 0), (1, 0)] {
+            let neighbor = block_at(position.offset((dx, 0, dz)));
+            if is_chorus_plant(neighbor) {
+                sides += 1;
+            } else if neighbor != BLOCK_STATE_AIR {
+                valid = false;
+                break;
+            }
+        }
+        return (!(valid && sides == 1))
+            .then_some(mc_registry::domain::item_registry::item_id("chorus_flower"));
+    }
+
     let family = door_family(state)?;
     let upper = (state - family.first_state) & 8 == 0;
     let partner = family.first_state + ((state - family.first_state) ^ 8);
@@ -299,6 +369,8 @@ pub fn needs_neighbor_support(state: i32) -> bool {
     torch_support(BlockCoord::new(0, 0, 0), state).is_some()
         || crop_info(state).is_some()
         || is_door_state(state)
+        || is_chorus_plant(state)
+        || is_chorus_flower(state)
         || foliage::needs_neighbor_support(state)
 }
 
@@ -477,5 +549,36 @@ mod tests {
         );
         assert!(crate::domain::survival::break_time(upper, None).is_some());
         assert_eq!(crate::domain::survival::dropped_item(upper, None), None);
+    }
+
+    #[test]
+    fn chorus_plant_and_flower_require_end_stone_or_stem_support() {
+        let end_stone = super::super::block_state::default_state("end_stone");
+        let stem = super::super::block_state::default_state("chorus_plant");
+        let flower = super::super::block_state::default_state("chorus_flower");
+        let base = BlockCoord::new(4, 65, 4);
+        let top = base.offset((0, 1, 0));
+
+        assert_eq!(
+            drop_item_if_unsupported(base, stem, |p| {
+                if p == base.offset((0, -1, 0)) {
+                    end_stone
+                } else {
+                    BLOCK_STATE_AIR
+                }
+            }),
+            None
+        );
+        assert!(drop_item_if_unsupported(base, stem, |_| BLOCK_STATE_AIR).is_some());
+        assert_eq!(
+            drop_item_if_unsupported(top, flower, |p| if p == base { stem } else { 0 }),
+            None
+        );
+        assert_eq!(
+            drop_item_if_unsupported(top, flower, |_| BLOCK_STATE_AIR),
+            Some(mc_registry::domain::item_registry::item_id(
+                "chorus_flower"
+            ))
+        );
     }
 }

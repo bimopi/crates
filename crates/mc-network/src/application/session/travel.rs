@@ -264,7 +264,12 @@ where
     /// Mira si el jugador está en un portal y, si lleva el tiempo suficiente, cruza.
     /// Se llama en cada vuelta del bucle de la sesión.
     fn tick_portal(&mut self) -> Result<(), SessionError> {
-        if !self.joined || self.dead || self.dimensions.is_none() || self.awaiting_teleport.is_some() {
+        if !self.joined
+            || self.dead
+            || self.watching_credits
+            || self.dimensions.is_none()
+            || self.awaiting_teleport.is_some()
+        {
             return Ok(());
         }
         let Some((x, y, z)) = self.feet() else {

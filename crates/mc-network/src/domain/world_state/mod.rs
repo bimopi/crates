@@ -147,6 +147,15 @@ pub struct PrimedTnt {
     pub fuse: i32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemFrame {
+    pub entity_id: i32,
+    pub uuid: Uuid,
+    pub position: BlockCoord,
+    pub facing: u8,
+    pub item: ItemStack,
+}
+
 #[derive(Debug)]
 pub struct WorldState {
     overrides: HashMap<BlockCoord, i32>,
@@ -202,6 +211,12 @@ pub struct WorldState {
     combat: CombatWorld,
     /// Dragón, cristales y portales del End. En las otras dimensiones no se usa.
     end: super::dimensions::end_fight::EndFight,
+    /// Entidades `item_frame` (p. ej. los élitros de barcos del End).
+    item_frames: Vec<ItemFrame>,
+    /// Entidades y botín de `end_city` recién decorados pendientes de anunciar/guardar.
+    pending_city_chests: Vec<(BlockCoord, &'static str, i64)>,
+    pending_city_shulkers: Vec<BlockCoord>,
+    pending_city_frames: Vec<(BlockCoord, u8)>,
 }
 
 impl Default for WorldState {
@@ -237,6 +252,10 @@ impl Default for WorldState {
             game_rules: mc_commands::domain::gamerules::GameRules::default(),
             combat: CombatWorld::default(),
             end: super::dimensions::end_fight::EndFight::default(),
+            item_frames: Vec::new(),
+            pending_city_chests: Vec::new(),
+            pending_city_shulkers: Vec::new(),
+            pending_city_frames: Vec::new(),
         }
     }
 }
