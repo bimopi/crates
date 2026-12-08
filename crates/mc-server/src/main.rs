@@ -52,16 +52,16 @@ const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 const SAVE_POLL: Duration = Duration::from_millis(100);
 const TICK_INTERVAL: Duration = Duration::from_millis(50);
 const ACCEPT_POLL_INTERVAL: Duration = Duration::from_millis(50);
-/// Al cerrar, cuÃ¡nto se espera a que cada sesiÃ³n guarde a su jugador y se vaya.
+/// Al cerrar, cuánto se espera a que cada sesión guarde a su jugador y se vaya.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(10);
-/// El terreno a mÃ¡s de esta distancia (en chunks) de todo jugador se libera: la
-/// distancia de vista mÃ¡xima y dos de margen.
+/// El terreno a más de esta distancia (en chunks) de todo jugador se libera: la
+/// distancia de vista máxima y dos de margen.
 const TERRAIN_KEEP_RADIUS: i32 = mc_network::domain::flat_world::MAX_VIEW_DISTANCE + 2;
-/// Chunks de terreno que se guardan en memoria antes de liberar los mÃ¡s lejanos
+/// Chunks de terreno que se guardan en memoria antes de liberar los más lejanos
 /// (~200 KB de bloques + ~100 KB de luz cada uno: unos 600 MB como mucho). Cubre de
 /// sobra la zona de varios jugadores y lo visitado hace poco, que no se regenera.
 const TERRAIN_MAX_CHUNKS: usize = 2048;
-/// Un chunk reciÃ©n generado no se libera antes de esto.
+/// Un chunk recién generado no se libera antes de esto.
 const TERRAIN_MIN_AGE: Duration = Duration::from_secs(60);
 
 /// Cierre limpio: Ctrl+C pide guardar y salir en vez de cortar el proceso.
@@ -125,7 +125,7 @@ fn favicon(path: &Path) -> Option<String> {
 }
 
 /// Escribe las tres dimensiones (chunks en sus regiones y ediciones en su texto) y las
-/// reglas de juego, que viven en el overworld. Falso si algo fallÃ³. Los chunks se
+/// reglas de juego, que viven en el overworld. Falso si algo falló. Los chunks se
 /// comprimen y escriben sin el mundo bloqueado.
 fn save_world(
     dimensions: &Dimensions<LocalChat>,
@@ -135,7 +135,7 @@ fn save_world(
     gameplay: &Gameplay,
     only_if_dirty: bool,
 ) -> bool {
-    // El guardado automÃ¡tico y `/save-all` pueden coincidir. No deben leer y
+    // El guardado automático y `/save-all` pueden coincidir. No deben leer y
     // reemplazar por separado el mismo .mca con dos lotes de cambios distintos.
     static SAVING: Mutex<()> = Mutex::new(());
     let _saving = SAVING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -164,13 +164,13 @@ fn save_world(
             for &((x, z), _) in &chunks {
                 changed.entry((x.div_euclid(32), z.div_euclid(32))).or_default().insert((x, z));
             }
-            // Las regiones tocadas se exportan tambiÃ©n a Anvil para el servidor oficial.
+            // Las regiones tocadas se exportan también a Anvil para el servidor oficial.
             let root = match world_path.parent() {
                 Some(parent) if !parent.as_os_str().is_empty() => parent,
                 _ => Path::new("."),
             };
             let region_dir = dimension_worlds::region_dir(root, dimension);
-            // Entidades de bloque de esta dimensiÃ³n. Si cambiaron, se exportan sus regiones.
+            // Entidades de bloque de esta dimensión. Si cambiaron, se exportan sus regiones.
             let (entities, mut full_regions) = {
                 let map = gameplay.block_entities.lock().unwrap_or_else(PoisonError::into_inner);
                 let touched = !only_if_dirty || map.is_dirty();
@@ -206,7 +206,7 @@ fn save_world(
                     anvil::export_changed_chunks(store.as_ref(), dimension, region, &region_dir, &entities, &changed[&region])
                 };
                 if let Err(error) = result {
-                    server_log::error(&format!("no se pudo exportar la regiÃ³n {region:?} de {} a Anvil: {error}", dimension.key()));
+                    server_log::error(&format!("no se pudo exportar la región {region:?} de {} a Anvil: {error}", dimension.key()));
                     if let Some(chunks) = changed.get(&region) {
                         failed.extend(chunks.iter().copied());
                     }
