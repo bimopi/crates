@@ -42,7 +42,6 @@ fn boot() -> std::io::Result<Boot> {
         }
     };
     let data_root_text = data_root.display().to_string();
-    let seed = properties.seed(WORLD_SEED);
     let explicit_world = std::env::var_os("MC_WORLD_FILE").map(PathBuf::from);
     let world_root = if let Some(path) = &explicit_world {
         path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")).to_path_buf()
@@ -58,6 +57,13 @@ fn boot() -> std::io::Result<Boot> {
     {
         return Err(std::io::Error::other("MC_WORLD_FILE apunta al diseño antiguo; desactívalo para migrar el guardado predeterminado"));
     }
+    // `level-seed` manda; si está vacío se usa la guardada en el mundo y, si es nuevo,
+    // una aleatoria (antes siempre salía la misma constante).
+    let seed = if properties.level_seed.trim().is_empty() {
+        level_dat::read_world_seed(&world_root).unwrap_or_else(level_dat::random_seed)
+    } else {
+        properties.seed(0)
+    };
     world_layout::prepare(&world_root, explicit_world.is_none().then_some(Path::new(".")))?;
     let _world_lock = world_layout::lock(&world_root)?;
     level_dat::ensure_world_gen_settings(&world_root, seed)?;

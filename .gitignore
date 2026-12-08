@@ -20,6 +20,8 @@ target-verify/*
 
 world/*
 world/
+horizon/
+horizon/*
 
 
 # Sistema operativo

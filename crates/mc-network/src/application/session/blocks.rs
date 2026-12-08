@@ -56,16 +56,13 @@ where
     }
 
     fn change_block(&mut self, position: BlockCoord, state: i32) -> Result<bool, SessionError> {
-        let changed = self
-            .world
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .set_block_state(position, state);
+        let (changed, light_changed) = {
+            let mut world = self.world.lock().unwrap_or_else(PoisonError::into_inner);
+            let old = world.block_state(position);
+            let changed = world.set_block_state(position, state);
+            (changed, crate::domain::light::state_light(old) != crate::domain::light::state_light(state))
+        };
         if changed {
-            println!(
-                "[mundo] {} cambió el bloque {},{},{} a estado {}",
-                self.player_name, position.x, position.y, position.z, state
-            );
             let payload = packet::encode_clientbound(
                 &ClientboundPacket::BlockUpdate { position, state },
                 self.encoder,
@@ -73,7 +70,11 @@ where
             self.broadcaster.broadcast(frame::encode(&payload));
             self.refresh_redstone(position)?;
             self.ignite_nearby_tnt(&[position])?;
-            self.update_light(position)?;
+            // La luz solo se recalcula y reenvía si cambió emisión u opacidad: romper
+            // hojarasca, hierba o flores ya no recalcula chunks enteros.
+            if light_changed {
+                self.update_light(position)?;
+            }
             self.settle_gravity(position)?;
             self.check_portals_near(position)?;
         }

@@ -213,6 +213,24 @@ fn dimension(kind: &str, generator: Tag) -> Tag {
     ])
 }
 
+/// Semilla guardada del mundo (`world_gen_settings.dat`), si ya existe.
+pub fn read_world_seed(root: &Path) -> Option<i64> {
+    let tag = nbt_file::read_gzip(&root.join("data/minecraft/world_gen_settings.dat")).ok()?;
+    tag.get("data")?.get("seed")?.as_long()
+}
+
+/// Semilla nueva para un mundo recién creado (`WorldOptions.randomSeed`).
+pub fn random_seed() -> i64 {
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos() as u64);
+    let mut z = nanos ^ (u64::from(std::process::id()) << 32);
+    z = z.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    (z ^ (z >> 31)) as i64
+}
+
 /// `data/minecraft/world_gen_settings.dat`: la semilla y las tres dimensiones con su
 /// generador. Sin este archivo el servidor oficial no abre el mundo. Solo se crea si no
 /// existe: la semilla pertenece al mundo y no debe cambiar al reiniciar.

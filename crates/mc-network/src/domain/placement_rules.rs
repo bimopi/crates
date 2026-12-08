@@ -75,6 +75,28 @@ fn slab_merge_respects_the_free_half_and_material() {
     );
 }
 
+/// Bloques que se apilan en la misma casilla (`SegmentableBlock`, velas, pepinillos,
+/// huevos de tortuga): colocar otro del mismo suma uno hasta cuatro, conservando la
+/// orientación del que ya estaba (`getStateForPlacement` con `state.is(this)`).
+pub fn stack_more(existing: i32, placed: i32) -> Option<i32> {
+    if !block_state::same_block(existing, placed) {
+        return None;
+    }
+    let prop = match block_state::name(existing) {
+        "leaf_litter" => "segment_amount",
+        "pink_petals" | "wildflowers" => "flower_amount",
+        "sea_pickle" => "pickles",
+        "turtle_egg" => "eggs",
+        name if name.ends_with("candle") => "candles",
+        _ => return None,
+    };
+    let count: i32 = block_state::get(existing, prop)?.parse().ok()?;
+    if count >= 4 {
+        return None;
+    }
+    Some(block_state::with(existing, prop, &(count + 1).to_string()))
+}
+
 /// Hacia dónde mira el jugador en horizontal (`getHorizontalDirection`).
 pub fn horizontal_facing(yaw: f32) -> Facing {
     let index = ((yaw / 90.0 + 0.5).floor() as i32).rem_euclid(4);
@@ -115,6 +137,9 @@ pub fn adjust(state: i32, face: i32, hit_y: f32, yaw: f32, pitch: f32) -> i32 {
         "redstone_wire" => redstone::placed_wire(state),
         "repeater" | "comparator" => set_facing(state, horizontal_facing(yaw).opposite()),
         "observer" => set_facing(state, looking_facing(yaw, pitch)),
+        "leaf_litter" | "pink_petals" | "wildflowers" => {
+            set_facing(state, horizontal_facing(yaw).opposite())
+        }
         "piston" | "sticky_piston" => set_facing(state, looking_facing(yaw, pitch).opposite()),
         "lever" => attach(state, face, yaw),
         _ if block_state::in_tag(state, tag::BUTTONS) => attach(state, face, yaw),

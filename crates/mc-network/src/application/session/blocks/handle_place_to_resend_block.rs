@@ -147,6 +147,9 @@ where
                 .and_then(|face| placement_rules::merge_slab(clicked_state, state, Some(face), hit_y))
         {
             (position, double)
+        } else if let Some(more) = placement_rules::stack_more(clicked_state, state) {
+            // Hojarasca, pétalos, velas...: otro igual suma un segmento (de 3 a 4, no a 1).
+            (position, more)
         } else if crate::domain::block_state::in_tag(
             clicked_state,
             crate::domain::block_state::tag::REPLACEABLE,
@@ -154,6 +157,8 @@ where
             // Bloques como el pasto, las flores y la nieve se sustituyen al
             // colocar algo justo en su casilla, aunque se haya pulsado su cara.
             (position, state)
+        } else if let Some(more) = placement_rules::stack_more(adjacent_state, state) {
+            (adjacent, more)
         } else if let Some(double) = placement_rules::merge_slab(adjacent_state, state, None, hit_y) {
             (adjacent, double)
         } else {
